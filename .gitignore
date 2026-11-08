@@ -1,0 +1,11 @@
+# Android build output and local SDK path
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+android/local.properties
+*.iml
+.idea/
+# Python
+__pycache__/
+*.pyc

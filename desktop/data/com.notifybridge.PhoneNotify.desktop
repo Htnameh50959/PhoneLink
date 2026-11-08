@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Phone Notify
+GenericName=Phone notifications
+Comment=Get your phone's notifications on this computer over Bluetooth
+Exec=/usr/bin/python3 @DIR@/phone_notify_app.py
+Icon=com.notifybridge.PhoneNotify
+Terminal=false
+Categories=Utility;
+Keywords=phone;android;bluetooth;notification;notify;mobile;
+StartupNotify=true
+StartupWMClass=com.notifybridge.PhoneNotify

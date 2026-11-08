@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- phone with a notification bubble flowing out of it -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M36,30h22a5,5 0,0 1,5 5v38a5,5 0,0 1,-5 5h-22a5,5 0,0 1,-5 -5v-38a5,5 0,0 1,5 -5z" />
+    <path android:fillColor="#4F46E5"
+        android:pathData="M37,36h20v32h-20z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M44,73h6a1.5,1.5 0,0 1,0 3h-6a1.5,1.5 0,0 1,0 -3z" />
+    <path android:fillColor="#FDE68A"
+        android:pathData="M60,40h14a6,6 0,0 1,6 6v6a6,6 0,0 1,-6 6h-7l-5,5v-5h-2a6,6 0,0 1,-6 -6v-6a6,6 0,0 1,6 -6z" />
+    <path android:fillColor="#4F46E5"
+        android:pathData="M61,46.5h12a1.5,1.5 0,0 1,0 3h-12a1.5,1.5 0,0 1,0 -3zM61,51h8a1.5,1.5 0,0 1,0 3h-8a1.5,1.5 0,0 1,0 -3z" />
+</vector>

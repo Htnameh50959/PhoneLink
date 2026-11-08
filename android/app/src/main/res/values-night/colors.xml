@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0E1015</color>
+    <color name="card">#191C23</color>
+    <color name="text">#F3F4F6</color>
+    <color name="text2">#9CA3AF</color>
+    <color name="divider">#262A33</color>
+    <color name="accent">#8B85FF</color>
+    <color name="on_accent">#0E1015</color>
+    <color name="tonal">#2A2C4A</color>
+    <color name="on_tonal">#C7C9FF</color>
+    <color name="good">#4ADE80</color>
+    <color name="warn">#FBBF24</color>
+    <color name="bad">#F87171</color>
+    <color name="idle">#6B7280</color>
+    <color name="help_bg">#3A2E12</color>
+    <color name="help_text">#FDE68A</color>
+</resources>
