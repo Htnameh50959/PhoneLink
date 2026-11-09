@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="@color/card" />
-    <corners android:radius="24dp" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="@color/glass_top" android:endColor="@color/glass_bottom" />
+            <corners android:radius="26dp" />
+            <stroke android:width="0.8dp" android:color="@color/glass_stroke" />
+        </shape>
+    </item>
+    <item android:bottom="40dp">
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="@color/glass_sheen" android:endColor="#00FFFFFF" />
+            <corners android:topLeftRadius="26dp" android:topRightRadius="26dp" />
+        </shape>
+    </item>
+</layer-list>
