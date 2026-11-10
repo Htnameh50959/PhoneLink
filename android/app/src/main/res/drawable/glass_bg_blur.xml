@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item><shape><solid android:color="@color/glass_blur_tint" /></shape></item>
-    <item>
-        <shape>
-            <gradient android:type="radial" android:gradientRadius="460dp" android:centerX="0.1" android:centerY="0.1" android:startColor="#448B85FF" android:endColor="#008B85FF" />
-        </shape>
-    </item>
-</layer-list>

@@ -48,7 +48,30 @@ Open **Notify Bridge** and go through the steps:
 1. Allow notification access. If Android calls it a "restricted setting", go to **Settings → Apps → Notify Bridge → ⋮ → Allow restricted settings**, then try again.
 2. Allow Bluetooth.
 3. Choose your computer from the list of paired devices.
-4. Tap **Send test message**. A pop-up should appear on the PC.
+4. Allow **Fast transfers** (Nearby devices), for sending files over Wi-Fi Direct.
+5. Tap **Send test message**. A pop-up should appear on the PC.
+
+### 5. Fast transfers: set up Wi-Fi Direct on the PC (once)
+
+Files travel over Wi-Fi Direct: the phone and the PC link directly, with no router and no shared network, at Wi-Fi speed (typically 50–200 Mbit/s, against 1–2 Mbit/s for Bluetooth). Your PC stays on its normal Wi-Fi and the phone keeps its own Wi-Fi and data.
+
+Starting Wi-Fi Direct needs admin rights, so a small helper is installed once:
+
+```sh
+sudo desktop/install-wifi-direct.sh
+```
+
+It only switches Wi-Fi Direct on while files are moving, and closes it after two idle minutes.
+
+## Sending files and the clipboard
+
+| From | How |
+|---|---|
+| Phone → PC | Share any files or photos to **Notify Bridge** ("Send to computer"). They arrive in `~/Downloads/Phone`. |
+| PC → phone | **Send files** in the Phone Notify window, right-click → **Scripts → Send to phone** in Files, or `desktop/phone_send.py FILE...`. They arrive in **Download/Notify Bridge** on the phone. |
+| Clipboard | Copy on one, paste on the other. Phone → PC needs the Island app (it sees copies; Android hides the clipboard from background apps) and the Custom Island extension on the PC. Share text to Notify Bridge to send it to the PC's clipboard by hand. Switch it off in the phone app. |
+
+Like LocalSend, every file travels on a connection of its own, three at a time, so several files share the link's full speed and notifications never wait behind a big file.
 
 ## How it works
 
@@ -56,6 +79,8 @@ Open **Notify Bridge** and go through the steps:
 2. The phone app listens for notifications and sends each one to the PC over that connection.
 3. The PC shows it with `notify-send`, so it looks like any other desktop notification. With [Custom Island](https://github.com/GITHUB_USER/custom-island) it pops out of the island.
 4. If the PC is off or out of range, the phone keeps up to 200 notifications and retries every 30 seconds.
+5. The phone keeps the Bluetooth link open (reconnecting with a growing pause while the PC is away) so the PC can reach it too.
+6. For files, the PC starts a private Wi-Fi Direct group through the helper (`desktop/p2p_helper.py`, run as root by `notifybridge-p2p.service`) and sends its name, password and a one-time token to the phone over Bluetooth. The phone joins without a prompt (Android 10+) and connects to `192.168.49.1`. The PC closes the group after two idle minutes.
 
 Every notification is also saved on the PC in `~/.local/share/phone-notify/notifications.jsonl`.
 
@@ -99,9 +124,16 @@ desktop/uninstall.sh
 
 Your saved notifications in `~/.local/share/phone-notify` are kept; delete that folder to remove them. On the phone, uninstall **Notify Bridge** like any app.
 
+To remove the Wi-Fi Direct helper:
+
+```sh
+sudo systemctl disable --now notifybridge-p2p.service
+sudo rm -r /etc/systemd/system/notifybridge-p2p.service /usr/local/lib/notifybridge
+```
+
 ## Privacy
 
-Notifications go straight from your phone to your PC over Bluetooth. Nothing goes over the internet, and nothing is sent anywhere else.
+Notifications, files and the clipboard go straight between your phone and your PC, over Bluetooth or a private Wi-Fi Direct link. Nothing goes over the internet, and nothing is sent anywhere else. The Wi-Fi Direct link uses WPA2 with a fresh password each time, and the PC only accepts connections carrying the one-time token it sent over Bluetooth.
 
 ## Rebuild the phone app
 

@@ -10,9 +10,13 @@ Requirements (Ubuntu): bluez, python3-dbus, python3-gi, libnotify-bin
 """
 
 import argparse
+import base64
+import binascii
 import datetime
 import json
 import os
+import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -22,17 +26,21 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
+from fastlink import Bridge, BtLink
+
 # Must match BluetoothSender.SERVICE_UUID in the Android app.
 SERVICE_UUID = "8f3d6a2e-4c1b-4b7e-9a51-2f6c0d9e7b13"
 PROFILE_PATH = "/org/phonenotify/profile"
 DATA_DIR = os.path.expanduser("~/.local/share/phone-notify")
 LOG_PATH = os.path.join(DATA_DIR, "notifications.jsonl")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")  # read by the Phone Notify window
+ICON_DIR = os.path.expanduser("~/.cache/phone-notify/icons")
 
 args = None
 log_lock = threading.Lock()
 state_lock = threading.Lock()
 connected = {}  # connection id -> phone name
+bridge = None   # fast link, clipboard and the desktop apps' control socket (fastlink.py)
 
 
 def write_state(running=True):
@@ -50,6 +58,32 @@ def log(msg):
     print(f"[{datetime.datetime.now():%H:%M:%S}] {msg}", flush=True)
 
 
+def app_icon(note):
+    """Save the app icon the phone sent and return its path (or the generic phone icon)."""
+    data = note.get("icon")
+    pkg = "".join(c for c in (note.get("package") or "") if c.isalnum() or c in "._-")
+    if not data or not pkg:
+        return "phone"
+    path = os.path.join(ICON_DIR, pkg + ".png")
+    try:
+        png = base64.b64decode(data, validate=True)
+        if not png.startswith(b"\x89PNG"):
+            return "phone"
+        os.makedirs(ICON_DIR, exist_ok=True)
+        old = None
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                old = f.read()
+        if old != png:
+            tmp = path + ".tmp"
+            with open(tmp, "wb") as f:
+                f.write(png)
+            os.replace(tmp, path)
+        return path
+    except (binascii.Error, ValueError, OSError):
+        return "phone"
+
+
 def show(note, phone):
     app = note.get("app") or note.get("package") or "Phone"
     title = note.get("title") or app
@@ -59,18 +93,39 @@ def show(note, phone):
     with log_lock:
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         with open(LOG_PATH, "a", encoding="utf-8") as f:
-            f.write(json.dumps({**note, "phone": phone,
+            entry = {k: v for k, v in note.items() if k != "icon"}  # keep the log small
+            f.write(json.dumps({**entry, "phone": phone,
                                 "received": datetime.datetime.now().isoformat()},
                                ensure_ascii=False) + "\n")
 
     if not args.no_popup:
+        # Put the app in the heading itself ("WhatsApp · Mom"): GNOME and the island
+        # don't always show --app-name, and then you'd only see the message.
+        heading = app if title == app else f"{app} · {title}"
         try:
             subprocess.run(
-                ["notify-send", "--app-name", f"{app} (phone)", "--icon", "phone",
-                 f"{title}" if title != app else app, text[:500]],
+                ["notify-send", "--app-name", f"{app} (phone)", "--icon", app_icon(note),
+                 heading, text[:500]],
                 check=False, timeout=5)
         except (OSError, subprocess.TimeoutExpired) as e:
             log(f"notify-send failed: {e}")
+
+
+def set_desktop_clipboard(text):
+    """Put text from the phone on this computer's clipboard (through the Custom Island extension)."""
+    try:
+        r = subprocess.run(
+            ["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
+             "--object-path", "/in/staad/CustomIsland",
+             "--method", "in.staad.CustomIsland.SetClipboard", text],
+            capture_output=True, text=True, timeout=5)
+        if r.returncode == 0:
+            return
+        log(f"Island clipboard: {r.stderr.strip()[:200]}")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        log(f"Island clipboard: {e}")
+    if shutil.which("wl-copy"):
+        subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
 
 
 def handle_connection(fd, device_name):
@@ -79,24 +134,35 @@ def handle_connection(fd, device_name):
     connected[conn_id] = phone
     write_state()
     log(f"Connected: {device_name}")
+    link = None
     try:
         os.set_blocking(fd, True)  # BlueZ hands over a non-blocking socket
-        with os.fdopen(fd, "rb") as stream:
+        sock = socket.socket(fileno=fd)
+        link = BtLink(sock, phone)
+        bridge.bt_attached(link)  # the computer can now talk back (invitations, clipboard)
+        with sock, sock.makefile("rb") as stream:
             for raw in stream:
                 try:
                     msg = json.loads(raw.decode("utf-8", "replace"))
                 except json.JSONDecodeError:
                     log(f"Ignoring bad line: {raw[:80]!r}")
                     continue
-                if msg.get("type") == "hello":
+                t = msg.get("type")
+                if t == "hello":
+                    bridge.on_phone_hello(msg)  # its LocalSend identity and addresses
                     phone = msg.get("phone") or device_name
+                    link.name = phone
                     connected[conn_id] = phone
                     write_state()
                     log(f"Phone says hello: {phone}")
-                elif msg.get("type") == "notification":
+                elif t == "notification":
                     show(msg, phone)
+                else:
+                    bridge.on_bt_message(msg, phone)
     except OSError as e:
         log(f"Connection error ({device_name}): {e}")
+    if link:
+        bridge.bt_detached(link)
     connected.pop(conn_id, None)
     write_state()
     log(f"Disconnected: {device_name}")
@@ -136,6 +202,10 @@ def main():
     p.add_argument("--channel", type=int, default=22,
                    help="RFCOMM channel to listen on (1-30, default 22); the phone finds it automatically")
     args = p.parse_args()
+
+    global bridge
+    bridge = Bridge(show_note=show, set_clipboard=set_desktop_clipboard, log=log)
+    log(f"Desktop apps talk to the receiver on {bridge.serve_control()}")
 
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()

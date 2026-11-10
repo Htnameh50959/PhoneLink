@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""
+Send files to the phone over Wi-Fi Direct, or text to its clipboard.
+
+  phone_send.py FILE...           send files (they land in Download/Notify Bridge)
+  phone_send.py --clipboard TEXT  put text on the phone's clipboard
+  phone_send.py --status          is the phone connected? is Wi-Fi Direct up?
+
+Talks to the running receiver (phone_notify_receiver.py), which brings up
+Wi-Fi Direct and invites the phone over Bluetooth.
+"""
+
+import argparse
+import json
+import os
+import socket
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from fastlink import control_socket_path  # noqa: E402
+
+
+def ask(req):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(60)
+    try:
+        s.connect(control_socket_path())
+    except OSError:
+        return {"ok": False, "error": "The Phone Notify receiver isn't running. Turn it on in the Phone Notify app."}
+    with s:
+        s.sendall((json.dumps(req) + "\n").encode())
+        line = s.makefile("rb").readline()
+    return json.loads(line or b'{"ok": false, "error": "no reply"}')
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("files", nargs="*")
+    p.add_argument("--clipboard", metavar="TEXT")
+    p.add_argument("--status", action="store_true")
+    p.add_argument("--notify", action="store_true", help="report the result as a desktop notification")
+    a = p.parse_args()
+
+    if a.status:
+        resp = ask({"cmd": "status"})
+    elif a.clipboard is not None:
+        resp = ask({"cmd": "clipboard", "text": a.clipboard})
+    elif a.files:
+        resp = ask({"cmd": "send_files", "paths": [os.path.abspath(f) for f in a.files]})
+    else:
+        p.print_help()
+        return 2
+
+    if a.notify:
+        if resp.get("ok"):
+            n = resp.get("queued")
+            if n:
+                subprocess.run(["notify-send", "--app-name", "Notify Bridge", "--icon", "phone",
+                                "Sending to phone", f"{n} file{'s' if n != 1 else ''} over Wi-Fi Direct"])
+        else:
+            subprocess.run(["notify-send", "--app-name", "Notify Bridge", "--icon", "dialog-warning",
+                            "Couldn't send to phone", resp.get("error", "")])
+    print(json.dumps(resp, indent=2))
+    return 0 if resp.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

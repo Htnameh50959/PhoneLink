@@ -6,12 +6,30 @@
     <!-- Android 12+ -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
 
+    <!-- Wi-Fi Direct for fast file transfers -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Copied text from the Island app (same signing key only) -->
+    <permission android:name="com.notifybridge.permission.CLIPBOARD"
+        android:protectionLevel="signature" />
+
     <application
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/AppTheme"
-        android:allowBackup="false">
+        android:allowBackup="false"
+        android:usesCleartextTraffic="true">
+        <!-- File transfers use plain HTTP between the paired phone and computer only
+             (over the home Wi-Fi or the WPA2-protected Wi-Fi Direct link), like LocalSend's
+             unencrypted mode; only the paired device's fingerprint is accepted. -->
 
         <activity
             android:name=".MainActivity"
@@ -31,5 +49,44 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Transfer progress (LocalSend-style) -->
+        <activity
+            android:name=".TransferActivity"
+            android:exported="false"
+            android:label="Transfers"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.notifybridge.transfers" />
+
+        <!-- Share files / photos (to the computer) or text (to its clipboard) -->
+        <activity
+            android:name=".ShareActivity"
+            android:exported="true"
+            android:label="Send to computer"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <receiver android:name=".AnswerReceiver" android:exported="false" />
+
+        <receiver
+            android:name=".ClipboardReceiver"
+            android:exported="true"
+            android:permission="com.notifybridge.permission.CLIPBOARD">
+            <intent-filter>
+                <action android:name="com.notifybridge.action.CLIPBOARD" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

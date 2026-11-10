@@ -12,8 +12,9 @@ import android.os.Build;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -63,6 +64,7 @@ final class BluetoothSender {
     private final ArrayDeque<Sent> recent = new ArrayDeque<>();
     private final Object wake = new Object();
     private Thread worker;
+    private Thread keeper;
 
     private BluetoothSocket socket;
     private OutputStream out;
@@ -96,6 +98,48 @@ final class BluetoothSender {
         queue.offerLast(message);
         ensureWorker();
         wakeUp();
+    }
+
+    /** Send ahead of queued notifications (control messages for the fast link, clipboard). */
+    void sendNow(JSONObject message) {
+        queue.offerFirst(message);
+        ensureWorker();
+        wakeUp();
+    }
+
+    /** A notification that went over Wi-Fi Direct instead: still count it and list it. */
+    void noteSent(JSONObject message) {
+        remember(message);
+    }
+
+    /**
+     * Stay connected so the computer can reach the phone (to send files and
+     * clipboard): reconnect after a drop, backing off while the computer is away.
+     */
+    synchronized void keepConnected() {
+        if (keeper != null && keeper.isAlive()) return;
+        keeper = new Thread(() -> {
+            long backoff = 10_000;
+            while (true) {
+                pause(backoff);
+                if (!Prefs.enabled(ctx) || Prefs.deviceAddress(ctx) == null || state == State.CONNECTED) {
+                    backoff = 10_000;
+                    continue;
+                }
+                synchronized (BluetoothSender.this) {
+                    try {
+                        ensureConnected();
+                        backoff = 10_000;
+                    } catch (IOException | SecurityException e) {
+                        closeSocket();
+                        fail(e);
+                        backoff = Math.min(backoff * 2, 5 * 60_000);
+                    }
+                }
+            }
+        }, "bt-keeper");
+        keeper.setDaemon(true);
+        keeper.start();
     }
 
     /** Skip the 30-second wait and try right away (also connects with nothing queued). */
@@ -236,18 +280,32 @@ final class BluetoothSender {
             JSONObject hello = new JSONObject();
             hello.put("type", "hello");
             hello.put("phone", Build.MANUFACTURER + " " + Build.MODEL);
+            // Who we are for file transfers, and where the computer can reach us.
+            FileTransfer ft = FileTransfer.get(ctx);
+            ft.start();
+            hello.put("fingerprint", ft.fingerprint());
+            hello.put("port", ft.port());
+            hello.put("ips", new org.json.JSONArray(FileTransfer.localIps()));
             out.write((hello + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (JSONException ignored) {
         }
     }
 
-    /** The computer never writes back, so a finished read means it hung up. */
+    /**
+     * Messages from the computer (Wi-Fi Direct invitations, clipboard); a
+     * finished read means it hung up.
+     */
     private void watchForDisconnect(BluetoothSocket s) {
         Thread t = new Thread(() -> {
             try {
-                InputStream in = s.getInputStream();
-                //noinspection StatementWithEmptyBody
-                while (in.read() != -1) { }
+                BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                String line;
+                while ((line = in.readLine()) != null) {
+                    try {
+                        FastLink.get(ctx).onControl(new JSONObject(line));
+                    } catch (JSONException ignored) {
+                    }
+                }
             } catch (IOException ignored) {
             }
             synchronized (BluetoothSender.this) {
@@ -257,6 +315,7 @@ final class BluetoothSender {
                     lastError = "Computer disconnected";
                 }
             }
+            wakeUp(); // the keeper reconnects
         }, "bt-watch");
         t.setDaemon(true);
         t.start();

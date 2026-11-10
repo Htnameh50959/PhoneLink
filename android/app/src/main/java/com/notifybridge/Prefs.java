@@ -18,6 +18,36 @@ final class Prefs {
     static boolean enabled(Context c) { return sp(c).getBoolean("enabled", true); }
     static void setEnabled(Context c, boolean on) { sp(c).edit().putBoolean("enabled", on).apply(); }
 
+    /** This phone's transfer identity (a random string, made once). */
+    static String fingerprint(Context c) {
+        String fp = sp(c).getString("fp", null);
+        if (fp == null) {
+            fp = FileTransfer.randomHex(32);
+            sp(c).edit().putString("fp", fp).apply();
+        }
+        return fp;
+    }
+
+    /** The paired computer's transfer identity and addresses (from its Bluetooth hello). */
+    static String pcFingerprint(Context c) { return sp(c).getString("pc_fp", null); }
+    static int pcPort(Context c) { return sp(c).getInt("pc_port", FileTransfer.PORT); }
+
+    static java.util.List<String> pcIps(Context c) {
+        String s = sp(c).getString("pc_ips", "");
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String ip : s.split(",")) if (!ip.trim().isEmpty()) out.add(ip.trim());
+        return out;
+    }
+
+    static void setComputer(Context c, String fp, int port, java.util.List<String> ips) {
+        if (fp == null || fp.isEmpty()) return;
+        sp(c).edit().putString("pc_fp", fp).putInt("pc_port", port)
+                .putString("pc_ips", android.text.TextUtils.join(",", ips)).apply();
+    }
+
+    static boolean clipboardSync(Context c) { return sp(c).getBoolean("clipboard", true); }
+    static void setClipboardSync(Context c, boolean on) { sp(c).edit().putBoolean("clipboard", on).apply(); }
+
     static boolean includeOngoing(Context c) { return sp(c).getBoolean("ongoing", false); }
     static void setIncludeOngoing(Context c, boolean on) { sp(c).edit().putBoolean("ongoing", on).apply(); }
 }

@@ -38,8 +38,9 @@ public class MainActivity extends Activity {
     private TextView statusTitle, statusDetail, statSent, statWaiting;
     private Button btnConnect;
     private LinearLayout steps, recentList;
-    private View restrictedHelp;
-    private Step stepAccess, stepBluetooth, stepComputer;
+    private View restrictedHelp, setupSection, actionSplit;
+    private TextView computerName;
+    private Step stepAccess, stepBluetooth, stepComputer, stepWifi;
     private int shownRecentVersion = -1;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -72,8 +73,8 @@ public class MainActivity extends Activity {
         void set(boolean done, String sub, String doneAction, String todoAction) {
             subtitle.setText(sub);
             badge.setText(done ? "✓" : String.valueOf(number));
-            badge.setTextColor(color(done ? R.color.on_accent : R.color.on_tonal));
-            badge.setBackground(circle(color(done ? R.color.good : R.color.tonal)));
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setBackground(tile(color(done ? R.color.good : R.color.accent)));
             if (done && doneAction == null) {
                 action.setVisibility(View.GONE);
             } else {
@@ -118,12 +119,22 @@ public class MainActivity extends Activity {
         steps = findViewById(R.id.steps);
         recentList = findViewById(R.id.recent);
         restrictedHelp = findViewById(R.id.restrictedHelp);
+        setupSection = findViewById(R.id.setupSection);
+        actionSplit = findViewById(R.id.actionSplit);
+        computerName = findViewById(R.id.computerName);
+        findViewById(R.id.rowComputer).setOnClickListener(v -> chooseDevice());
 
         stepAccess = new Step(1, "Notification access", v -> openNotificationAccess());
         stepBluetooth = new Step(2, "Bluetooth permission", v -> requestBluetoothPermission());
         stepComputer = new Step(3, "Your computer", v -> chooseDevice());
+        stepWifi = new Step(4, "Fast transfers", v -> requestWifiPermission());
+        FileTransfer.get(this).start();
 
         findViewById(R.id.btnTest).setOnClickListener(v -> sendTest());
+        findViewById(R.id.btnSendPhotos).setOnClickListener(v -> pickToSend(true));
+        findViewById(R.id.btnSendFiles).setOnClickListener(v -> pickToSend(false));
+        findViewById(R.id.btnTransfers).setOnClickListener(v ->
+                startActivity(new Intent(this, TransferActivity.class)));
         btnConnect.setOnClickListener(v -> {
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
@@ -145,6 +156,9 @@ public class MainActivity extends Activity {
         Switch ongoing = findViewById(R.id.swOngoing);
         ongoing.setChecked(Prefs.includeOngoing(this));
         ongoing.setOnCheckedChangeListener((b, on) -> Prefs.setIncludeOngoing(this, on));
+        Switch clipboard = findViewById(R.id.swClipboard);
+        clipboard.setChecked(Prefs.clipboardSync(this));
+        clipboard.setOnCheckedChangeListener((b, on) -> Prefs.setClipboardSync(this, on));
     }
 
     @Override
@@ -181,7 +195,15 @@ public class MainActivity extends Activity {
         stepComputer.set(addr != null,
                 addr != null ? Prefs.deviceName(this) : "Pick it from your paired devices",
                 "Change", "Choose");
+        boolean wifi = FastLink.hasPermission(this);
+        stepWifi.set(wifi,
+                wifi ? "Files go over Wi-Fi Direct: share them to Notify Bridge"
+                        : "Nearby devices, for sending files over Wi-Fi Direct",
+                null, "Allow");
         restrictedHelp.setVisibility(access ? View.GONE : View.VISIBLE);
+        // Setup steps only while something's missing; the computer stays in Options.
+        setupSection.setVisibility(access && bt && addr != null && wifi ? View.GONE : View.VISIBLE);
+        computerName.setText(addr != null ? Prefs.deviceName(this) : "Choose");
 
         renderStatus(access, bt, addr);
         renderRecent();
@@ -197,44 +219,47 @@ public class MainActivity extends Activity {
         int tone;
         boolean showConnect = true;
         if (!access || !bt || addr == null) {
-            title = "Finish setup";
-            detail = "Complete the steps below to start";
+            title = "Not set up yet";
+            detail = "Finish the steps below";
             tone = R.color.warn;
             showConnect = false;
         } else if (!Prefs.enabled(this)) {
-            title = "Paused";
-            detail = "Forwarding is turned off";
+            title = Prefs.deviceName(this);
+            detail = "Paused · forwarding is off";
             tone = R.color.idle;
         } else {
             switch (sender.state()) {
                 case CONNECTED:
-                    title = "Connected";
-                    detail = "Sending to " + Prefs.deviceName(this);
+                    title = Prefs.deviceName(this);
+                    detail = "Connected";
                     tone = R.color.good;
                     showConnect = false;
                     break;
                 case CONNECTING:
-                    title = "Connecting…";
-                    detail = "Reaching " + Prefs.deviceName(this);
+                    title = Prefs.deviceName(this);
+                    detail = "Connecting…";
                     tone = R.color.warn;
                     break;
                 case OFFLINE:
-                    title = "Can't reach computer";
-                    detail = friendly(sender.lastError()) + " Retrying every 30 s.";
+                    title = Prefs.deviceName(this);
+                    detail = "Can't reach it · " + friendly(sender.lastError());
                     tone = R.color.bad;
                     break;
                 default:
-                    title = "Ready";
-                    detail = "Connects when the next notification arrives";
+                    title = Prefs.deviceName(this);
+                    detail = "Ready · connects when something arrives";
                     tone = R.color.accent;
             }
         }
         statusTitle.setText(title);
         statusDetail.setText(detail);
         int c = color(tone);
-        statusDot.setBackground(circle(c));
-        statusHalo.setBackground(circle((c & 0x00FFFFFF) | 0x33000000));
+        GradientDrawable dot = circle(c);
+        dot.setStroke(dp(2), color(R.color.card)); // a ring so it sits cleanly on the halo
+        statusDot.setBackground(dot);
+        statusHalo.setBackground(circle(color(R.color.tonal)));
         btnConnect.setVisibility(showConnect ? View.VISIBLE : View.GONE);
+        actionSplit.setVisibility(showConnect ? View.VISIBLE : View.GONE);
     }
 
     private static String friendly(String error) {
@@ -274,10 +299,13 @@ public class MainActivity extends Activity {
             TextView initial = row.findViewById(R.id.initial);
             String app = s.app.isEmpty() ? "App" : s.app;
             initial.setText(app.substring(0, 1).toUpperCase());
-            initial.setBackground(circle(color(R.color.tonal)));
+            // each app keeps its own colour, so the list is easy to scan
+            int[] palette = {0xFF0A84FF, 0xFFFF9500, 0xFF34C759, 0xFF5856D6, 0xFFFF2D55, 0xFF30B0C7, 0xFFAF52DE};
+            initial.setBackground(tile(palette[Math.abs(app.hashCode()) % palette.length]));
             ((TextView) row.findViewById(R.id.app)).setText(app);
-            ((TextView) row.findViewById(R.id.time)).setText(
-                    DateUtils.getRelativeTimeSpanString(s.time, System.currentTimeMillis(),
+            long ago = System.currentTimeMillis() - s.time;
+            ((TextView) row.findViewById(R.id.time)).setText(ago < 60_000 ? "Now"
+                    : DateUtils.getRelativeTimeSpanString(s.time, System.currentTimeMillis(),
                             DateUtils.MINUTE_IN_MILLIS));
             ((TextView) row.findViewById(R.id.title)).setText(s.title.isEmpty() ? app : s.title);
             TextView text = row.findViewById(R.id.text);
@@ -306,6 +334,71 @@ public class MainActivity extends Activity {
     private void requestBluetoothPermission() {
         if (!hasBluetoothPermission()) {
             requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 1);
+        }
+    }
+
+    private static final int PICK_FILES = 10;
+
+    /** Pick photos/videos (the system photo picker) or any files, then send them to the computer. */
+    private void pickToSend(boolean photos) {
+        if (Prefs.deviceAddress(this) == null) {
+            toast("Choose your computer first");
+            chooseDevice();
+            return;
+        }
+        if (!FastLink.hasPermission(this)) {
+            toast("Allow Nearby devices first, for Wi-Fi Direct");
+            requestWifiPermission();
+            return;
+        }
+        Intent pick;
+        if (photos && Build.VERSION.SDK_INT >= 33) {
+            pick = new Intent(android.provider.MediaStore.ACTION_PICK_IMAGES)
+                    .putExtra(android.provider.MediaStore.EXTRA_PICK_IMAGES_MAX,
+                            android.provider.MediaStore.getPickImagesMaxLimit());
+        } else {
+            pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            if (photos) pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/*", "video/*"});
+        }
+        try {
+            startActivityForResult(pick, PICK_FILES);
+        } catch (android.content.ActivityNotFoundException e) {
+            toast("No file picker on this phone");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_FILES || resultCode != RESULT_OK || data == null) return;
+        List<Uri> uris = new ArrayList<>();
+        if (data.getClipData() != null) {
+            for (int i = 0; i < data.getClipData().getItemCount(); i++) {
+                Uri u = data.getClipData().getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        List<FastLink.OutFile> files = ShareActivity.open(this, uris);
+        if (files.isEmpty()) {
+            toast("Couldn't open those files");
+            return;
+        }
+        FastLink.get(this).sendFiles(files);
+        startActivity(new Intent(this, TransferActivity.class));
+    }
+
+    /** Nearby devices (Wi-Fi Direct) and notifications (transfer progress). */
+    private void requestWifiPermission() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{Manifest.permission.NEARBY_WIFI_DEVICES,
+                    Manifest.permission.POST_NOTIFICATIONS}, 2);
+        } else {
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, 2);
         }
     }
 
@@ -372,14 +465,22 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------- helpers --
+    /** Hairline between rows, starting where the row text starts (after the icon tile). */
     private View divider() {
         View v = new View(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        lp.setMarginStart(dp(20));
-        lp.setMarginEnd(dp(20));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                Math.max(1, Math.round(0.6f * getResources().getDisplayMetrics().density)));
+        lp.setMarginStart(dp(60));
         v.setLayoutParams(lp);
         v.setBackgroundColor(color(R.color.divider));
         return v;
+    }
+
+    private GradientDrawable tile(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(8));
+        d.setColor(color);
+        return d;
     }
 
     private static GradientDrawable circle(int color) {

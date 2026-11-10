@@ -1,0 +1,568 @@
+"""
+Notify Bridge file transfer: our own protocol between the paired phone and
+computer (the same approach LocalSend takes, but its own port, paths and
+multicast group, and only the paired device is accepted).
+
+  discovery   UDP multicast 224.0.0.168:53318 announcements; answers go to
+              POST /api/notifybridge/v1/register (or a multicast reply). Over
+              Bluetooth the devices also swap fingerprints and addresses.
+  receiving   POST /api/notifybridge/v1/prepare-upload  {info, files} → {sessionId, files: id→token}
+              POST /api/notifybridge/v1/upload?sessionId&fileId&token  raw bytes, files in parallel
+              POST /api/notifybridge/v1/cancel?sessionId
+              GET  /api/notifybridge/v1/info
+  sending     the same calls, made to the other device's server
+
+Only the paired phone (its fingerprint arrives over Bluetooth) may send;
+anything else gets 403.
+"""
+
+import hashlib
+import http.client
+import json
+import os
+import re
+import secrets
+import socket
+import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = 53318
+MCAST_GROUP = "224.0.0.168"
+VERSION = "1.0"
+API = "/api/notifybridge/v1"
+CHUNK = 1 << 20
+PARALLEL = 3
+RECEIVE_DIR = os.path.expanduser("~/Downloads/Phone")
+ID_PATH = os.path.expanduser("~/.local/share/phone-notify/identity.json")
+
+
+def safe_name(name):
+    name = os.path.basename((name or "").replace("\\", "/")).strip().replace("\x00", "")
+    name = re.sub(r'[/\\:*?"<>|\r\n]+', "_", name)
+    return name[:200] or "file"
+
+
+def unique_path(folder, name):
+    base, ext = os.path.splitext(name)
+    path = os.path.join(folder, name)
+    n = 1
+    while os.path.exists(path) or os.path.exists(path + ".part"):
+        path = os.path.join(folder, f"{base} ({n}){ext}")
+        n += 1
+    return path
+
+
+def human(n):
+    for unit in ("B", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+
+
+def local_ips():
+    """This computer's IPv4 addresses (not loopback / docker), for the phone to try first."""
+    out = []
+    try:
+        r = subprocess.run(["ip", "-4", "-o", "addr", "show", "up"], capture_output=True, text=True)
+        for line in r.stdout.splitlines():
+            parts = line.split()
+            dev, addr = parts[1], parts[3].split("/")[0]
+            if dev == "lo" or dev.startswith(("docker", "br-", "veth", "virbr")):
+                continue
+            out.append(addr)
+    except OSError:
+        pass
+    return out
+
+
+class Identity:
+    def __init__(self):
+        data = {}
+        try:
+            with open(ID_PATH) as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            pass
+        if not data.get("fingerprint"):
+            # HTTP mode: "a random generated string" identifies the device
+            data["fingerprint"] = secrets.token_hex(32)
+            os.makedirs(os.path.dirname(ID_PATH), exist_ok=True)
+            with open(ID_PATH, "w") as f:
+                json.dump(data, f)
+        self.fingerprint = data["fingerprint"]
+        self.alias = socket.gethostname()
+        self.port = PORT
+
+    def info(self, net=True):
+        d = {"alias": self.alias, "version": VERSION, "deviceModel": "Linux", "deviceType": "desktop",
+             "fingerprint": self.fingerprint, "download": False}
+        if net:
+            d.update(port=self.port, protocol="http")
+        return d
+
+
+class Peer:
+    def __init__(self, ip, info):
+        self.ip = ip
+        self.port = int(info.get("port") or PORT)
+        self.protocol = info.get("protocol") or "http"
+        self.alias = info.get("alias") or ip
+        self.fingerprint = info.get("fingerprint")
+        self.seen = time.time()
+
+
+class Session:
+    def __init__(self, sid, sender_ip, files, info):
+        self.id = sid
+        self.ip = sender_ip
+        self.info = info
+        self.files = files            # id → {meta…, token, path, done}
+        self.started = time.time()
+        self.last = time.time()
+        self.cancelled = False
+
+
+class TransferNode:
+    def __init__(self, log, notify, is_partner, on_activity=lambda: None):
+        self.log = log
+        self.notify = notify                  # (title, body, path=None)
+        self.is_partner = is_partner          # fingerprint → bool
+        self.on_activity = on_activity
+        self.me = Identity()
+        self.peers = {}                       # fingerprint → Peer
+        self.peers_changed = threading.Condition()
+        self.session = None                   # one incoming session at a time
+        self.lock = threading.Lock()
+        self.busy = 0                         # transfers in progress (both ways)
+        self.progress = None                  # the batch moving now (for the island and the window)
+        self.mcast = None
+
+    # ----------------------------------------------------------- progress --
+    def _begin(self, direction, peer, files, total):
+        self.progress = {"direction": direction, "peer": peer, "files": files, "total": total,
+                         "done": 0, "started": time.time(), "finished": False, "failed": False}
+
+    def _moved(self, n):
+        p = self.progress
+        if p and not p["finished"]:
+            p["done"] += n
+
+    def _end(self, failed=False):
+        p = self.progress
+        if p:
+            p["finished"] = True
+            p["failed"] = failed
+            p["ended"] = time.time()
+
+    # ------------------------------------------------------------- start --
+    def start(self):
+        node = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *_):
+                pass
+
+            def do_GET(self):
+                node._route(self, "GET")
+
+            def do_POST(self):
+                node._route(self, "POST")
+
+        for port in (PORT, PORT + 1, PORT + 2):
+            try:
+                self.http = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+                self.http.daemon_threads = True
+                self.me.port = port
+                break
+            except OSError:
+                continue  # port taken
+        else:
+            raise RuntimeError(f"Can't listen for file transfers (ports {PORT}–{PORT + 2} busy)")
+        threading.Thread(target=self.http.serve_forever, name="transfer-http", daemon=True).start()
+        self._start_multicast()
+        self.announce()
+        self.log(f"Transfer: '{self.me.alias}' on port {self.me.port}")
+
+    # ---------------------------------------------------------- discovery --
+    def _start_multicast(self):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        s.bind(("", PORT))
+        self.mcast = s
+        self.join_all()
+        threading.Thread(target=self._mcast_loop, name="transfer-mcast", daemon=True).start()
+
+    def join_all(self):
+        """Join the multicast group on every interface (call again when Wi-Fi Direct comes up)."""
+        for ip in local_ips():
+            try:
+                mreq = struct.pack("4s4s", socket.inet_aton(MCAST_GROUP), socket.inet_aton(ip))
+                self.mcast.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+            except OSError:
+                pass  # already joined
+
+    def announce(self):
+        msg = json.dumps({**self.me.info(), "announce": True}).encode()
+        for ip in local_ips():
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+                s.sendto(msg, (MCAST_GROUP, PORT))
+                s.close()
+            except OSError:
+                pass
+
+    def _mcast_loop(self):
+        while True:
+            try:
+                data, (ip, _) = self.mcast.recvfrom(65535)
+                info = json.loads(data)
+            except (OSError, ValueError):
+                continue
+            fp = info.get("fingerprint")
+            if not fp or fp == self.me.fingerprint:
+                continue  # ourselves
+            self._remember(ip, info)
+            if info.get("announce"):
+                threading.Thread(target=self._answer, args=(ip, info), daemon=True).start()
+
+    def _answer(self, ip, info):
+        """Reply to an announcement: POST /register to it, or a multicast reply if that fails."""
+        try:
+            self._request(Peer(ip, info), "POST", "/register", self.me.info(), timeout=2)
+        except (OSError, http.client.HTTPException, ValueError):
+            try:
+                s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+                s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 1)
+                s.sendto(json.dumps({**self.me.info(), "announce": False}).encode(), (MCAST_GROUP, PORT))
+                s.close()
+            except OSError:
+                pass
+
+    def _remember(self, ip, info):
+        p = Peer(ip, info)
+        with self.peers_changed:
+            self.peers[p.fingerprint] = p
+            self.peers_changed.notify_all()
+        return p
+
+    def find(self, fingerprint, addresses=(), timeout=0.0):
+        """The device with this fingerprint, checked live with /info; tries known and given addresses, then waits."""
+        candidates = []
+        known = self.peers.get(fingerprint)
+        if known:
+            candidates.append((known.ip, known.port, known.protocol))
+        for addr in addresses:
+            ip, _, port = addr.partition(":")
+            candidates.append((ip, int(port or PORT), "http"))
+        for ip, port, proto in candidates:
+            p = self._probe(ip, port, proto, fingerprint)
+            if p:
+                return p
+        deadline = time.time() + timeout
+        with self.peers_changed:
+            while time.time() < deadline:
+                p = self.peers.get(fingerprint)
+                if p and time.time() - p.seen < 30:
+                    return p
+                self.peers_changed.wait(deadline - time.time())
+        return None
+
+    def _probe(self, ip, port, proto, fingerprint):
+        try:
+            info = self._request(Peer(ip, {"port": port, "protocol": proto}), "GET", "/info", timeout=1.2)
+        except (OSError, http.client.HTTPException, ValueError):
+            return None
+        if info and info.get("fingerprint") == fingerprint:
+            return self._remember(ip, {**info, "port": port, "protocol": proto})
+        return None
+
+    # ------------------------------------------------------------- server --
+    def _route(self, h, method):
+        url = urllib.parse.urlsplit(h.path)
+        q = dict(urllib.parse.parse_qsl(url.query))
+        path = url.path
+        ip = h.client_address[0]
+        try:
+            if method == "GET" and path == API + "/info":
+                return self._reply(h, 200, self.me.info(net=False))
+            if method == "POST" and path == API + "/register":
+                info = self._body_json(h)
+                if info.get("fingerprint") and info["fingerprint"] != self.me.fingerprint:
+                    self._remember(ip, info)
+                return self._reply(h, 200, self.me.info(net=False))
+            if method == "POST" and path == API + "/prepare-upload":
+                return self._prepare_upload(h, ip, self._body_json(h))
+            if method == "POST" and path == API + "/upload":
+                return self._upload(h, ip, q)
+            if method == "POST" and path == API + "/cancel":
+                return self._cancel(h, q)
+            self._drain(h)
+            return self._reply(h, 404)
+        except (ValueError, KeyError) as e:
+            self._reply(h, 400, {"message": str(e)})
+        except OSError as e:
+            self.log(f"Transfer {path}: {e}")
+
+    def _body_json(self, h):
+        n = int(h.headers.get("Content-Length") or 0)
+        return json.loads(h.rfile.read(n) or b"{}") if n else {}
+
+    def _drain(self, h):
+        n = int(h.headers.get("Content-Length") or 0)
+        while n > 0:
+            chunk = h.rfile.read(min(CHUNK, n))
+            if not chunk:
+                break
+            n -= len(chunk)
+
+    def _reply(self, h, code, body=None):
+        data = json.dumps(body).encode() if body is not None else b""
+        h.send_response(code)
+        if body is not None:
+            h.send_header("Content-Type", "application/json")
+        h.send_header("Content-Length", str(len(data)))
+        h.end_headers()
+        if data:
+            h.wfile.write(data)
+
+    def _prepare_upload(self, h, ip, req):
+        info = req.get("info") or {}
+        files = req.get("files") or {}
+        if not files:
+            return self._reply(h, 204)
+        with self.lock:
+            s = self.session
+            if s and not s.cancelled and time.time() - s.last < 60 and s.ip != ip:
+                return self._reply(h, 409, {"message": "Blocked by another session"})
+        sender = info.get("alias") or ip
+        total = sum(int(f.get("size") or 0) for f in files.values())
+        if not self.is_partner(info.get("fingerprint")):
+            return self._reply(h, 403, {"message": "Only the paired device can send files"})
+        # Like LocalSend: nothing moves until you accept on this computer.
+        names = [safe_name(f.get("fileName")) for f in files.values()]
+        if not self._ask(sender, names, total):
+            return self._reply(h, 403, {"message": "Declined"})
+        if info.get("fingerprint"):
+            self._remember(ip, info)
+        os.makedirs(RECEIVE_DIR, exist_ok=True)
+        accepted = {}
+        with self.lock:
+            for fid, f in files.items():
+                name = safe_name(f.get("fileName"))
+                path = unique_path(RECEIVE_DIR, name)
+                open(path + ".part", "wb").close()  # claim the name for parallel uploads
+                accepted[str(fid)] = {**f, "token": secrets.token_hex(16), "path": path, "done": False}
+            sid = secrets.token_hex(12)
+            self.session = Session(sid, ip, accepted, info)
+        self.log(f"Transfer: receiving {len(files)} file(s), {human(total)} from {sender}")
+        self._begin("receive", sender, len(files), total)
+        self.on_activity()
+        return self._reply(h, 200, {"sessionId": sid, "files": {k: v["token"] for k, v in accepted.items()}})
+
+    def _ask(self, sender, names, total):
+        """Accept / Decline as a notification (the island shows it open, with both buttons)."""
+        what = names[0] if len(names) == 1 else f"{len(names)} files"
+        listing = "\n".join(names[:4]) + (f"\n+{len(names) - 4} more" if len(names) > 4 else "")
+        try:
+            r = subprocess.run(
+                ["notify-send", "--app-name", "Notify Bridge", "--icon", "document-send",
+                 "--urgency", "critical", "--expire-time", "60000",
+                 "-A", "decline=Decline", "-A", "accept=Accept", "--wait",
+                 f"{sender} wants to send you {what}", f"{human(total)}\n{listing}"],
+                capture_output=True, text=True, timeout=62)
+            return r.stdout.strip() == "accept"
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def _upload(self, h, ip, q):
+        with self.lock:
+            s = self.session
+            f = s.files.get(q.get("fileId")) if s and s.id == q.get("sessionId") else None
+        if not q.get("sessionId") or not q.get("fileId") or not q.get("token"):
+            self._drain(h)
+            return self._reply(h, 400, {"message": "Missing parameters"})
+        if not s or s.cancelled or not f or f["token"] != q.get("token") or s.ip != ip:
+            self._drain(h)
+            return self._reply(h, 403, {"message": "Invalid token or IP address"})
+        n = int(h.headers.get("Content-Length") or -1)
+        part = f["path"] + ".part"
+        sha = hashlib.sha256() if f.get("sha256") else None
+        started = time.time()
+        with self.lock:
+            self.busy += 1
+        ok = False
+        try:
+            with open(part, "wb") as out:
+                left = n
+                while left != 0:
+                    chunk = h.rfile.read(CHUNK if left < 0 else min(CHUNK, left))
+                    if not chunk:
+                        if left > 0:
+                            raise OSError("connection lost mid-file")
+                        break
+                    out.write(chunk)
+                    self._moved(len(chunk))
+                    if sha:
+                        sha.update(chunk)
+                    if left > 0:
+                        left -= len(chunk)
+                    s.last = time.time()
+                    if s.cancelled:
+                        raise OSError("cancelled")
+            if sha and sha.hexdigest().lower() != str(f["sha256"]).lower():
+                os.unlink(part)
+                return self._reply(h, 422, {"message": "Checksum mismatch"})
+            os.replace(part, f["path"])
+            ok = True
+            self._reply(h, 200)
+        finally:
+            with self.lock:
+                self.busy -= 1
+            if not ok:
+                try:
+                    os.unlink(part)
+                except OSError:
+                    pass
+                self._end(failed=True)
+            self.on_activity()
+        size = os.path.getsize(f["path"])
+        secs = max(0.001, time.time() - started)
+        self.log(f"Transfer: received {os.path.basename(f['path'])}: {human(size)} "
+                 f"in {secs:.1f}s ({size * 8 / secs / 1e6:.0f} Mbit/s)")
+        with self.lock:
+            f["done"] = True
+            finished = all(x["done"] for x in s.files.values())
+            if finished and self.session is s:
+                self.session = None
+        if finished:
+            self._end()
+            paths = [x["path"] for x in s.files.values()]
+            title = f"Received from {s.info.get('alias') or 'phone'}"
+            body = os.path.basename(paths[0]) if len(paths) == 1 else f"{len(paths)} files in Downloads/Phone"
+            self.notify(title, body, paths[0] if len(paths) == 1 else RECEIVE_DIR)
+
+    def _cancel(self, h, q):
+        with self.lock:
+            s = self.session
+            if s and s.id == q.get("sessionId"):
+                self._end(failed=True)
+                s.cancelled = True
+                self.session = None
+                for f in s.files.values():
+                    if not f["done"]:
+                        for p in (f["path"] + ".part",):
+                            try:
+                                os.unlink(p)
+                            except OSError:
+                                pass
+        self._drain(h)
+        self._reply(h, 200)
+
+    # ------------------------------------------------------------- client --
+    def _conn(self, peer, timeout):
+        return http.client.HTTPConnection(peer.ip, peer.port, timeout=timeout)
+
+    def _request(self, peer, method, path, body=None, query=None, timeout=10):
+        c = self._conn(peer, timeout)
+        try:
+            url = API + path + ("?" + urllib.parse.urlencode(query) if query else "")
+            data = json.dumps(body).encode() if body is not None else None
+            c.request(method, url, body=data, headers={"Content-Type": "application/json"} if data else {})
+            r = c.getresponse()
+            raw = r.read()
+            if r.status >= 300:
+                raise OSError(f"{path}: HTTP {r.status} {raw[:120].decode('utf-8', 'replace')}")
+            return json.loads(raw) if raw else None
+        finally:
+            c.close()
+
+    def send(self, peer, paths, cancelled=lambda: False):
+        """Send files to the paired device: prepare-upload, then every file in parallel."""
+        files = {}
+        for p in paths:
+            fid = secrets.token_hex(8)
+            st = os.stat(p)
+            name = os.path.basename(p)
+            files[fid] = {"id": fid, "fileName": name, "size": st.st_size,
+                          "fileType": _mime(name), "sha256": None, "preview": None,
+                          "metadata": {"modified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime)),
+                                       "accessed": None},
+                          "_path": p}
+        body = {"info": self.me.info(), "files": {k: {kk: vv for kk, vv in v.items() if kk != "_path"}
+                                                 for k, v in files.items()}}
+        with self.lock:
+            self.busy += 1
+        try:
+            resp = self._request(peer, "POST", "/prepare-upload", body, timeout=90)  # the other side may ask first
+            if not resp:
+                return []  # 204: nothing needed
+            sid, tokens = resp["sessionId"], resp["files"]
+            started = time.time()
+            total = sum(files[f]["size"] for f in tokens)
+            self._begin("send", peer.alias, len(tokens), total)
+
+            def one(fid):
+                f = files[fid]
+                c = self._conn(peer, 30)
+                try:
+                    q = urllib.parse.urlencode({"sessionId": sid, "fileId": fid, "token": tokens[fid]})
+                    c.putrequest("POST", f"{API}/upload?{q}")
+                    c.putheader("Content-Type", "application/octet-stream")
+                    c.putheader("Content-Length", str(f["size"]))
+                    c.endheaders()
+                    with open(f["_path"], "rb") as src:
+                        while True:
+                            if cancelled():
+                                raise OSError("cancelled")
+                            chunk = src.read(CHUNK)
+                            if not chunk:
+                                break
+                            c.send(chunk)
+                            self._moved(len(chunk))
+                            self.on_activity()
+                    r = c.getresponse()
+                    r.read()
+                    if r.status >= 300:
+                        raise OSError(f"HTTP {r.status}")
+                    return f["fileName"]
+                finally:
+                    c.close()
+
+            sent, errors = [], []
+            with ThreadPoolExecutor(PARALLEL) as pool:
+                for fid, fut in [(fid, pool.submit(one, fid)) for fid in tokens]:
+                    try:
+                        sent.append(fut.result())
+                    except (OSError, http.client.HTTPException) as e:
+                        errors.append(f"{files[fid]['fileName']}: {e}")
+            self._end(failed=bool(errors))
+            if errors:
+                try:
+                    self._request(peer, "POST", "/cancel", query={"sessionId": sid}, timeout=5)
+                except (OSError, http.client.HTTPException, ValueError):
+                    pass
+                raise OSError("; ".join(errors[:3]))
+            secs = max(0.001, time.time() - started)
+            self.log(f"Transfer: sent {len(sent)} file(s), {human(total)} to {peer.alias} "
+                     f"in {secs:.1f}s ({total * 8 / secs / 1e6:.0f} Mbit/s)")
+            return sent
+        finally:
+            with self.lock:
+                self.busy -= 1
+            self.on_activity()
+
+
+def _mime(name):
+    import mimetypes
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"

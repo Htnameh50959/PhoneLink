@@ -1,0 +1,452 @@
+package com.notifybridge;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Transfer progress, the LocalSend way: where the files are going, one bar for
+ * the whole batch with speed and time left, then every file with its own bar
+ * and state. Cancel while it runs, Done when it's finished.
+ */
+public class TransferActivity extends Activity {
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable tick = new Runnable() {
+        @Override public void run() {
+            render();
+            handler.postDelayed(this, 250);
+        }
+    };
+
+    private TextView title, subtitle, percent, speedText, leftText, empty, requestText;
+    private LinearLayout requestCard, overallCard;
+    private ProgressBar overall;
+    private LinearLayout rows;
+    private Button action;
+    private final Map<Integer, Row> rowViews = new HashMap<>();
+
+    // smoothed speed
+    private long lastBytes = -1, lastAt;
+    private double bytesPerSec;
+
+    private final class Row {
+        final TextView icon, name, detail;
+        final ProgressBar bar;
+
+        Row(FastLink.Transfer t) {
+            LinearLayout row = new LinearLayout(TransferActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16), dp(12), dp(16), dp(12));
+
+            icon = new TextView(TransferActivity.this);
+            icon.setGravity(Gravity.CENTER);
+            icon.setTextSize(18);
+            icon.setText(emoji(t.mime));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setCornerRadius(dp(12));
+            bg.setColor(color(R.color.tonal));
+            icon.setBackground(bg);
+            row.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+            LinearLayout col = new LinearLayout(TransferActivity.this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            col.setPadding(dp(14), 0, 0, 0);
+            name = text(15, R.color.text, true);
+            name.setSingleLine(true);
+            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            name.setText(t.name);
+            col.addView(name);
+            bar = new ProgressBar(TransferActivity.this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(1000);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(6));
+            lp.topMargin = dp(8);
+            lp.bottomMargin = dp(6);
+            col.addView(bar, lp);
+            detail = text(12.5f, R.color.text2, false);
+            col.addView(detail);
+            row.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            if (rows.getChildCount() > 0) {
+                View d = new View(TransferActivity.this);
+                d.setBackgroundColor(color(R.color.divider));
+                LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
+                dl.setMarginStart(dp(74));
+                rows.addView(d, dl);
+            }
+            rows.addView(row);
+            if (t.state == FastLink.Transfer.State.DONE && t.savedAs != null) {
+                row.setOnClickListener(v -> open(t));
+            }
+        }
+
+        void update(FastLink.Transfer t) {
+            int p = (int) (t.done * 1000 / Math.max(1, t.size));
+            bar.setProgress(t.state == FastLink.Transfer.State.DONE ? 1000 : p);
+            int tint;
+            String d;
+            switch (t.state) {
+                case WAITING:
+                    d = FastLink.size(t.size) + (t.outgoing ? " · Waiting" : " · Waiting for you to accept");
+                    tint = R.color.idle;
+                    break;
+                case ACTIVE:
+                    d = FastLink.size(t.done) + " of " + FastLink.size(t.size) + " · " + (p / 10) + "%";
+                    tint = R.color.accent;
+                    break;
+                case DONE:
+                    long ms = Math.max(1, t.endedAt - t.startedAt);
+                    d = FastLink.size(t.size) + " · " + (t.outgoing ? "Sent" : "Saved") + " · " + mbit(t.size * 1000.0 / ms);
+                    tint = R.color.good;
+                    if (!t.outgoing && t.savedAs != null) {
+                        d += " · Tap to open";
+                        ((View) name.getParent().getParent()).setOnClickListener(v -> open(t));
+                    }
+                    break;
+                case CANCELED:
+                    d = FastLink.size(t.size) + " · " + (t.error != null ? t.error : "Cancelled");
+                    tint = R.color.idle;
+                    break;
+                default:
+                    d = "Failed" + (t.error != null ? " · " + t.error : "");
+                    tint = R.color.bad;
+            }
+            detail.setText(d);
+            detail.setTextColor(color(t.state == FastLink.Transfer.State.FAILED ? R.color.bad : R.color.text2));
+            bar.setProgressTintList(ColorStateList.valueOf(color(tint)));
+            bar.setIndeterminate(false);
+        }
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(20);
+        content.setPadding(pad, dp(28), pad, dp(28));
+        scroll.addView(content);
+        setContentView(scroll);
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top, bottom;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                top = bars.top;
+                bottom = bars.bottom;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+            }
+            content.setPadding(pad, dp(28) + top, pad, dp(28) + bottom);
+            return insets;
+        });
+
+        title = text(26, R.color.text, true);
+        content.addView(title);
+        subtitle = text(14, R.color.text2, false);
+        LinearLayout.LayoutParams sl = wrap();
+        sl.topMargin = dp(4);
+        content.addView(subtitle, sl);
+
+        // incoming request: Accept / Decline before anything moves
+        requestCard = new LinearLayout(this);
+        requestCard.setOrientation(LinearLayout.VERTICAL);
+        requestCard.setBackgroundResource(R.drawable.card);
+        requestCard.setPadding(dp(20), dp(18), dp(20), dp(18));
+        requestCard.setVisibility(View.GONE);
+        LinearLayout.LayoutParams rl = wrapWide();
+        rl.topMargin = dp(20);
+        content.addView(requestCard, rl);
+        requestText = text(15, R.color.text, false);
+        requestText.setLineSpacing(dp(3), 1f);
+        requestCard.addView(requestText);
+        LinearLayout answers = new LinearLayout(this);
+        answers.setOrientation(LinearLayout.HORIZONTAL);
+        Button decline = pill("Decline", false);
+        decline.setOnClickListener(v -> FastLink.get(this).answer(false));
+        Button accept = pill("Accept", true);
+        accept.setOnClickListener(v -> FastLink.get(this).answer(true));
+        answers.addView(decline, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams accl = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        accl.setMarginStart(dp(10));
+        answers.addView(accept, accl);
+        LinearLayout.LayoutParams ansl = wrapWide();
+        ansl.topMargin = dp(16);
+        requestCard.addView(answers, ansl);
+
+        // overall card: big percent, bar, speed and time left
+        LinearLayout card = new LinearLayout(this);
+        overallCard = card;
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundResource(R.drawable.card);
+        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        LinearLayout.LayoutParams cl = wrapWide();
+        cl.topMargin = dp(20);
+        content.addView(card, cl);
+
+        percent = text(40, R.color.text, true);
+        card.addView(percent);
+        overall = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        overall.setMax(1000);
+        overall.setProgressTintList(ColorStateList.valueOf(color(R.color.accent)));
+        LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10));
+        ol.topMargin = dp(10);
+        card.addView(overall, ol);
+        LinearLayout stats = new LinearLayout(this);
+        stats.setOrientation(LinearLayout.HORIZONTAL);
+        speedText = text(13.5f, R.color.text2, false);
+        leftText = text(13.5f, R.color.text2, false);
+        leftText.setGravity(Gravity.END);
+        stats.addView(speedText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        stats.addView(leftText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams stl = wrapWide();
+        stl.topMargin = dp(10);
+        card.addView(stats, stl);
+
+        TextView filesLabel = text(12, R.color.text2, true);
+        filesLabel.setText("FILES");
+        filesLabel.setLetterSpacing(0.08f);
+        LinearLayout.LayoutParams fl = wrap();
+        fl.topMargin = dp(24);
+        fl.bottomMargin = dp(10);
+        fl.setMarginStart(dp(8));
+        content.addView(filesLabel, fl);
+
+        rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        rows.setBackgroundResource(R.drawable.card);
+        content.addView(rows, wrapWide());
+
+        empty = text(14, R.color.text2, false);
+        empty.setText("Nothing is being sent or received.\nShare files to Notify Bridge, or send them from the computer.");
+        empty.setPadding(dp(20), dp(20), dp(20), dp(20));
+        rows.addView(empty);
+
+        action = new Button(this);
+        action.setAllCaps(false);
+        action.setTextSize(16);
+        action.setStateListAnimator(null);
+        action.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        al.topMargin = dp(24);
+        content.addView(action, al);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.post(tick);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        handler.removeCallbacks(tick);
+    }
+
+    private Button pill(String label, boolean primary) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(15);
+        b.setStateListAnimator(null);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        b.setBackgroundResource(primary ? R.drawable.btn_primary : R.drawable.btn_tonal);
+        b.setTextColor(color(primary ? R.color.on_accent : R.color.on_tonal));
+        return b;
+    }
+
+    private void render() {
+        FastLink link = FastLink.get(this);
+        List<FastLink.Transfer> list = link.transfers();
+        String pc = Prefs.deviceName(this);
+        String phase = link.phase();
+        FastLink.Request req = link.pendingRequest();
+        requestCard.setVisibility(req != null ? View.VISIBLE : View.GONE);
+        overallCard.setVisibility(req != null ? View.GONE : View.VISIBLE);
+        action.setVisibility(req != null ? View.GONE : View.VISIBLE);
+        if (req != null) {
+            requestText.setText(req.from + " wants to send you " + req.files.size() + " file"
+                    + (req.files.size() == 1 ? "" : "s") + " (" + FastLink.size(req.bytes()) + ").\n"
+                    + "They'll be saved in Download/Notify Bridge.");
+        }
+
+        long total = 0, done = 0;
+        int finished = 0, failed = 0, outgoing = 0;
+        boolean running = phase != null;
+        for (FastLink.Transfer t : list) {
+            total += t.size;
+            done += t.state == FastLink.Transfer.State.DONE ? t.size : t.done;
+            if (t.outgoing) outgoing++;
+            if (t.finished()) finished++;
+            else running = true;
+            if (t.state == FastLink.Transfer.State.FAILED) failed++;
+        }
+
+        boolean sending = outgoing * 2 >= list.size();
+        if (req != null) {
+            title.setText("Incoming files");
+        } else if (list.isEmpty()) {
+            title.setText("Transfers");
+        } else {
+            title.setText((sending ? "Sending to " : "Receiving from ") + pc);
+        }
+        if (req != null) {
+            subtitle.setText("From " + req.from);
+        } else if (phase != null) {
+            subtitle.setText(phase);
+        } else if (list.isEmpty()) {
+            subtitle.setText("Files go over Wi-Fi Direct, straight between the phone and " + pc + ".");
+        } else {
+            subtitle.setText(finished + " of " + list.size() + " file" + (list.size() == 1 ? "" : "s")
+                    + " · " + FastLink.size(done) + " of " + FastLink.size(total));
+        }
+
+        int p = total > 0 ? (int) (done * 1000 / total) : 0;
+        overall.setIndeterminate(phase != null && done == 0);
+        overall.setProgress(p);
+        percent.setText(list.isEmpty() ? "—" : (p / 10) + "%");
+        overall.setProgressTintList(ColorStateList.valueOf(color(
+                !running && failed > 0 ? R.color.bad : !running && !list.isEmpty() ? R.color.good : R.color.accent)));
+
+        // speed: smoothed over the last samples
+        long now = SystemClock.elapsedRealtime();
+        if (lastBytes >= 0 && now > lastAt && done >= lastBytes) {
+            double inst = (done - lastBytes) * 1000.0 / (now - lastAt);
+            bytesPerSec = bytesPerSec == 0 ? inst : bytesPerSec * 0.7 + inst * 0.3;
+        }
+        lastBytes = done;
+        lastAt = now;
+        if (running && phase == null && bytesPerSec > 1) {
+            speedText.setText(mbit(bytesPerSec));
+            long secs = (long) ((total - done) / bytesPerSec);
+            leftText.setText(secs < 1 ? "almost done" : "about " + duration(secs) + " left");
+        } else if (!running && !list.isEmpty()) {
+            long first = Long.MAX_VALUE, last = 0;
+            for (FastLink.Transfer t : list) {
+                if (t.startedAt > 0) first = Math.min(first, t.startedAt);
+                last = Math.max(last, t.endedAt);
+            }
+            speedText.setText(first < last ? "Average " + mbit(done * 1000.0 / (last - first)) : "");
+            leftText.setText(failed > 0 ? failed + " failed" : "Finished");
+        } else {
+            speedText.setText(phase != null ? "Wi-Fi Direct" : "");
+            leftText.setText("");
+        }
+
+        // rows
+        empty.setVisibility(list.isEmpty() ? View.VISIBLE : View.GONE);
+        if (list.isEmpty() && !rowViews.isEmpty()) {
+            rows.removeAllViews();
+            rows.addView(empty);
+            rowViews.clear();
+        }
+        for (FastLink.Transfer t : list) {
+            Row r = rowViews.get(t.id);
+            if (r == null) {
+                if (rowViews.isEmpty()) {
+                    rows.removeAllViews();
+                    rows.addView(empty);
+                    empty.setVisibility(View.GONE);
+                }
+                r = new Row(t);
+                rowViews.put(t.id, r);
+            }
+            r.update(t);
+        }
+
+        if (running) {
+            action.setText("Cancel");
+            action.setBackgroundResource(R.drawable.btn_tonal);
+            action.setTextColor(color(R.color.bad));
+            action.setOnClickListener(v -> link.cancelAll());
+        } else {
+            action.setText("Done");
+            action.setBackgroundResource(R.drawable.btn_primary);
+            action.setTextColor(color(R.color.on_accent));
+            action.setOnClickListener(v -> finish());
+        }
+    }
+
+    private void open(FastLink.Transfer t) {
+        if (t.savedAs == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(t.savedAs, t.mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (android.content.ActivityNotFoundException ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------- helpers --
+
+    private static String emoji(String mime) {
+        if (mime == null) return "📄";
+        if (mime.startsWith("image/")) return "🖼️";
+        if (mime.startsWith("video/")) return "🎬";
+        if (mime.startsWith("audio/")) return "🎵";
+        if (mime.contains("pdf")) return "📕";
+        if (mime.contains("zip") || mime.contains("compressed") || mime.contains("archive")) return "🗜️";
+        if (mime.contains("android.package")) return "📦";
+        return "📄";
+    }
+
+    private static String mbit(double bytesPerSec) {
+        double m = bytesPerSec * 8 / 1e6;
+        return m >= 10 ? String.format(Locale.US, "%.0f Mbit/s", m) : String.format(Locale.US, "%.1f Mbit/s", m);
+    }
+
+    private static String duration(long s) {
+        if (s < 60) return s + " s";
+        if (s < 3600) return (s / 60) + " min " + (s % 60) + " s";
+        return (s / 3600) + " h " + (s % 3600 / 60) + " min";
+    }
+
+    private TextView text(float sp, int colorRes, boolean bold) {
+        TextView t = new TextView(this);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color(colorRes));
+        if (bold) t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        return t;
+    }
+
+    private LinearLayout.LayoutParams wrap() {
+        return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+
+    private LinearLayout.LayoutParams wrapWide() {
+        return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+
+    private int color(int res) {
+        return getColor(res);
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}

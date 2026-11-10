@@ -9,3 +9,4 @@ android/local.properties
 # Python
 __pycache__/
 *.pyc
+NotifyBridge.apk

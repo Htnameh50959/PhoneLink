@@ -3,13 +3,19 @@ package com.notifybridge;
 import android.app.Notification;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.util.Base64;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -56,9 +62,19 @@ public class NotificationForwarder extends NotificationListenerService {
             j.put("title", title);
             j.put("text", text);
             j.put("time", sbn.getPostTime());
+            // The app's icon (small PNG) so the computer can show it next to the name.
+            String icon = appIcon(sbn.getPackageName());
+            if (icon != null) j.put("icon", icon);
             BluetoothSender.get(this).send(j);
         } catch (JSONException ignored) {
         }
+    }
+
+    @Override
+    public void onListenerConnected() {
+        // This service lives as long as notification access is on: keep the link to the computer up.
+        BluetoothSender.get(this).keepConnected();
+        FileTransfer.get(this).start(); // the computer can send us files
     }
 
     @Override
@@ -80,6 +96,34 @@ public class NotificationForwarder extends NotificationListenerService {
         } catch (PackageManager.NameNotFoundException e) {
             return sbn.getPackageName();
         }
+    }
+
+    // Package → base64 PNG of its launcher icon (null if it couldn't be drawn).
+    private final Map<String, String> iconCache = new HashMap<>();
+
+    private String appIcon(String pkg) {
+        synchronized (iconCache) {
+            if (iconCache.containsKey(pkg)) return iconCache.get(pkg);
+        }
+        String out = null;
+        try {
+            Drawable d = getPackageManager().getApplicationIcon(pkg);
+            int size = 96;
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Drawable copy = d.getConstantState() != null ? d.getConstantState().newDrawable().mutate() : d;
+            copy.setBounds(0, 0, size, size);
+            copy.draw(new Canvas(bmp));
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, png);
+            bmp.recycle();
+            out = Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP);
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {
+        }
+        synchronized (iconCache) {
+            if (iconCache.size() > 200) iconCache.clear();
+            iconCache.put(pkg, out);
+        }
+        return out;
     }
 
     private static String str(CharSequence cs) {

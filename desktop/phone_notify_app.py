@@ -8,6 +8,7 @@ on/off (it also starts at login), and lists recently received notifications.
 import datetime
 import json
 import os
+import socket
 import subprocess
 import sys
 
@@ -119,6 +120,32 @@ class Window(Adw.ApplicationWindow):
         group.add(how)
         page.append(group)
 
+        # --- fast transfers (Wi-Fi Direct)
+        files = Adw.PreferencesGroup(
+            title="Send to phone",
+            description="Files go over Wi-Fi Direct — no shared Wi-Fi needed. "
+                        "From the phone, share files to Notify Bridge.")
+        send = Adw.ActionRow(title="Send files", subtitle="They arrive in Download/Notify Bridge on the phone",
+                             activatable=True)
+        send.add_prefix(Gtk.Image(icon_name="document-send-symbolic"))
+        send.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        send.connect("activated", self._on_send_files)
+        # live progress while files are moving (either way)
+        self.xfer = Adw.ActionRow(title="Transfer", visible=False)
+        self.xfer_icon = Gtk.Image(icon_name="go-up-symbolic")
+        self.xfer.add_prefix(self.xfer_icon)
+        self.xfer_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, hexpand=True, width_request=140)
+        self.xfer.add_suffix(self.xfer_bar)
+        files.add(self.xfer)
+        files.add(send)
+        GLib.timeout_add(600, self._poll_transfer)
+        folder = Adw.ActionRow(title="Received files", subtitle="~/Downloads/Phone", activatable=True)
+        folder.add_prefix(Gtk.Image(icon_name="folder-download-symbolic"))
+        folder.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        folder.connect("activated", self._open_received)
+        files.add(folder)
+        page.append(files)
+
         # --- recent notifications
         self.recent = Adw.PreferencesGroup(title="Recent notifications")
         clear = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Clear history",
@@ -218,6 +245,70 @@ class Window(Adw.ApplicationWindow):
             msg = f"Couldn't change the receiver: {r.stderr.strip()[:120]}"
         self.toasts.add_toast(Adw.Toast(title=msg))
         self.refresh()
+
+    def _poll_transfer(self):
+        """Show the transfer the receiver is running (asks it over its control socket)."""
+        p = None
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(0.3)
+            s.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+                                   "phone-notify.sock"))
+            with s:
+                s.sendall(b'{"cmd": "status"}\n')
+                p = json.loads(s.makefile("rb").readline() or b"{}").get("progress")
+        except (OSError, ValueError):
+            p = None
+        self.xfer.set_visible(bool(p))
+        if p:
+            sending = p["direction"] == "send"
+            frac = p["done"] / p["total"] if p["total"] else 0
+            files = f" · {p['files']} files" if p["files"] > 1 else ""
+            if p["finished"]:
+                done = ("Not sent" if p["failed"] else "Sent") if sending \
+                    else ("Not received" if p["failed"] else "Received")
+                self.xfer.set_title(done + files)
+                self.xfer.set_subtitle("")
+                self.xfer_icon.set_from_icon_name("dialog-error-symbolic" if p["failed"] else "object-select-symbolic")
+                self.xfer_bar.set_fraction(1.0 if not p["failed"] else frac)
+            else:
+                self.xfer.set_title(f"{'Sending to' if sending else 'Receiving from'} {p['peer']}{files}")
+                left = p.get("seconds_left")
+                eta = f" · about {left} s left" if left is not None and left > 1 else ""
+                self.xfer.set_subtitle(f"{int(frac * 100)}% · {p['speed']}{eta}")
+                self.xfer_icon.set_from_icon_name("go-up-symbolic" if sending else "go-down-symbolic")
+                self.xfer_bar.set_fraction(frac)
+        return True
+
+    def _open_received(self, _row):
+        path = os.path.expanduser("~/Downloads/Phone")
+        os.makedirs(path, exist_ok=True)
+        subprocess.Popen(["xdg-open", path])
+
+    def _on_send_files(self, _row):
+        dialog = Gtk.FileDialog(title="Send to phone", modal=True)
+        dialog.open_multiple(self, None, self._on_files_chosen)
+
+    def _on_files_chosen(self, dialog, result):
+        try:
+            chosen = dialog.open_multiple_finish(result)
+        except GLib.Error:
+            return  # cancelled
+        paths = [f.get_path() for f in chosen if f.get_path()]
+        if not paths:
+            return
+        sender = os.path.join(os.path.dirname(os.path.realpath(__file__)), "phone_send.py")
+        r = subprocess.run([sys.executable, sender, *paths], capture_output=True, text=True)
+        try:
+            resp = json.loads(r.stdout)
+        except ValueError:
+            resp = {"ok": False, "error": r.stderr.strip()[:160]}
+        if resp.get("ok"):
+            n = resp.get("queued", len(paths))
+            msg = f"Sending {n} file{'s' if n != 1 else ''} over Wi-Fi Direct…"
+        else:
+            msg = resp.get("error") or "Couldn't send"
+        self.toasts.add_toast(Adw.Toast(title=msg, timeout=5))
 
     def _on_clear(self, _btn):
         try:
