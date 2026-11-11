@@ -19,6 +19,8 @@
     <!-- Copied text from the Island app (same signing key only) -->
     <permission android:name="com.notifybridge.permission.CLIPBOARD"
         android:protectionLevel="signature" />
+    <!-- Island sends the copy only to an app holding this permission, so hold it too -->
+    <uses-permission android:name="com.notifybridge.permission.CLIPBOARD" />
 
     <application
         android:label="@string/app_name"
