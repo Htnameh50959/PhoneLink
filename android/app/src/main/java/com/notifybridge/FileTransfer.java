@@ -29,7 +29,11 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -52,6 +56,10 @@ import java.util.concurrent.Future;
  *   POST /api/notifybridge/v1/prepare-upload    {info, files} → {sessionId, files: id→token}
  *   POST /api/notifybridge/v1/upload?sessionId&fileId&token   raw bytes
  *   POST /api/notifybridge/v1/cancel?sessionId
+ *
+ * Each file's SHA-256 goes in prepare-upload (like LocalSend); the receiver
+ * hashes the bytes as they arrive and answers 422 instead of keeping a file
+ * that doesn't match.
  *
  * Discovery: the computer's fingerprint and addresses arrive over Bluetooth;
  * otherwise a multicast announcement on 224.0.0.168:53318 makes the computer
@@ -112,6 +120,7 @@ final class FileTransfer {
 
     private static final class In {
         String token;
+        String sha256; // what the sender says the file hashes to, or null
         FastLink.Transfer transfer;
         volatile boolean done;
     }
@@ -268,6 +277,8 @@ final class FileTransfer {
             JSONObject f = files.getJSONObject(id);
             In inFile = new In();
             inFile.token = randomHex(16);
+            String sha = f.optString("sha256", "");
+            if (sha.matches("[0-9a-fA-F]{64}")) inFile.sha256 = sha.toLowerCase(java.util.Locale.ROOT);
             String name = safeName(f.optString("fileName", "file"));
             String mime = f.optString("fileType", "");
             if (mime.isEmpty()) mime = FastLink.guessMime(name);
@@ -314,6 +325,8 @@ final class FileTransfer {
         t.state = FastLink.Transfer.State.ACTIVE;
         t.startedAt = SystemClock.elapsedRealtime();
         boolean ok = false;
+        String error = "transfer failed";
+        MessageDigest sha = f.sha256 != null ? newSha256() : null;
         try {
             if (Build.VERSION.SDK_INT < 29) throw new IOException("needs Android 10");
             ContentValues v = new ContentValues();
@@ -332,11 +345,17 @@ final class FileTransfer {
                     int n = in.read(buf, 0, (int) Math.min(buf.length, left));
                     if (n < 0) throw new IOException("connection lost mid-file");
                     file.write(buf, 0, n);
+                    if (sha != null) sha.update(buf, 0, n);
                     left -= n;
                     t.done += n;
                     s.last = SystemClock.elapsedRealtime();
                     FastLink.get(ctx).moved(n);
                 }
+            }
+            if (sha != null && !hex(sha.digest()).equals(f.sha256)) {
+                error = "arrived damaged (checksum mismatch)";
+                reply(out, 422, msg("Checksum mismatch"));
+                return; // the half-written file is deleted below
             }
             ContentValues done = new ContentValues();
             done.put(MediaStore.MediaColumns.IS_PENDING, 0);
@@ -346,7 +365,7 @@ final class FileTransfer {
             reply(out, 200, null);
         } finally {
             if (!ok && uri != null) cr.delete(uri, null, null);
-            FastLink.get(ctx).finished(t, ok, ok ? null : "transfer failed");
+            FastLink.get(ctx).finished(t, ok, ok ? null : error);
             if (ok) FastLink.get(ctx).received(t);
             f.done = true;
             boolean all = true;
@@ -474,7 +493,7 @@ final class FileTransfer {
                 j.put("fileName", f.name);
                 j.put("size", f.size);
                 j.put("fileType", f.mime);
-                j.put("sha256", JSONObject.NULL);
+                j.put("sha256", f.sha256 != null ? f.sha256 : JSONObject.NULL);
                 j.put("preview", JSONObject.NULL);
                 list.put(id, j);
             }
@@ -559,6 +578,7 @@ final class FileTransfer {
                 }
             }
             int code = c.getResponseCode();
+            if (code == 422) throw new IOException("damaged on the way (checksum mismatch)");
             if (code >= 300) throw new IOException("the computer answered " + code);
             FastLink.get(ctx).finished(t, true, null);
         } catch (IOException e) {
@@ -606,7 +626,8 @@ final class FileTransfer {
     private static void reply(OutputStream out, int code, JSONObject body) throws IOException {
         byte[] data = body != null ? body.toString().getBytes(StandardCharsets.UTF_8) : new byte[0];
         String reason = code == 200 ? "OK" : code == 204 ? "No Content" : code == 400 ? "Bad Request"
-                : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 409 ? "Conflict" : "Error";
+                : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 409 ? "Conflict"
+                : code == 422 ? "Unprocessable Entity" : "Error";
         String head = "HTTP/1.1 " + code + " " + reason + "\r\n"
                 + (body != null ? "Content-Type: application/json\r\n" : "")
                 + "Content-Length: " + data.length + "\r\nConnection: close\r\n\r\n";
@@ -667,6 +688,48 @@ final class FileTransfer {
             }
         }
         return m;
+    }
+
+    /**
+     * SHA-256 of a file we're about to send, or null if it can't be read twice
+     * (a pipe, say): then the computer just doesn't check it. Reads by position,
+     * so the descriptor is still at the start for the upload.
+     */
+    static String sha256(FastLink.OutFile f) {
+        MessageDigest sha = newSha256();
+        if (sha == null) return null;
+        try (FileInputStream in = new FileInputStream(f.pfd.getFileDescriptor())) {
+            FileChannel ch = in.getChannel();
+            byte[] buf = new byte[BUF];
+            ByteBuffer bb = ByteBuffer.wrap(buf);
+            long pos = 0;
+            while (pos < f.size) {
+                if (f.transfer != null && f.transfer.state == FastLink.Transfer.State.CANCELED) return null;
+                bb.clear();
+                bb.limit((int) Math.min(buf.length, f.size - pos));
+                int n = ch.read(bb, pos);
+                if (n < 0) return null; // shorter than it said: the upload will fail anyway
+                sha.update(buf, 0, n);
+                pos += n;
+            }
+            return hex(sha.digest());
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            return null;
+        }
+    }
+
+    private static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(Character.forDigit((x >> 4) & 0xf, 16)).append(Character.forDigit(x & 0xf, 16));
+        return sb.toString();
     }
 
     private static final SecureRandom random = new SecureRandom();

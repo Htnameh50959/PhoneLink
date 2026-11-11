@@ -64,6 +64,7 @@ final class FastLink {
         final long size;
         final ParcelFileDescriptor pfd;
         Transfer transfer;
+        volatile String sha256; // filled in before sending; null = not checked
 
         OutFile(String name, String mime, long size, ParcelFileDescriptor pfd) {
             this.name = name;
@@ -324,8 +325,21 @@ final class FastLink {
         FileTransfer ft = FileTransfer.get(ctx);
         ft.start();
         new Thread(() -> {
+            // Hash the files (for the computer's checksum check) while we look for it.
+            Thread hashing = new Thread(() -> {
+                for (OutFile f : files) f.sha256 = FileTransfer.sha256(f);
+            }, "hash-files");
+            hashing.start();
             FileTransfer.Peer pc = ft.findPc(1500);
             if (pc == null && !allCancelled(files)) pc = viaWifiDirect();
+            if (pc != null && hashing.isAlive()) {
+                phase = "Checking files…";
+                try {
+                    hashing.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             if (allCancelled(files)) {
                 for (OutFile f : files) closeQuietly(f.pfd);
                 return;

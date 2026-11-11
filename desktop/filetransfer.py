@@ -8,6 +8,8 @@ multicast group, and only the paired device is accepted).
               Bluetooth the devices also swap fingerprints and addresses.
   receiving   POST /api/notifybridge/v1/prepare-upload  {info, files} → {sessionId, files: id→token}
               POST /api/notifybridge/v1/upload?sessionId&fileId&token  raw bytes, files in parallel
+                   (each file's SHA-256 comes in prepare-upload, like LocalSend; the
+                   receiver checks it before saving and answers 422 on a mismatch)
               POST /api/notifybridge/v1/cancel?sessionId
               GET  /api/notifybridge/v1/info
   sending     the same calls, made to the other device's server
@@ -45,6 +47,16 @@ def safe_name(name):
     name = os.path.basename((name or "").replace("\\", "/")).strip().replace("\x00", "")
     name = re.sub(r'[/\\:*?"<>|\r\n]+', "_", name)
     return name[:200] or "file"
+
+
+def sha256_file(path, cancelled=lambda: False):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(CHUNK):
+            if cancelled():
+                raise OSError("cancelled")
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def unique_path(folder, name):
@@ -421,7 +433,7 @@ class TransferNode:
                     if s.cancelled:
                         raise OSError("cancelled")
             if sha and sha.hexdigest().lower() != str(f["sha256"]).lower():
-                os.unlink(part)
+                self.log(f"Transfer: {os.path.basename(f['path'])} arrived damaged (checksum mismatch), discarded")
                 return self._reply(h, 422, {"message": "Checksum mismatch"})
             os.replace(part, f["path"])
             ok = True
@@ -489,13 +501,17 @@ class TransferNode:
 
     def send(self, peer, paths, cancelled=lambda: False):
         """Send files to the paired device: prepare-upload, then every file in parallel."""
+        # SHA-256 of every file first (hashlib releases the GIL, so in parallel),
+        # so the other side can check each one before keeping it.
+        with ThreadPoolExecutor(PARALLEL) as pool:
+            digests = list(pool.map(lambda p: sha256_file(p, cancelled), paths))
         files = {}
-        for p in paths:
+        for p, digest in zip(paths, digests):
             fid = secrets.token_hex(8)
             st = os.stat(p)
             name = os.path.basename(p)
             files[fid] = {"id": fid, "fileName": name, "size": st.st_size,
-                          "fileType": _mime(name), "sha256": None, "preview": None,
+                          "fileType": _mime(name), "sha256": digest, "preview": None,
                           "metadata": {"modified": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(st.st_mtime)),
                                        "accessed": None},
                           "_path": p}
@@ -532,9 +548,11 @@ class TransferNode:
                             self._moved(len(chunk))
                             self.on_activity()
                     r = c.getresponse()
-                    r.read()
+                    raw = r.read()
+                    if r.status == 422:
+                        raise OSError("damaged on the way (checksum mismatch)")
                     if r.status >= 300:
-                        raise OSError(f"HTTP {r.status}")
+                        raise OSError(f"HTTP {r.status} {raw[:120].decode('utf-8', 'replace')}".strip())
                     return f["fileName"]
                 finally:
                     c.close()
