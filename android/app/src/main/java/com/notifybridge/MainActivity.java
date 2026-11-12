@@ -164,9 +164,9 @@ public class MainActivity extends Activity {
         ongoing.setChecked(Prefs.includeOngoing(this));
         ongoing.setOnCheckedChangeListener((b, on) -> Prefs.setIncludeOngoing(this, on));
         // Ask once, so Answer / Decline on the computer work even without buttons on the call notification.
-        if (Prefs.calls(this) && !CallRelay.canControlCalls(this)
-                && !getSharedPreferences("notify_bridge", MODE_PRIVATE).getBoolean("asked_calls", false)) {
-            getSharedPreferences("notify_bridge", MODE_PRIVATE).edit().putBoolean("asked_calls", true).apply();
+        if (Prefs.calls(this) && !CallRelay.hasPhoneState(this)
+                && !getSharedPreferences("notify_bridge", MODE_PRIVATE).getBoolean("asked_calls2", false)) {
+            getSharedPreferences("notify_bridge", MODE_PRIVATE).edit().putBoolean("asked_calls2", true).apply();
             askCallPermission();
         }
         Switch calls = findViewById(R.id.swCalls);
@@ -192,10 +192,13 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(refresher);
     }
 
-    /** So Answer / Decline on the computer also work when the dialer's notification has no buttons. */
+    /** Phone state (when it rings), call log and contacts (who), answer/end calls (the buttons). */
     private void askCallPermission() {
-        if (!CallRelay.canControlCalls(this)) {
-            requestPermissions(new String[]{Manifest.permission.ANSWER_PHONE_CALLS}, 3);
+        for (String p : CallRelay.permissions()) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(CallRelay.permissions(), 3);
+                return;
+            }
         }
     }
 

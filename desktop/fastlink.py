@@ -111,8 +111,10 @@ class Bridge:
 
     def bt_detached(self, link):
         with self.lock:
-            if self.bt is link:
-                self.bt = None
+            if self.bt is not link:
+                return
+            self.bt = None
+        self.calls.end_all()
 
     def on_phone_hello(self, msg):
         """The phone's hello carries its transfer fingerprint, port and addresses."""

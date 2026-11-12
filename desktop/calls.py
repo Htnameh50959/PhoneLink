@@ -49,6 +49,8 @@ class Calls:
                     players, self.paused = self.paused, []
                     threading.Thread(target=self.remote.resume_media, args=(players,), daemon=True).start()
                 return
+            if call and call["state"] == state and call["name"] == name:
+                return  # nothing new to show
             if not self.calls and not self.paused:
                 self.paused = self.remote.pause_media()
             app = msg.get("app") or "Phone"
@@ -64,10 +66,21 @@ class Calls:
                 body = f"{app} on {phone}"
                 actions = ["hangup", "Hang up"] if msg.get("can_decline") else []
                 urgency = 1
-            nid = self._notify(call["id"] if call else 0, summary, body, actions, urgency, state == "ringing")
+            # A fresh notification for every change, never an in-place update: the
+            # Custom Island keeps showing an updated one's old text, and holds on to it.
+            if call:
+                self._close(call["id"])
+            nid = self._notify(0, summary, body, actions, urgency, state == "ringing")
             self.calls[key] = {"id": nid, "state": state, "name": name}
             if not call or call["state"] != state:
                 self.log(f"Call: {summary}")
+
+    def end_all(self):
+        """The phone's link dropped: we won't hear how its calls end, so end them here."""
+        with self.lock:
+            keys = list(self.calls)
+        for key in keys:
+            self.on_call({"key": key, "state": "ended"}, "")
 
     # ------------------------------------------------------- notifications --
     def _notify(self, replaces, summary, body, actions, urgency, ringing):
