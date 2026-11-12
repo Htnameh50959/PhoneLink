@@ -240,7 +240,7 @@ def main():
         except dbus.DBusException:
             pass
         try:
-            bridge.remote.shutdown()  # a sound delay left on would leave the computer silent
+            bridge.remote.shutdown()  # close the remote-control session
         except Exception as e:  # noqa: BLE001 (stopping anyway)
             log(f"Remote control shutdown: {e}")
         connected.clear()

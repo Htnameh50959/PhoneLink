@@ -36,7 +36,7 @@ import java.util.List;
 
 /**
  * Control the computer from the phone: touchpad and keyboard, its screen live,
- * media with volume, sound delay and brightness, a slide clicker, and power.
+ * media with volume and brightness, a slide clicker, and power.
  */
 public class RemoteActivity extends Activity {
 
@@ -64,12 +64,10 @@ public class RemoteActivity extends Activity {
     private final List<TextView> qualityChips = new ArrayList<>();
 
     // media page
-    private TextView npApp, npTitle, npArtist, volValue, delayValue, delayHint, brightValue;
+    private TextView npApp, npTitle, npArtist, volValue, brightValue;
     private ImageButton playBtn, muteBtn;
-    private SeekBar volBar, brightBar, delayBar;
-    private static final int MAX_DELAY_MS = 15000;
-    private boolean delayTouching;
-    private View brightCard, delayCard;
+    private SeekBar volBar, brightBar;
+    private View brightCard;
     private boolean volTouching, brightTouching;
     private long lastVolSent, lastBrightSent;
 
@@ -556,63 +554,6 @@ public class RemoteActivity extends Activity {
         vol.addView(volValue);
         col.addView(vol);
 
-        // sound delay (lip-sync)
-        col.addView(section("Sound delay (lip-sync)"));
-        LinearLayout delay = card();
-        delayCard = delay;
-        delay.setPadding(dp(16), dp(12), dp(16), dp(14));
-        LinearLayout drow = new LinearLayout(this);
-        drow.setOrientation(LinearLayout.HORIZONTAL);
-        drow.setGravity(Gravity.CENTER_VERTICAL);
-        drow.addView(smallButton("−50 ms", v -> rc.command("audio_delay", "down")));
-        delayValue = text(22, R.color.text, true);
-        delayValue.setGravity(Gravity.CENTER);
-        drow.addView(delayValue, new LinearLayout.LayoutParams(0, -2, 1f));
-        drow.addView(smallButton("+50 ms", v -> rc.command("audio_delay", "up")));
-        delay.addView(drow);
-
-        // 0–15 s in 50 ms steps; sent when you let go (each change shifts the sound)
-        delayBar = new SeekBar(this);
-        delayBar.setMax(MAX_DELAY_MS / 50);
-        delayBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar sb, int p, boolean user) {
-                if (user) delayValue.setText(delayText(p * 50));
-            }
-            @Override public void onStartTrackingTouch(SeekBar sb) { delayTouching = true; }
-            @Override public void onStopTrackingTouch(SeekBar sb) {
-                delayTouching = false;
-                rc.command("audio_delay", "set", "value", sb.getProgress() * 50);
-            }
-        });
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
-        blp.topMargin = dp(10);
-        delay.addView(delayBar, blp);
-
-        LinearLayout presets = new LinearLayout(this);
-        presets.setOrientation(LinearLayout.HORIZONTAL);
-        int[] quick = {0, 500, 1000, 2000, 5000, 10000, 15000};
-        for (int i = 0; i < quick.length; i++) {
-            int ms = quick[i];
-            TextView chip = smallButton(ms == 0 ? "Off" : delayText(ms),
-                    v -> rc.command("audio_delay", ms == 0 ? "reset" : "set", "value", ms));
-            chip.setPadding(0, 0, 0, 0);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-            if (i > 0) lp.setMarginStart(dp(5));
-            presets.addView(chip, lp);
-        }
-        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(-1, -2);
-        plp.topMargin = dp(10);
-        delay.addView(presets, plp);
-
-        delayHint = text(12.5f, R.color.text2, false);
-        delayHint.setPadding(0, dp(10), 0, 0);
-        delay.addView(delayHint);
-        col.addView(delay);
-        col.addView(footer("Holds the computer's sound back, up to 15 s, so it lines up with a picture that runs "
-                + "late: the computer's screen here on the phone, a TV or a projector. Drag or pick a time, then "
-                + "fine-tune with ±50 ms. Sound can't play earlier than the app makes it, so if it's late on "
-                + "Bluetooth, use the player's own audio-sync setting."));
-
         // brightness
         LinearLayout bwrap = new LinearLayout(this);
         bwrap.setOrientation(LinearLayout.VERTICAL);
@@ -874,19 +815,6 @@ public class RemoteActivity extends Activity {
             muteBtn.setImageResource(muted ? R.drawable.ic_volume_off : R.drawable.ic_volume);
             muteBtn.setContentDescription(muted ? "Unmute" : "Mute");
         }
-        JSONObject d = s.optJSONObject("audio_delay");
-        delayCard.setAlpha(d == null ? 0.5f : 1f);
-        if (d != null) {
-            int ms = d.optInt("ms");
-            if (!delayTouching) {
-                delayValue.setText(delayText(ms));
-                delayBar.setProgress(ms / 50);
-            }
-            delayHint.setText((ms == 0 ? "Plays straight to " : "Held back, then played on ") + d.optString("output"));
-        } else {
-            delayValue.setText("—");
-            delayHint.setText("Needs PipeWire on the computer");
-        }
         if (s.isNull("brightness")) {
             brightCard.setVisibility(View.GONE);
         } else {
@@ -984,14 +912,6 @@ public class RemoteActivity extends Activity {
         t.setOnClickListener(l);
         t.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(36)));
         return t;
-    }
-
-    /** 450 ms, 1.25 s, 15 s */
-    private static String delayText(int ms) {
-        if (ms == 0) return "Off";
-        if (ms < 1000) return ms + " ms";
-        String s = String.format(java.util.Locale.US, "%.2f", ms / 1000.0).replaceAll("0+$", "").replaceAll("\\.$", "");
-        return s + " s";
     }
 
     private TextView text(float sp, int colorRes, boolean bold) {

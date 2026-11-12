@@ -4,7 +4,7 @@ Desktop do.
 
   Bluetooth (always on)   "input"   touchpad, mouse buttons, scrolling, keys
                                     and typed text
-                          "remote"  media (MPRIS), volume, sound delay, brightness, screen off/on, lock,
+                          "remote"  media (MPRIS), volume, brightness, screen off/on, lock,
                                     sleep, restart, shut down, sign out, the
                                     user's own commands, and a status reply
                                     ("remote_status") the phone shows
@@ -23,7 +23,6 @@ GNOME shows its "being controlled" indicator in the top bar while a session is
 open. The session closes after IDLE_CLOSE_S without input or a viewer.
 """
 
-import fcntl
 import json
 import os
 import re
@@ -52,9 +51,6 @@ SC = "org.gnome.Mutter.ScreenCast"
 PROPS = "org.freedesktop.DBus.Properties"
 IDLE_CLOSE_S = 180
 TOKEN_TTL_S = 15 * 60
-MAX_DELAY_MS = 15000
-F_SETPIPE_SZ = 1031
-DELAY_SINK, DELAY_OUT = "phonelink_delay", "phonelink_delay_out"
 COMMANDS_PATH = os.path.expanduser("~/.config/phone-notify/commands.json")
 
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}  # evdev BTN_*
@@ -139,101 +135,6 @@ class MutterSession:
         self.log("Remote control: session closed")
 
 
-class DelayLine:
-    """Records the virtual speaker and plays it into the real one `ms` later.
-
-    A FIFO of raw audio starts with `ms` of silence; one thread fills it from
-    pw-record, another empties it into pw-play at the sound card's pace, so
-    what comes out is what went in, `ms` ago. Changing the delay pads the FIFO
-    with silence or skips ahead: no restart, no gap in the routing. The two
-    sides can run on slightly different clocks, so the level is nudged back
-    to target when it drifts.
-    """
-
-    RATE, CHANNELS, WIDTH = 48000, 2, 2           # s16 stereo
-    FRAME = CHANNELS * WIDTH
-    CHUNK = RATE // 50 * FRAME                    # 20 ms
-    DRIFT = RATE // 20 * FRAME                    # 50 ms
-    OVERHEAD_MS = 65                              # recording + playback buffers (measured), taken off the FIFO
-
-    def __init__(self, source_sink, real_sink, ms, log):
-        self.log = log
-        self.lock = threading.Lock()
-        self.fifo = bytearray(self._bytes(ms))
-        self.ms = ms
-        self.stopped = False
-        fmt = ["--rate", str(self.RATE), "--channels", str(self.CHANNELS), "--format", "s16"]
-        self.rec = subprocess.Popen(
-            ["pw-record", "-P", "{ stream.capture.sink=true node.name=phonelink_delay_in }",
-             "--target", source_sink, *fmt, "-"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-        self.play = subprocess.Popen(
-            ["pw-play", "-P", f"{{ node.name={DELAY_OUT} node.dont-reconnect=true }}", "--latency", "20ms",
-             "--target", real_sink, *fmt, "-"],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        for pipe in (self.rec.stdout, self.play.stdin):
-            try:  # small pipes: what sits in them is delay we don't control
-                fcntl.fcntl(pipe.fileno(), F_SETPIPE_SZ, 4096)
-            except OSError:
-                pass
-        threading.Thread(target=self._read, name="delay-in", daemon=True).start()
-        threading.Thread(target=self._write, name="delay-out", daemon=True).start()
-
-    def _bytes(self, ms):
-        return self.RATE * max(0, ms - self.OVERHEAD_MS) // 1000 * self.FRAME
-
-    def alive(self):
-        return not self.stopped and self.rec.poll() is None and self.play.poll() is None
-
-    def set_ms(self, ms):
-        with self.lock:
-            diff = self._bytes(ms) - self._bytes(self.ms)
-            if diff > 0:
-                self.fifo[0:0] = bytes(diff)       # play silence first: everything after comes later
-            elif diff < 0:
-                del self.fifo[:-diff]              # skip ahead
-            self.ms = ms
-
-    def _read(self):
-        while not self.stopped:
-            data = self.rec.stdout.read1(self.CHUNK) if hasattr(self.rec.stdout, "read1") else self.rec.stdout.read(self.CHUNK)
-            if not data:
-                break
-            with self.lock:
-                self.fifo += data
-                over = len(self.fifo) - self._bytes(self.ms)
-                if over > self.DRIFT:              # the speaker's clock is slower: catch up
-                    del self.fifo[:over - over % self.FRAME]
-        self.stopped = True
-
-    def _write(self):
-        while not self.stopped:
-            with self.lock:
-                short = self._bytes(self.ms) - len(self.fifo)
-                if short > self.DRIFT:             # the speaker's clock is faster: hold back a little
-                    self.fifo[0:0] = bytes(short - short % self.FRAME)
-                n = min(self.CHUNK, len(self.fifo))
-                n -= n % self.FRAME
-                chunk = bytes(self.fifo[:n]) if n else bytes(self.CHUNK)
-                del self.fifo[:n]
-            try:
-                self.play.stdin.write(chunk)
-                self.play.stdin.flush()
-            except (OSError, ValueError):
-                break
-        self.stopped = True
-
-    def stop(self):
-        self.stopped = True
-        for p in (self.rec, self.play):
-            p.terminate()
-        for p in (self.rec, self.play):
-            try:
-                p.wait(3)
-            except subprocess.TimeoutExpired:
-                p.kill()
-
-
 class Remote:
     def __init__(self, log, send, touch, set_clipboard):
         self.log = log
@@ -249,25 +150,14 @@ class Remote:
         self.viewer_gen = 0
         self.tokens = {}                    # screen token → expiry
         self.tokens_changed = threading.Condition()
-        self.delay_lock = threading.RLock()
         self.screen_off = False             # we turned the display off ("Screen off" on the phone)
-        self.delay = None                   # DelayLine holding the sound back, while the delay is on
-        self.delay_module = None            # the virtual speaker apps play into meanwhile
-        self.delay_real = None              # the speakers it plays into
         self.work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-cmd")
         self.phone_name = None              # for the phone-screen window's title
         self.mirror_proc = None
-        try:
-            self._clean_up_delay()
-        except (OSError, subprocess.SubprocessError) as e:
-            log(f"Sound delay clean-up: {e}")
         threading.Thread(target=self._idle_watch, name="remote-idle", daemon=True).start()
 
     def shutdown(self):
-        """The receiver is stopping: sound back on the speakers, control session closed."""
-        with self.delay_lock:
-            if self.delay:
-                self._stop_delay()
+        """The receiver is stopping: control session closed."""
         with self.lock:
             if self.session:
                 self.session.stop()
@@ -397,8 +287,6 @@ class Remote:
                 self._volume(action, msg.get("value"))
             elif cmd == "brightness":
                 self._brightness(action, msg.get("value"))
-            elif cmd == "audio_delay":
-                self._audio_delay(action, msg.get("value"))
             elif cmd == "power":
                 self._power(action)
                 if action != "screen_toggle":
@@ -407,17 +295,15 @@ class Remote:
                 self._run(msg.get("index"), msg.get("name"))
             elif cmd != "status":
                 return
-            if cmd in ("media", "volume", "brightness", "audio_delay", "power"):
+            if cmd in ("media", "volume", "brightness", "power"):
                 time.sleep(0.25)  # let the player / mixer catch up before reporting
             self.send({"type": "remote_status", **self.status()})
         except (GLib.Error, OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
             self.log(f"Remote {cmd} {action or ''}: {e}")
 
     def status(self):
-        delay = self._delay_status() if shutil.which("pw-record") else None
         vol, muted = self._get_volume()
         return {"volume": vol, "muted": muted, "brightness": self._get_brightness(),
-                "audio_delay": delay,
                 "battery": self._battery(), "player": self._player_status(),
                 "commands": [c["name"] for c in self._commands()],
                 "screen": Gst is not None, "display_on": self._display_is_on()}
@@ -506,29 +392,8 @@ class Remote:
         return subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=3)
 
     def _real_sink(self):
-        """The speakers/headphones themselves, never our own delay output in front of them."""
-        if self.delay_real:
-            return self.delay_real
-        default = self._pactl("get-default-sink").stdout.strip()
-        if not default.startswith("phonelink_"):
-            return default
-        for x in self._sinks():
-            if not x.get("name", "").startswith("phonelink_"):
-                return x["name"]
-        return default
-
-    def _clean_up_delay(self):
-        """A delay left behind by an earlier run (crash, older version): put the sound back on the speakers."""
-        if not shutil.which("pactl"):
-            return
-        real = self._real_sink()
-        if self._pactl("get-default-sink").stdout.strip().startswith("phonelink_"):
-            self._pactl("set-default-sink", real)
-        self._move_streams(real)
-        for line in self._pactl("list", "short", "modules").stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) > 2 and parts[1] == "module-null-sink" and f"sink_name={DELAY_SINK}" in parts[2]:
-                self._pactl("unload-module", parts[0])
+        """The speakers/headphones sound plays on."""
+        return self._pactl("get-default-sink").stdout.strip()
 
     def _get_volume(self):
         if not shutil.which("pactl"):
@@ -558,100 +423,6 @@ class Remote:
         self._pactl("set-sink-volume", sink, f"{round(min(max(target, 0.0), 1.0) * 100)}%")
         if target > current or action == "set":
             self._pactl("set-sink-mute", sink, "0")
-
-    # audio delay (lip-sync) ------------------------------------------------
-    # Sound can't be played earlier than an app makes it, but it can be held back:
-    # a silent virtual speaker becomes the default output, every app's sound is
-    # moved there, and a DelayLine plays it into the real speakers DELAY later.
-    # That lines the sound up with a picture that runs late (the screen on the
-    # phone, a TV, a projector). It ends with the receiver, putting sound back.
-    def _sinks(self):
-        try:
-            return json.loads(self._pactl("-f", "json", "list", "sinks").stdout or "[]")
-        except ValueError:
-            return []
-
-    def _sink_label(self, name):
-        for x in self._sinks():
-            if x.get("name") == name:
-                return (x.get("properties") or {}).get("device.description") or x.get("description") or name
-        return "Speakers"
-
-    def _move_streams(self, sink):
-        try:
-            inputs = json.loads(self._pactl("-f", "json", "list", "sink-inputs").stdout or "[]")
-        except ValueError:
-            return
-        for i in inputs:
-            name = (i.get("properties") or {}).get("node.name") or ""
-            if name.startswith(("phonelink_", "tvcast_")):
-                continue  # delay lines' own outputs (ours, TV Cast's) stay on the speakers
-            self._pactl("move-sink-input", str(i["index"]), sink)
-
-    def _delay_status(self):
-        with self.delay_lock:
-            d = self.delay
-            if d and (not d.alive() or self._pactl("get-default-sink").stdout.strip() != DELAY_SINK):
-                self._stop_delay()  # it died, or the user picked other speakers: sound goes direct
-            return {"ms": self.delay.ms if self.delay else 0, "max_ms": MAX_DELAY_MS,
-                    "output": self._sink_label(self._real_sink())}
-
-    def _audio_delay(self, action, value):
-        if not (shutil.which("pw-record") and shutil.which("pw-play")):
-            raise OSError("PipeWire's pw-record / pw-play aren't installed")
-        with self.delay_lock:
-            ms = self.delay.ms if self.delay else 0
-            if action == "up":
-                ms += 50
-            elif action == "down":
-                ms -= 50
-            elif action == "set":
-                ms = int(float(value))
-            elif action == "reset":
-                ms = 0
-            else:
-                return
-            ms = min(max(ms, 0), MAX_DELAY_MS)
-            real = self._real_sink()
-            if ms == 0:
-                self._stop_delay()
-            elif self.delay:
-                self.delay.set_ms(ms)  # no restart: pads or skips to the new delay
-            else:
-                self._start_delay(real, ms)
-            self.log(f"Remote control: sound delay on {self._sink_label(real)} → {ms} ms")
-
-    def _start_delay(self, real, ms):
-        label = self._sink_label(real).replace('"', "'")
-        r = self._pactl("load-module", "module-null-sink", f"sink_name={DELAY_SINK}",
-                        f'sink_properties=device.description="{label} (PhoneLink delay)"')
-        module = r.stdout.strip()
-        if not module.isdigit():
-            raise OSError(f"couldn't make the delay output: {r.stderr.strip()}")
-        for _ in range(30):
-            if any(x.get("name") == DELAY_SINK for x in self._sinks()):
-                break
-            time.sleep(0.1)
-        try:
-            self.delay = DelayLine(DELAY_SINK, real, ms, self.log)
-        except OSError:
-            self._pactl("unload-module", module)
-            raise
-        self.delay_module, self.delay_real = module, real
-        self._pactl("set-default-sink", DELAY_SINK)
-        self._move_streams(DELAY_SINK)
-
-    def _stop_delay(self):
-        # only put the sound back if it is still ours: if the user picked other speakers or
-        # another app (TV Cast) took the sound meanwhile, leave it where it is
-        if self.delay_real and self._pactl("get-default-sink").stdout.strip() == DELAY_SINK:
-            self._pactl("set-default-sink", self.delay_real)
-            self._move_streams(self.delay_real)
-        if self.delay:
-            self.delay.stop()
-        if self.delay_module:
-            self._pactl("unload-module", self.delay_module)
-        self.delay, self.delay_module, self.delay_real = None, None, None
 
     # brightness ----------------------------------------------------------
     BRIGHT = ("org.gnome.SettingsDaemon.Power", "/org/gnome/SettingsDaemon/Power",
