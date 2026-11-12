@@ -48,16 +48,14 @@ final class ScreenView extends View {
     private float downX, downY, lastX, lastY, lastCx, lastCy, startCx, startCy, spanStart;
     private long downAt;
     private int maxPointers;
-    private boolean moved, dragging, scrolling, zooming, recenter;
+    private boolean moved, dragging, dragArmed, scrolling, zooming, recenter;
 
     private final Runnable longPress = this::onLongPress;
 
     private void onLongPress() {
         if (!moved && maxPointers == 1 && frame != null) {
-            dragging = true;
-            moved = true;
-            point(downX, downY);
-            rc.button("left", "down");
+            // the button goes down once the finger moves; a second finger first makes it a scroll
+            dragArmed = true;
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         }
     }
@@ -75,7 +73,7 @@ final class ScreenView extends View {
         scaler = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScale(ScaleGestureDetector d) {
-                if (!zooming && Math.abs(d.getCurrentSpan() - spanStart) > 40 * density) {
+                if (!zooming && !scrolling && Math.abs(d.getCurrentSpan() - spanStart) > 40 * density) {
                     zooming = true;
                     if (scrolling) rc.scrollEnd();
                     scrolling = false;
@@ -184,13 +182,14 @@ final class ScreenView extends View {
                 downY = lastY = e.getY();
                 downAt = now;
                 maxPointers = 1;
-                moved = dragging = scrolling = zooming = false;
+                moved = dragging = dragArmed = scrolling = zooming = false;
                 handler.postDelayed(longPress, LONG_PRESS_MS);
                 return true;
 
             case MotionEvent.ACTION_POINTER_DOWN:
                 maxPointers = Math.max(maxPointers, e.getPointerCount());
                 handler.removeCallbacks(longPress);
+                dragArmed = false;
                 lastCx = startCx = centroid(e, true);
                 lastCy = startCy = centroid(e, false);
                 spanStart = span(e);
@@ -229,6 +228,12 @@ final class ScreenView extends View {
                 if (!moved && Math.hypot(x - downX, y - downY) < slop) return true;
                 if (!moved) handler.removeCallbacks(longPress);
                 moved = true;
+                if (dragArmed) {
+                    dragArmed = false;
+                    dragging = true;
+                    point(downX, downY);
+                    rc.button("left", "down");
+                }
                 float dx = x - lastX, dy = y - lastY;
                 lastX = x;
                 lastY = y;
@@ -249,6 +254,9 @@ final class ScreenView extends View {
                 if (dragging) {
                     point(e.getX(), e.getY());
                     rc.button("left", "up");
+                    if (scrolling) rc.scrollEnd();
+                } else if (dragArmed) {
+                    if (point(downX, downY)) rc.button("left", "click"); // held without moving
                 } else if (scrolling) {
                     rc.scrollEnd();
                 } else if (!moved && !zooming && now - downAt < 400) {
@@ -259,14 +267,14 @@ final class ScreenView extends View {
                     }
                     performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                 }
-                dragging = scrolling = zooming = false;
+                dragging = dragArmed = scrolling = zooming = false;
                 return true;
 
             case MotionEvent.ACTION_CANCEL:
                 handler.removeCallbacks(longPress);
                 if (dragging) rc.button("left", "up");
                 if (scrolling) rc.scrollEnd();
-                dragging = scrolling = zooming = false;
+                dragging = dragArmed = scrolling = zooming = false;
                 return true;
         }
         return super.onTouchEvent(e);

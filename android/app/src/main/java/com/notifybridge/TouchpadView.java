@@ -43,10 +43,13 @@ final class TouchpadView extends View {
     private long downAt, lastMoveAt, lastTapAt;
     private float lastTapX, lastTapY;
     private int maxPointers;
+    /** Long-press or tap-then-hold seen: the button goes down once the finger moves.
+     *  A second finger landing first makes it a scroll instead of a drag. */
+    private boolean dragArmed;
     private boolean moved, dragging, scrolling, recenter;
 
     private final Runnable longPress = () -> {
-        if (!moved && maxPointers == 1) startDrag();
+        if (!moved && maxPointers == 1) armDrag();
     };
 
     TouchpadView(Context c, RemoteControl rc, int cardColor, int textColor) {
@@ -89,10 +92,10 @@ final class TouchpadView extends View {
                 downY = lastY = e.getY();
                 downAt = lastMoveAt = now;
                 maxPointers = 1;
-                moved = scrolling = false;
+                moved = scrolling = dragging = dragArmed = false;
                 // tapped a moment ago, near here, and now holding: drag
                 if (now - lastTapAt < TAP_HOLD_MS && Math.hypot(downX - lastTapX, downY - lastTapY) < 40 * density) {
-                    startDrag();
+                    armDrag();
                 } else {
                     handler.postDelayed(longPress, LONG_PRESS_MS);
                 }
@@ -101,6 +104,7 @@ final class TouchpadView extends View {
             case MotionEvent.ACTION_POINTER_DOWN:
                 maxPointers = Math.max(maxPointers, e.getPointerCount());
                 handler.removeCallbacks(longPress);
+                dragArmed = false; // two fingers: scroll, not drag
                 lastCx = startCx = centroidX(e);
                 lastCy = startCy = centroidY(e);
                 return true;
@@ -132,6 +136,7 @@ final class TouchpadView extends View {
                 if (!moved && Math.hypot(x - downX, y - downY) < slop) return true;
                 if (!moved) handler.removeCallbacks(longPress);
                 moved = true;
+                if (dragArmed) startDrag();
                 float dx = x - lastX, dy = y - lastY;
                 long dt = Math.max(1, now - lastMoveAt);
                 lastX = x;
@@ -149,6 +154,11 @@ final class TouchpadView extends View {
                 if (dragging) {
                     dragging = false;
                     rc.button("left", "up");
+                    lastTapAt = 0;
+                    if (scrolling) rc.scrollEnd();
+                } else if (dragArmed) {
+                    // held without moving: still a click (a second one after a tap: double click)
+                    rc.button("left", "click");
                     lastTapAt = 0;
                 } else if (scrolling) {
                     rc.scrollEnd();
@@ -168,17 +178,21 @@ final class TouchpadView extends View {
                 handler.removeCallbacks(longPress);
                 if (dragging) rc.button("left", "up");
                 if (scrolling) rc.scrollEnd();
-                dragging = scrolling = false;
+                dragging = scrolling = dragArmed = false;
                 return true;
         }
         return super.onTouchEvent(e);
     }
 
-    private void startDrag() {
-        dragging = true;
-        moved = true; // lifting ends the drag, not a click
-        rc.button("left", "down");
+    private void armDrag() {
+        dragArmed = true;
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+    }
+
+    private void startDrag() {
+        dragArmed = false;
+        dragging = true;
+        rc.button("left", "down");
     }
 
     private static float centroidX(MotionEvent e) {
