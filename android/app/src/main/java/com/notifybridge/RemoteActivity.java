@@ -59,6 +59,8 @@ public class RemoteActivity extends Activity {
     private KeySink keys;
     private ScreenView screen;
     private View screenControls;
+    private LinearLayout fullBar;
+    private boolean landscape;
     private final List<TextView> qualityChips = new ArrayList<>();
 
     // media page
@@ -95,12 +97,13 @@ public class RemoteActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(color(R.color.bg));
         root.setOnApplyWindowInsetsListener((v, insets) -> {
-            int top, bottom, left, right;
+            int top, bottom, left, right, imeBottom = 0;
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars()
                         | WindowInsets.Type.displayCutout());
                 android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
                 top = bars.top;
+                imeBottom = ime.bottom;
                 bottom = Math.max(bars.bottom, ime.bottom);
                 left = bars.left;
                 right = bars.right;
@@ -110,7 +113,8 @@ public class RemoteActivity extends Activity {
                 left = insets.getSystemWindowInsetLeft();
                 right = insets.getSystemWindowInsetRight();
             }
-            v.setPadding(left, fullScreen ? 0 : top, right, fullScreen ? 0 : bottom);
+            // full screen: edge to edge, but the keyboard still pushes the picture up
+            v.setPadding(left, fullScreen ? 0 : top, right, fullScreen ? imeBottom : bottom);
             return insets;
         });
 
@@ -267,11 +271,18 @@ public class RemoteActivity extends Activity {
         }
     }
 
+    /** Full screen: the phone turns sideways (like a video) and only the computer's screen shows. */
     private void setFullScreen(boolean on) {
         fullScreen = on;
         header.setVisibility(on ? View.GONE : View.VISIBLE);
         tabBar.setVisibility(on ? View.GONE : View.VISIBLE);
         screenControls.setVisibility(on ? View.GONE : View.VISIBLE);
+        fullBar.setVisibility(on ? View.VISIBLE : View.GONE);
+        landscape = on;
+        setRequestedOrientation(on ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        if (!on) keys.hide();
+        screen.resetZoom();
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController c = getWindow().getInsetsController();
             if (c != null) {
@@ -284,7 +295,32 @@ public class RemoteActivity extends Activity {
             }
         }
         root.requestApplyInsets();
-        if (on) toast("Press Back to leave full screen");
+    }
+
+    /** In full screen: sideways ↔ upright. */
+    private void toggleRotation() {
+        landscape = !landscape;
+        setRequestedOrientation(landscape ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+        screen.resetZoom();
+    }
+
+    private TextView floatingButton(String label, String description, View.OnClickListener l) {
+        TextView t = text(18, R.color.on_accent, true);
+        t.setText(label);
+        t.setTextColor(0xFFFFFFFF);
+        t.setGravity(Gravity.CENTER);
+        t.setContentDescription(description);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(0x99000000);
+        t.setBackground(bg);
+        t.setClickable(true);
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(42));
+        lp.setMarginStart(dp(8));
+        t.setLayoutParams(lp);
+        return t;
     }
 
     // ---------------------------------------------------------- touchpad --
@@ -382,7 +418,19 @@ public class RemoteActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         screen = new ScreenView(this, rc);
-        page.addView(screen, new LinearLayout.LayoutParams(-1, 0, 1f));
+        FrameLayout stage = new FrameLayout(this);
+        stage.addView(screen, new FrameLayout.LayoutParams(-1, -1));
+        // floating buttons, only in full screen
+        fullBar = new LinearLayout(this);
+        fullBar.setOrientation(LinearLayout.HORIZONTAL);
+        fullBar.addView(floatingButton("⟳", "Rotate", v -> toggleRotation()));
+        fullBar.addView(floatingButton("⌨", "Keyboard", v -> keys.show()));
+        fullBar.addView(floatingButton("✕", "Leave full screen", v -> setFullScreen(false)));
+        fullBar.setVisibility(View.GONE);
+        FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+        flp.setMargins(0, dp(10), dp(12), 0);
+        stage.addView(fullBar, flp);
+        page.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         LinearLayout controls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.VERTICAL);
@@ -406,8 +454,8 @@ public class RemoteActivity extends Activity {
         TextView fit = keyButton("Fit", false);
         fit.setOnClickListener(v -> screen.resetZoom());
         row.addView(fit);
-        TextView full = keyButton("⛶", false);
-        full.setContentDescription("Full screen");
+        TextView full = keyButton("⛶ Full", false);
+        full.setContentDescription("Full screen, sideways");
         full.setOnClickListener(v -> setFullScreen(true));
         row.addView(full);
         controls.addView(row);
