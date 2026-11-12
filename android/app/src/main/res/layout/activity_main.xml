@@ -127,6 +127,28 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- The phone's screen on the computer -->
+        <TextView style="@style/SectionLabel" android:text="Phone screen on computer" />
+        <LinearLayout style="@style/Group">
+            <LinearLayout android:id="@+id/rowMirror" style="@style/Row.Tappable">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView android:id="@+id/mirrorTitle" style="@style/RowTitle" android:text="Show this screen on computer" />
+                    <TextView style="@style/RowSub" android:text="Over Wi-Fi, or Wi-Fi Direct when there isn't one" />
+                </LinearLayout>
+                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout android:id="@+id/rowPhoneControl" style="@style/Row.Tappable">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_mouse" android:backgroundTint="@color/t_teal" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Control from computer" />
+                    <TextView android:id="@+id/phoneControlSub" style="@style/RowSub" android:text="Off" />
+                </LinearLayout>
+                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Setup: only while something is missing -->
         <LinearLayout
             android:id="@+id/setupSection"

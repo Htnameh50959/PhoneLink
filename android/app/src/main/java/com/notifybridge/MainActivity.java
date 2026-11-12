@@ -142,6 +142,25 @@ public class MainActivity extends Activity {
             }
             startActivity(new Intent(this, RemoteActivity.class));
         });
+        findViewById(R.id.rowMirror).setOnClickListener(v -> {
+            if (Prefs.deviceAddress(this) == null) {
+                chooseDevice();
+            } else if (MirrorService.running()) {
+                stopService(new Intent(this, MirrorService.class));
+                handler.postDelayed(this::refresh, 300);
+            } else {
+                MirrorService.start(this);
+            }
+        });
+        findViewById(R.id.rowPhoneControl).setOnClickListener(v -> {
+            if (!PhoneControlService.allowed(this)) {
+                toast("Turn on \"PhoneLink: control from computer\"");
+            } else {
+                Prefs.setControlWanted(this, false); // turning it off here: don't switch it back on
+                toast("You can turn it off here");
+            }
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        });
         btnConnect.setOnClickListener(v -> {
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
@@ -183,6 +202,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        PhoneControlService.repair(this);
         handler.post(refresher);
     }
 
@@ -234,6 +254,11 @@ public class MainActivity extends Activity {
         setupSection.setVisibility(access && bt && addr != null && wifi ? View.GONE : View.VISIBLE);
         computerName.setText(addr != null ? Prefs.deviceName(this) : "Choose");
 
+        ((TextView) findViewById(R.id.mirrorTitle)).setText(MirrorService.running()
+                ? "Stop showing this screen" : "Show this screen on computer");
+        ((TextView) findViewById(R.id.phoneControlSub)).setText(PhoneControlService.allowed(this)
+                ? "On: clicks, scrolling and typing from the computer"
+                : "Off. Tap, then turn on PhoneLink in Accessibility");
         renderStatus(access, bt, addr);
         renderRecent();
     }

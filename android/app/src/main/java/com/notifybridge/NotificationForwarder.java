@@ -102,13 +102,24 @@ public class NotificationForwarder extends NotificationListenerService {
                 registerReceiver(phoneState, f);
             }
         }
+        guard.removeCallbacks(repair);
+        guard.post(repair);
         // This service lives as long as notification access is on: keep the link to the computer up.
         BluetoothSender.get(this).keepConnected();
         FileTransfer.get(this).start(); // the computer can send us files
     }
 
+    private final android.os.Handler guard = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable repair = new Runnable() {
+        @Override public void run() {
+            PhoneControlService.repair(NotificationForwarder.this);
+            guard.postDelayed(this, 30_000);
+        }
+    };
+
     @Override
     public void onListenerDisconnected() {
+        guard.removeCallbacks(repair);
         if (phoneState != null) {
             unregisterReceiver(phoneState);
             phoneState = null;

@@ -370,12 +370,17 @@ final class FastLink {
      * be reached; {@link #reachError()} says why.
      */
     FileTransfer.Peer reachComputer(BooleanSupplier wanted) {
+        return reachComputer("screen", wanted);
+    }
+
+    /** Same, saying what it's for ("screen", "mirror") in the Wi-Fi Direct request. */
+    FileTransfer.Peer reachComputer(String reason, BooleanSupplier wanted) {
         FileTransfer ft = FileTransfer.get(ctx);
         ft.start();
         joinError = null;
         FileTransfer.Peer pc = ft.findPc(1500);
         if (pc != null || !wanted.getAsBoolean()) return pc;
-        return viaWifiDirect("screen", wanted);
+        return viaWifiDirect(reason, wanted);
     }
 
     String reachError() { return joinError; }
@@ -439,6 +444,15 @@ final class FastLink {
                 break;
             case "remote_status":
                 RemoteControl.get(ctx).onStatus(msg);
+                break;
+            case "mirror_request":   // "Phone screen" on the computer
+                main.post(() -> MirrorService.ask(ctx));
+                break;
+            case "mirror_stop":
+                main.post(() -> ctx.stopService(new android.content.Intent(ctx, MirrorService.class)));
+                break;
+            case "phone_input":
+                PhoneControlService.handle(msg);
                 break;
         }
     }

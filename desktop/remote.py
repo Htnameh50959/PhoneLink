@@ -32,6 +32,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -254,6 +255,8 @@ class Remote:
         self.delay_module = None            # the virtual speaker apps play into meanwhile
         self.delay_real = None              # the speakers it plays into
         self.work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-cmd")
+        self.phone_name = None              # for the phone-screen window's title
+        self.mirror_proc = None
         try:
             self._clean_up_delay()
         except (OSError, subprocess.SubprocessError) as e:
@@ -831,6 +834,79 @@ class Remote:
             with self.lock:
                 self.viewers -= 1
             self.log(f"Screen: {ip} stopped watching ({frames} frames)")
+
+    # ------------------------------------------------- the phone's screen --
+    def request_mirror(self):
+        """"Phone screen" in the PhoneLink window: ask the phone to share its screen."""
+        if not self.send({"type": "mirror_request"}):
+            raise RuntimeError("Your phone isn't connected. Open PhoneLink on the phone.")
+
+    def serve_mirror(self, h, q, ip):
+        """POST /mirror: the phone's screen (H.264 packets) into a window (phone_screen.py).
+
+        Clicks and keys from the window go back to the phone over Bluetooth. Closing the
+        window hangs up; the phone then stops sharing."""
+        h.close_connection = True  # the body is an endless stream, never a next request
+        if not self._token_ok(q.get("token")):
+            return self._refuse(h, 403, "Not allowed")
+        with self.lock:
+            old = getattr(self, "mirror_proc", None)
+        if old and old.poll() is None:
+            old.terminate()  # a new share replaces the old window
+        viewer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone_screen.py")
+        try:
+            proc = subprocess.Popen([sys.executable, viewer, self.phone_name or "Phone"],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
+        except OSError as e:
+            return self._refuse(h, 503, f"Can't open the window: {e}")
+        with self.lock:
+            self.mirror_proc = proc
+        self.log(f"Phone screen: {ip} is sharing")
+        h.close_connection = True
+        h.send_response(200)
+        h.send_header("Content-Type", "text/plain")
+        h.end_headers()
+        h.wfile.flush()
+        try:
+            h.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+
+        def clicks():
+            for line in proc.stdout:
+                try:
+                    ev = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(ev, dict) and isinstance(ev.get("e"), str):
+                    self.send({**ev, "type": "phone_input"})
+            # window closed: hang up so the phone stops sharing
+            try:
+                h.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+        threading.Thread(target=clicks, name="mirror-input", daemon=True).start()
+        total, last_touch = 0, time.time()
+        try:
+            while True:
+                chunk = h.rfile.read1(256 * 1024)
+                if not chunk:
+                    break
+                proc.stdin.write(chunk)
+                proc.stdin.flush()
+                total += len(chunk)
+                if time.time() - last_touch > 10:  # keeps Wi-Fi Direct up while sharing
+                    self.touch()
+                    last_touch = time.time()
+        except (OSError, ValueError):
+            pass  # the phone stopped, or the window was closed
+        finally:
+            try:
+                proc.stdin.close()  # the window says the phone stopped, then closes
+            except OSError:
+                pass
+            self.log(f"Phone screen: {ip} stopped sharing ({total / 1e6:.2f} MB)")
 
     @staticmethod
     def _refuse(h, code, message):

@@ -91,6 +91,7 @@ class Bridge:
         self.node.start()
         self.remote = Remote(log=log, send=self._bt_send, touch=self._touch, set_clipboard=set_clipboard)
         self.node.routes[("GET", API + "/screen")] = self.remote.serve_screen
+        self.node.routes[("POST", API + "/mirror")] = self.remote.serve_mirror
         self.calls = Calls(log=log, send=self._bt_send, remote=self.remote)
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._report_progress, name="progress", daemon=True).start()
@@ -102,6 +103,7 @@ class Bridge:
     def bt_attached(self, link):
         with self.lock:
             self.bt = link
+        self.remote.phone_name = link.name
         # Tell the phone who we are and where to find us for file transfers.
         try:
             link.send({"type": "pc_hello", "fingerprint": self.node.me.fingerprint, "port": self.node.me.port,
@@ -363,6 +365,9 @@ class Bridge:
                         resp = {"ok": True, "queued": self.send_files(req.get("paths") or [])}
                     elif cmd == "clipboard":
                         resp = {"ok": True, "sent": self.send_clipboard(req.get("text") or "")}
+                    elif cmd == "phone_screen":
+                        self.remote.request_mirror()
+                        resp = {"ok": True}
                     elif cmd == "status":
                         resp = self.status()
                     else:
