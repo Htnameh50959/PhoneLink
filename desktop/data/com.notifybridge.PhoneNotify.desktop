@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Phone Notify
+Name=PhoneLink
 GenericName=Phone notifications
 Comment=Get your phone's notifications on this computer over Bluetooth
 Exec=/usr/bin/python3 @DIR@/phone_notify_app.py

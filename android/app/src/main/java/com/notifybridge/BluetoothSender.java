@@ -107,6 +107,22 @@ final class BluetoothSender {
         wakeUp();
     }
 
+    /**
+     * Remote control (pointer, keys, commands): send now or not at all. Never
+     * queued: a click or "shut down" replayed minutes later would be wrong.
+     */
+    boolean sendLive(JSONObject message) {
+        if (state != State.CONNECTED) return false;
+        try {
+            write(message);
+            return true;
+        } catch (IOException | SecurityException e) {
+            synchronized (this) { closeSocket(); }
+            fail(e);
+            return false;
+        }
+    }
+
     /** A notification that went over Wi-Fi Direct instead: still count it and list it. */
     void noteSent(JSONObject message) {
         remember(message);

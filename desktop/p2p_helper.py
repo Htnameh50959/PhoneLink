@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Notify Bridge Wi-Fi Direct helper (runs as root).
+PhoneLink Wi-Fi Direct helper (runs as root).
 
 Creates a private Wi-Fi Direct group on this computer when asked, so the phone
 can join it directly (no router, no shared network) for fast file transfers.

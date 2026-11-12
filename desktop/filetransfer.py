@@ -1,5 +1,5 @@
 """
-Notify Bridge file transfer: our own protocol between the paired phone and
+PhoneLink file transfer: our own protocol between the paired phone and
 computer (the same approach LocalSend takes, but its own port, paths and
 multicast group, and only the paired device is accepted).
 
@@ -153,6 +153,7 @@ class TransferNode:
         self.busy = 0                         # transfers in progress (both ways)
         self.progress = None                  # the batch moving now (for the island and the window)
         self.mcast = None
+        self.routes = {}                      # (method, path) → handler(h, query, ip), e.g. the screen stream
 
     # ----------------------------------------------------------- progress --
     def _begin(self, direction, peer, files, total):
@@ -319,6 +320,8 @@ class TransferNode:
                 return self._upload(h, ip, q)
             if method == "POST" and path == API + "/cancel":
                 return self._cancel(h, q)
+            if (method, path) in self.routes:
+                return self.routes[(method, path)](h, q, ip)
             self._drain(h)
             return self._reply(h, 404)
         except (ValueError, KeyError) as e:
@@ -388,7 +391,7 @@ class TransferNode:
         listing = "\n".join(names[:4]) + (f"\n+{len(names) - 4} more" if len(names) > 4 else "")
         try:
             r = subprocess.run(
-                ["notify-send", "--app-name", "Notify Bridge", "--icon", "document-send",
+                ["notify-send", "--app-name", "PhoneLink", "--icon", "document-send",
                  "--urgency", "critical", "--expire-time", "60000",
                  "-A", "decline=Decline", "-A", "accept=Accept", "--wait",
                  f"{sender} wants to send you {what}", f"{human(total)}\n{listing}"],

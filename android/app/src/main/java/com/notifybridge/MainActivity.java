@@ -135,6 +135,13 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnSendFiles).setOnClickListener(v -> pickToSend(false));
         findViewById(R.id.btnTransfers).setOnClickListener(v ->
                 startActivity(new Intent(this, TransferActivity.class)));
+        findViewById(R.id.rowRemote).setOnClickListener(v -> {
+            if (Prefs.deviceAddress(this) == null) {
+                chooseDevice();
+                return;
+            }
+            startActivity(new Intent(this, RemoteActivity.class));
+        });
         btnConnect.setOnClickListener(v -> {
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
@@ -156,6 +163,18 @@ public class MainActivity extends Activity {
         Switch ongoing = findViewById(R.id.swOngoing);
         ongoing.setChecked(Prefs.includeOngoing(this));
         ongoing.setOnCheckedChangeListener((b, on) -> Prefs.setIncludeOngoing(this, on));
+        // Ask once, so Answer / Decline on the computer work even without buttons on the call notification.
+        if (Prefs.calls(this) && !CallRelay.canControlCalls(this)
+                && !getSharedPreferences("notify_bridge", MODE_PRIVATE).getBoolean("asked_calls", false)) {
+            getSharedPreferences("notify_bridge", MODE_PRIVATE).edit().putBoolean("asked_calls", true).apply();
+            askCallPermission();
+        }
+        Switch calls = findViewById(R.id.swCalls);
+        calls.setChecked(Prefs.calls(this));
+        calls.setOnCheckedChangeListener((b, on) -> {
+            Prefs.setCalls(this, on);
+            if (on) askCallPermission();
+        });
         Switch clipboard = findViewById(R.id.swClipboard);
         clipboard.setChecked(Prefs.clipboardSync(this));
         clipboard.setOnCheckedChangeListener((b, on) -> Prefs.setClipboardSync(this, on));
@@ -173,6 +192,13 @@ public class MainActivity extends Activity {
         handler.removeCallbacks(refresher);
     }
 
+    /** So Answer / Decline on the computer also work when the dialer's notification has no buttons. */
+    private void askCallPermission() {
+        if (!CallRelay.canControlCalls(this)) {
+            requestPermissions(new String[]{Manifest.permission.ANSWER_PHONE_CALLS}, 3);
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
@@ -187,7 +213,7 @@ public class MainActivity extends Activity {
         String addr = Prefs.deviceAddress(this);
 
         stepAccess.set(access,
-                access ? "Notify Bridge can read new notifications" : "Lets the app see notifications",
+                access ? "PhoneLink can read new notifications" : "Lets the app see notifications",
                 null, "Allow");
         stepBluetooth.set(bt,
                 bt ? "Allowed" : "Needed to talk to your computer",
@@ -197,7 +223,7 @@ public class MainActivity extends Activity {
                 "Change", "Choose");
         boolean wifi = FastLink.hasPermission(this);
         stepWifi.set(wifi,
-                wifi ? "Files go over Wi-Fi Direct: share them to Notify Bridge"
+                wifi ? "Files go over Wi-Fi Direct: share them to PhoneLink"
                         : "Nearby devices, for sending files over Wi-Fi Direct",
                 null, "Allow");
         restrictedHelp.setVisibility(access ? View.GONE : View.VISIBLE);
@@ -453,7 +479,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject j = new JSONObject();
             j.put("type", "notification");
-            j.put("app", "Notify Bridge");
+            j.put("app", "PhoneLink");
             j.put("package", getPackageName());
             j.put("title", "Test from " + Build.MODEL);
             j.put("text", "If you can read this on your computer, it works 🎉");

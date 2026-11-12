@@ -15,7 +15,7 @@
         android:paddingEnd="16dp"
         android:paddingBottom="36dp">
 
-        <TextView style="@style/Title" android:text="Notify Bridge" />
+        <TextView style="@style/Title" android:text="PhoneLink" />
         <TextView style="@style/Subtitle" android:text="Your phone, on your computer." />
 
         <!-- Status: the computer, how the link is, what's been sent -->
@@ -114,6 +114,19 @@
         <TextView android:id="@+id/sendHint" style="@style/Footer"
             android:text="Over your Wi-Fi, or Wi-Fi Direct when there isn't one. They land in Downloads/Phone." />
 
+        <!-- Control the computer -->
+        <TextView style="@style/SectionLabel" android:text="Control computer" />
+        <LinearLayout style="@style/Group">
+            <LinearLayout android:id="@+id/rowRemote" style="@style/Row.Tappable">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_mouse" android:backgroundTint="@color/t_teal" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Remote control" />
+                    <TextView style="@style/RowSub" android:text="Touchpad, live screen, media, slides, power" />
+                </LinearLayout>
+                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Setup: only while something is missing -->
         <LinearLayout
             android:id="@+id/setupSection"
@@ -164,6 +177,15 @@
                     <TextView style="@style/RowSub" android:text="Music, downloads, calls" />
                 </LinearLayout>
                 <Switch android:id="@+id/swOngoing" style="@style/RowSwitch" android:contentDescription="Ongoing ones too" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_call" android:backgroundTint="@color/t_green" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Calls on computer" />
+                    <TextView style="@style/RowSub" android:text="Answer or decline from the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swCalls" style="@style/RowSwitch" android:contentDescription="Calls on computer" />
             </LinearLayout>
             <View style="@style/Divider" />
             <LinearLayout style="@style/Row">

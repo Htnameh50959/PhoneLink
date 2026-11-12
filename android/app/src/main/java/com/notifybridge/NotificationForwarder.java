@@ -41,6 +41,11 @@ public class NotificationForwarder extends NotificationListenerService {
         // so sending the copy too shows the same notification twice ("Island (phone)").
         if ("com.staad.island".equals(sbn.getPackageName())
                 && "shade_copies".equals(n.getChannelId())) return;
+        // Calls get their own message (Answer / Decline on the computer), never a plain notification.
+        if (CallRelay.isCall(n)) {
+            if (Prefs.calls(this)) CallRelay.posted(this, sbn, appLabel(sbn, n.extras));
+            return;
+        }
         if (sbn.isOngoing() && !Prefs.includeOngoing(this)) return; // music players, downloads, etc.
 
         Bundle ex = n.extras;
@@ -84,6 +89,7 @@ public class NotificationForwarder extends NotificationListenerService {
 
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
+        CallRelay.removed(this, sbn);
         synchronized (lastSent) {
             lastSent.remove(sbn.getKey());
         }

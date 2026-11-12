@@ -25,7 +25,7 @@ install -m 0755 p2p_helper.py /usr/local/lib/notifybridge/p2p_helper.py
 
 cat > /etc/systemd/system/notifybridge-p2p.service <<UNIT
 [Unit]
-Description=Notify Bridge Wi-Fi Direct helper (fast phone transfers)
+Description=PhoneLink Wi-Fi Direct helper (fast phone transfers)
 After=NetworkManager.service wpa_supplicant.service
 Wants=wpa_supplicant.service
 

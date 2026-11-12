@@ -243,7 +243,7 @@ public class TransferActivity extends Activity {
         content.addView(rows, wrapWide());
 
         empty = text(14, R.color.text2, false);
-        empty.setText("Nothing is being sent or received.\nShare files to Notify Bridge, or send them from the computer.");
+        empty.setText("Nothing is being sent or received.\nShare files to PhoneLink, or send them from the computer.");
         empty.setPadding(dp(20), dp(20), dp(20), dp(20));
         rows.addView(empty);
 
@@ -293,7 +293,7 @@ public class TransferActivity extends Activity {
         if (req != null) {
             requestText.setText(req.from + " wants to send you " + req.files.size() + " file"
                     + (req.files.size() == 1 ? "" : "s") + " (" + FastLink.size(req.bytes()) + ").\n"
-                    + "They'll be saved in Download/Notify Bridge.");
+                    + "They'll be saved in Download/PhoneLink.");
         }
 
         long total = 0, done = 0;

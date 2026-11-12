@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs Phone Notify for this user: app-menu entry, icon, and a background
+# Installs PhoneLink for this user: app-menu entry, icon, and a background
 # service that starts at login. No sudo needed.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -16,4 +16,4 @@ update-desktop-database -q "$APPS" 2>/dev/null || true
 
 systemctl --user daemon-reload
 systemctl --user enable --now phone-notify.service
-echo "Installed. Open “Phone Notify” from your app menu. The receiver is running and starts at every login."
+echo "Installed. Open “PhoneLink” from your app menu. The receiver is running and starts at every login."

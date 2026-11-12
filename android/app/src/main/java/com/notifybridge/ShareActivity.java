@@ -17,7 +17,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * "Notify Bridge" in the share menu: files and photos go to the computer over
+ * "PhoneLink" in the share menu: files and photos go to the computer over
  * Wi-Fi Direct; shared text goes to the computer's clipboard.
  */
 public class ShareActivity extends Activity {
@@ -34,7 +34,7 @@ public class ShareActivity extends Activity {
 
     private void handle(Intent intent) {
         if (Prefs.deviceAddress(this) == null) {
-            toast("Choose your computer in Notify Bridge first");
+            toast("Choose your computer in PhoneLink first");
             startActivity(new Intent(this, MainActivity.class));
             return;
         }

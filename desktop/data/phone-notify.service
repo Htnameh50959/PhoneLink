@@ -1,5 +1,5 @@
 [Unit]
-Description=Phone Notify — receive phone notifications over Bluetooth
+Description=PhoneLink — receive phone notifications over Bluetooth
 After=graphical-session.target bluetooth.target
 PartOf=graphical-session.target
 

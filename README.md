@@ -1,9 +1,9 @@
-# Notify Bridge
+# PhoneLink
 
 Your Android phone's notifications on your Linux PC, over Bluetooth. No internet, Wi-Fi or account needed.
 
-- **`android/`**: the **Notify Bridge** phone app. It reads your notifications and sends them to the PC.
-- **`desktop/`**: the **Phone Notify** receiver for the PC. It shows each notification as a desktop pop-up, and has a small window showing the connection and recent notifications.
+- **`android/`**: the **PhoneLink** phone app. It reads your notifications and sends them to the PC.
+- **`desktop/`**: the **PhoneLink** receiver for the PC. It shows each notification as a desktop pop-up, and has a small window showing the connection and recent notifications.
 - **`NotifyBridge.apk`**: the ready-built phone app.
 
 ## What you need
@@ -15,7 +15,7 @@ Your Android phone's notifications on your Linux PC, over Bluetooth. No internet
   sudo apt install bluez python3-dbus python3-gi libnotify-bin
   ```
 
-  The Phone Notify window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer.
+  The PhoneLink window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer.
 
 ## Install
 
@@ -31,7 +31,7 @@ cd notify-bridge
 desktop/install.sh
 ```
 
-This adds **Phone Notify** to your app menu and runs the receiver in the background, starting at every login. No `sudo` needed.
+This adds **PhoneLink** to your app menu and runs the receiver in the background, starting at every login. No `sudo` needed.
 
 ### 3. Install the app on the phone
 
@@ -43,9 +43,9 @@ adb install -r NotifyBridge.apk
 
 ### 4. Set up the app
 
-Open **Notify Bridge** and go through the steps:
+Open **PhoneLink** and go through the steps:
 
-1. Allow notification access. If Android calls it a "restricted setting", go to **Settings → Apps → Notify Bridge → ⋮ → Allow restricted settings**, then try again.
+1. Allow notification access. If Android calls it a "restricted setting", go to **Settings → Apps → PhoneLink → ⋮ → Allow restricted settings**, then try again.
 2. Allow Bluetooth.
 3. Choose your computer from the list of paired devices.
 4. Allow **Fast transfers** (Nearby devices), for sending files over Wi-Fi Direct.
@@ -67,11 +67,38 @@ It only switches Wi-Fi Direct on while files are moving, and closes it after two
 
 | From | How |
 |---|---|
-| Phone → PC | Share any files or photos to **Notify Bridge** ("Send to computer"). They arrive in `~/Downloads/Phone`. |
-| PC → phone | **Send files** in the Phone Notify window, right-click → **Scripts → Send to phone** in Files, or `desktop/phone_send.py FILE...`. They arrive in **Download/Notify Bridge** on the phone. |
-| Clipboard | Copy on one, paste on the other. Phone → PC needs the Island app (it sees copies; Android hides the clipboard from background apps) and the Custom Island extension on the PC. Share text to Notify Bridge to send it to the PC's clipboard by hand. Switch it off in the phone app. |
+| Phone → PC | Share any files or photos to **PhoneLink** ("Send to computer"). They arrive in `~/Downloads/Phone`. |
+| PC → phone | **Send files** in the PhoneLink window, right-click → **Scripts → Send to phone** in Files, or `desktop/phone_send.py FILE...`. They arrive in **Download/PhoneLink** on the phone. |
+| Clipboard | Copy on one, paste on the other. Phone → PC needs the Island app (it sees copies; Android hides the clipboard from background apps) and the Custom Island extension on the PC. Share text to PhoneLink to send it to the PC's clipboard by hand. Switch it off in the phone app. |
 
 Like LocalSend, every file travels on a connection of its own, three at a time, so several files share the link's full speed and notifications never wait behind a big file.
+
+## Calls on the computer
+
+When the phone rings, the computer shows who's calling with **Answer** and **Decline**, and pauses any music or video playing on it; once you answer, the notification turns into **Hang up**, and playback resumes when the call is over. It works for phone calls and for calling apps like WhatsApp. The conversation itself stays on the phone. Turn it off with **Calls on computer** in the app; allow it to answer and end calls when asked, so the buttons work even when the dialer's notification has none.
+
+## Controlling the computer from the phone
+
+Open **PhoneLink → Remote control**. Like KDE Connect and Chrome Remote Desktop, with nothing extra to install on the PC:
+
+| Tab | What it does |
+|---|---|
+| **Touchpad** | Move with one finger, tap to click, two-finger tap for right-click, two fingers to scroll, long-press (or tap then hold) to drag. **⌨ Keyboard** types on the PC; the key row has Esc, Tab, arrows, Ctrl/Alt/Shift/Super (tap once to hold for the next key, e.g. Ctrl then C) and more. |
+| **Screen** | The PC's screen, live (over your Wi-Fi, or Wi-Fi Direct when there isn't one). Tap to click there, two-finger tap to right-click, long-press to drag, two fingers to scroll, pinch to zoom. **Fast / Balanced / Sharp** trades detail for delay; the overlay shows frames per second, bandwidth and how far behind the picture is. **⛶** goes full screen. |
+| **Media** | Play/pause, next, previous and ±10 s for whatever is playing (browser, Spotify, VLC…), volume and mute, screen brightness, and **sound delay (lip-sync)**: holds the PC's sound back (up to 15 s: drag the slider, pick 0.5–15 s, or fine-tune ±50 ms) so it lines up with a picture that runs late, such as the PC's screen on the phone, a TV or a projector. Every app's sound goes through a delay buffer until you pick Off. Sound can't be played earlier than an app makes it, so for late sound on Bluetooth use the player's own audio-sync setting. |
+| **Slides** | A presentation clicker: Next, Previous, Start (F5), From here (Shift+F5), Black, End. The phone's volume buttons change slides too. |
+| **Power** | Screen off / on in one button (only the display; music keeps playing, and the next touch or key from the phone also wakes it), lock, sleep, restart, shut down, sign out, and your own commands. |
+
+**Your own commands** live in `~/.config/phone-notify/commands.json` (made with two examples the first time):
+
+```json
+[
+  {"name": "Open home folder", "command": "xdg-open ~"},
+  {"name": "Mute microphone", "command": "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle"}
+]
+```
+
+Only commands written in that file can run. While the phone is in control, GNOME shows its screen-sharing indicator in the top bar; it closes three minutes after the last touch. Control uses GNOME's own remote-desktop interface (Mutter), so it needs GNOME on Wayland or X11. The screen view shows the main monitor.
 
 ## How it works
 
@@ -98,11 +125,11 @@ Every notification is also saved on the PC in `~/.local/share/phone-notify/notif
 ## If it isn't working
 
 **The test message doesn't arrive.**
-- Check the receiver is running: `systemctl --user status phone-notify.service`. Start it with `systemctl --user start phone-notify.service`, or open **Phone Notify** and turn it on.
+- Check the receiver is running: `systemctl --user status phone-notify.service`. Start it with `systemctl --user start phone-notify.service`, or open **PhoneLink** and turn it on.
 - Check that Bluetooth is on on both and that they're paired.
 - In the app, choose the PC again from the list of paired devices.
 
-**"Phone Notify" isn't in the app menu.** The receiver isn't installed. Run `desktop/install.sh` from the cloned folder.
+**"PhoneLink" isn't in the app menu.** The receiver isn't installed. Run `desktop/install.sh` from the cloned folder.
 
 **See what the receiver is doing:**
 
@@ -110,7 +137,7 @@ Every notification is also saved on the PC in `~/.local/share/phone-notify/notif
 journalctl --user -u phone-notify.service -f
 ```
 
-**It stops after a while (vivo, Xiaomi, Oppo, Samsung…).** The phone is closing the app to save battery. Go to **Settings → Battery → Notify Bridge** and allow background activity, with no restrictions.
+**It stops after a while (vivo, Xiaomi, Oppo, Samsung…).** The phone is closing the app to save battery. Go to **Settings → Battery → PhoneLink** and allow background activity, with no restrictions.
 
 **Notifications from one app are missing.** Ongoing ones (music, downloads, navigation) are skipped unless you turn them on in the app.
 
@@ -122,7 +149,7 @@ On the PC:
 desktop/uninstall.sh
 ```
 
-Your saved notifications in `~/.local/share/phone-notify` are kept; delete that folder to remove them. On the phone, uninstall **Notify Bridge** like any app.
+Your saved notifications in `~/.local/share/phone-notify` are kept; delete that folder to remove them. On the phone, uninstall **PhoneLink** like any app.
 
 To remove the Wi-Fi Direct helper:
 
@@ -133,7 +160,7 @@ sudo rm -r /etc/systemd/system/notifybridge-p2p.service /usr/local/lib/notifybri
 
 ## Privacy
 
-Notifications, files and the clipboard go straight between your phone and your PC, over Bluetooth or a private Wi-Fi Direct link. Nothing goes over the internet, and nothing is sent anywhere else. The Wi-Fi Direct link uses WPA2 with a fresh password each time, and the PC only accepts connections carrying the one-time token it sent over Bluetooth.
+Notifications, files, the clipboard and remote control go straight between your phone and your PC, over Bluetooth or a private Wi-Fi Direct link. Nothing goes over the internet, and nothing is sent anywhere else. Pointer, keys and commands only come over the paired Bluetooth link. The screen is only sent to a request carrying a one-time token the phone sent over that link first. The Wi-Fi Direct link uses WPA2 with a fresh password each time, and the PC only accepts connections carrying the one-time token it sent over Bluetooth.
 
 ## Rebuild the phone app
 

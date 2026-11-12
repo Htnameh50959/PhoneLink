@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Answer / decline phone calls from the computer (when the dialer's notification has no buttons) -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+
     <!-- Copied text from the Island app (same signing key only) -->
     <permission android:name="com.notifybridge.permission.CLIPBOARD"
         android:protectionLevel="signature" />
@@ -44,7 +47,7 @@
 
         <service
             android:name=".NotificationForwarder"
-            android:label="Notify Bridge"
+            android:label="PhoneLink"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -79,6 +82,15 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- Control the computer: touchpad, its screen, media, slides, power.
+             Rotating keeps the screen stream going instead of restarting it. -->
+        <activity
+            android:name=".RemoteActivity"
+            android:exported="false"
+            android:label="Control computer"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
 
         <receiver android:name=".AnswerReceiver" android:exported="false" />
 

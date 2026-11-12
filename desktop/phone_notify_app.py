@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phone Notify — window for the Bluetooth phone-notification receiver.
+"""PhoneLink — window for the Bluetooth phone-notification receiver.
 
 Shows whether your phone is connected, lets you turn the background receiver
 on/off (it also starts at login), and lists recently received notifications.
@@ -79,7 +79,7 @@ def when(iso):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Phone Notify")
+        super().__init__(application=app, title="PhoneLink")
         self.set_default_size(440, 680)
         self._log_sig = None
         self._updating = False
@@ -115,7 +115,7 @@ class Window(Adw.ApplicationWindow):
 
         how = Adw.ActionRow(
             title="Phone app",
-            subtitle="Open Notify Bridge on your phone and choose this computer")
+            subtitle="Open PhoneLink on your phone and choose this computer")
         how.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
         group.add(how)
         page.append(group)
@@ -124,8 +124,8 @@ class Window(Adw.ApplicationWindow):
         files = Adw.PreferencesGroup(
             title="Send to phone",
             description="Files go over Wi-Fi Direct — no shared Wi-Fi needed. "
-                        "From the phone, share files to Notify Bridge.")
-        send = Adw.ActionRow(title="Send files", subtitle="They arrive in Download/Notify Bridge on the phone",
+                        "From the phone, share files to PhoneLink.")
+        send = Adw.ActionRow(title="Send files", subtitle="They arrive in Download/PhoneLink on the phone",
                              activatable=True)
         send.add_prefix(Gtk.Image(icon_name="document-send-symbolic"))
         send.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))

@@ -1,0 +1,252 @@
+package com.notifybridge;
+
+import android.content.Context;
+import android.os.SystemClock;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Controlling the computer from the phone (desktop/remote.py on the other end).
+ *
+ * Everything goes over the Bluetooth link as it happens ("input" for pointer
+ * and keys, "remote" for media, volume, power and the rest), on one sending
+ * thread so the order holds. Pointer moves and scrolling are merged while the
+ * previous one is still going out, so a slow link never builds a backlog.
+ */
+final class RemoteControl {
+
+    private static RemoteControl instance;
+
+    static synchronized RemoteControl get(Context c) {
+        if (instance == null) instance = new RemoteControl(c.getApplicationContext());
+        return instance;
+    }
+
+    private final Context ctx;
+    private final ExecutorService out = Executors.newSingleThreadExecutor();
+    private final Object pending = new Object();
+    private float moveX, moveY, scrollX, scrollY;
+    private boolean moveQueued, scrollQueued, absQueued;
+    private float absX, absY;
+    /** Ctrl / Alt / Shift / Super held for the next key, from the key row. */
+    final Set<String> sticky = new LinkedHashSet<>();
+
+    private volatile JSONObject status;
+    private volatile long statusAt;
+    private volatile long lastFailAt;
+    private volatile int statusVersion;
+
+    private RemoteControl(Context ctx) {
+        this.ctx = ctx;
+    }
+
+    // ------------------------------------------------------------- state --
+
+    boolean connected() {
+        return BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED;
+    }
+
+    /** Something didn't go out in the last few seconds (not connected). */
+    boolean recentlyFailed() {
+        return SystemClock.elapsedRealtime() - lastFailAt < 4000;
+    }
+
+    JSONObject status() { return status; }
+    long statusAge() { return status == null ? Long.MAX_VALUE : SystemClock.elapsedRealtime() - statusAt; }
+    int statusVersion() { return statusVersion; }
+
+    void onStatus(JSONObject s) {
+        status = s;
+        statusAt = SystemClock.elapsedRealtime();
+        statusVersion++;
+    }
+
+    List<String> commands() {
+        List<String> list = new ArrayList<>();
+        JSONObject s = status;
+        JSONArray a = s == null ? null : s.optJSONArray("commands");
+        if (a != null) for (int i = 0; i < a.length(); i++) list.add(a.optString(i));
+        return list;
+    }
+
+    // ------------------------------------------------------------ pointer --
+
+    void move(float dx, float dy) {
+        synchronized (pending) {
+            moveX += dx;
+            moveY += dy;
+            if (moveQueued) return;
+            moveQueued = true;
+        }
+        out.execute(() -> {
+            float x, y;
+            synchronized (pending) {
+                x = moveX;
+                y = moveY;
+                moveX = moveY = 0;
+                moveQueued = false;
+            }
+            if (x != 0 || y != 0) live(input("move").put2("dx", round(x)).put2("dy", round(y)));
+        });
+    }
+
+    /** Point at a spot on the screen: x and y from 0 to 1. */
+    void moveTo(float x, float y) {
+        synchronized (pending) {
+            absX = x;
+            absY = y;
+            if (absQueued) return;
+            absQueued = true;
+        }
+        out.execute(() -> {
+            float ax, ay;
+            synchronized (pending) {
+                ax = absX;
+                ay = absY;
+                absQueued = false;
+            }
+            live(input("abs").put2("x", ax).put2("y", ay));
+        });
+    }
+
+    void scroll(float dx, float dy) {
+        synchronized (pending) {
+            scrollX += dx;
+            scrollY += dy;
+            if (scrollQueued) return;
+            scrollQueued = true;
+        }
+        out.execute(() -> {
+            float x, y;
+            synchronized (pending) {
+                x = scrollX;
+                y = scrollY;
+                scrollX = scrollY = 0;
+                scrollQueued = false;
+            }
+            if (x != 0 || y != 0) live(input("scroll").put2("dx", round(x)).put2("dy", round(y)));
+        });
+    }
+
+    void scrollEnd() {
+        out.execute(() -> live(input("scroll").put2("dx", 0).put2("dy", 0).put2("end", true)));
+    }
+
+    /** button: left, right or middle; action: click, double, down or up. */
+    void button(String button, String action) {
+        out.execute(() -> live(input("button").put2("b", button).put2("a", action)));
+    }
+
+    // ----------------------------------------------------------- keyboard --
+
+    /** A named key (Return, Tab, Left, F5…) or one character, with any held modifiers. */
+    void key(String name, String... mods) {
+        JSONArray m = new JSONArray();
+        for (String s : mods) m.put(s);
+        synchronized (sticky) {
+            for (String s : sticky) m.put(s);
+            sticky.clear();
+        }
+        out.execute(() -> live(input("key").put2("key", name).put2("mods", m)));
+    }
+
+    /** Typed text. With Ctrl/Alt held from the key row, a single letter becomes a shortcut. */
+    void text(String text) {
+        if (text == null || text.isEmpty()) return;
+        boolean shortcut;
+        synchronized (sticky) {
+            shortcut = !sticky.isEmpty() && text.length() == 1;
+        }
+        if (shortcut) {
+            key(text.toLowerCase(java.util.Locale.ROOT));
+            return;
+        }
+        out.execute(() -> live(input("text").put2("text", text)));
+    }
+
+    void toggleSticky(String mod) {
+        synchronized (sticky) {
+            if (!sticky.remove(mod)) sticky.add(mod);
+        }
+    }
+
+    boolean isSticky(String mod) {
+        synchronized (sticky) {
+            return sticky.contains(mod);
+        }
+    }
+
+    // ----------------------------------------------------------- commands --
+
+    void command(String cmd, String action) {
+        command(cmd, action, null, null);
+    }
+
+    void command(String cmd, String action, String key, Object value) {
+        J j = new J().put2("type", "remote").put2("cmd", cmd);
+        if (action != null) j.put2("action", action);
+        if (key != null) j.put2(key, value);
+        out.execute(() -> live(j));
+    }
+
+    void runCommand(int index, String name) {
+        J j = new J().put2("type", "remote").put2("cmd", "run").put2("index", Integer.valueOf(index)).put2("name", name);
+        out.execute(() -> live(j));
+    }
+
+    void requestStatus() {
+        out.execute(() -> live(new J().put2("type", "remote").put2("cmd", "status")));
+    }
+
+    /** A fresh one-time token for watching the screen, sent over Bluetooth; null if not connected. */
+    String allowScreen() {
+        String token = FileTransfer.randomHex(32);
+        J j = new J().put2("type", "remote").put2("cmd", "screen").put2("token", token);
+        return BluetoothSender.get(ctx).sendLive(j) ? token : null;
+    }
+
+    // ------------------------------------------------------------ helpers --
+
+    private void live(JSONObject j) {
+        if (!BluetoothSender.get(ctx).sendLive(j)) {
+            lastFailAt = SystemClock.elapsedRealtime();
+            BluetoothSender.get(ctx).connectNow();
+        }
+    }
+
+    private static J input(String e) {
+        return new J().put2("type", "input").put2("e", e);
+    }
+
+    private static double round(float v) {
+        return Math.round(v * 100) / 100.0;
+    }
+
+    /** JSONObject with a put that doesn't throw (the keys are ours, never null). */
+    private static final class J extends JSONObject {
+        J put2(String k, Object v) {
+            try {
+                put(k, v);
+            } catch (JSONException ignored) {
+            }
+            return this;
+        }
+
+        J put2(String k, double v) {
+            try {
+                put(k, v);
+            } catch (JSONException ignored) {
+            }
+            return this;
+        }
+    }
+}

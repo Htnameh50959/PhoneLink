@@ -6,4 +6,4 @@ rm -f "$HOME/.config/systemd/user/phone-notify.service" \
       "$HOME/.local/share/applications/com.notifybridge.PhoneNotify.desktop" \
       "$HOME/.local/share/icons/hicolor/scalable/apps/com.notifybridge.PhoneNotify.svg"
 systemctl --user daemon-reload
-echo "Phone Notify removed."
+echo "PhoneLink removed."

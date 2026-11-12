@@ -2,7 +2,7 @@
 """
 Send files to the phone over Wi-Fi Direct, or text to its clipboard.
 
-  phone_send.py FILE...           send files (they land in Download/Notify Bridge)
+  phone_send.py FILE...           send files (they land in Download/PhoneLink)
   phone_send.py --clipboard TEXT  put text on the phone's clipboard
   phone_send.py --status          is the phone connected? is Wi-Fi Direct up?
 
@@ -27,7 +27,7 @@ def ask(req):
     try:
         s.connect(control_socket_path())
     except OSError:
-        return {"ok": False, "error": "The Phone Notify receiver isn't running. Turn it on in the Phone Notify app."}
+        return {"ok": False, "error": "The PhoneLink receiver isn't running. Turn it on in the PhoneLink app."}
     with s:
         s.sendall((json.dumps(req) + "\n").encode())
         line = s.makefile("rb").readline()
@@ -56,10 +56,10 @@ def main():
         if resp.get("ok"):
             n = resp.get("queued")
             if n:
-                subprocess.run(["notify-send", "--app-name", "Notify Bridge", "--icon", "phone",
+                subprocess.run(["notify-send", "--app-name", "PhoneLink", "--icon", "phone",
                                 "Sending to phone", f"{n} file{'s' if n != 1 else ''} over Wi-Fi Direct"])
         else:
-            subprocess.run(["notify-send", "--app-name", "Notify Bridge", "--icon", "dialog-warning",
+            subprocess.run(["notify-send", "--app-name", "PhoneLink", "--icon", "dialog-warning",
                             "Couldn't send to phone", resp.get("error", "")])
     print(json.dumps(resp, indent=2))
     return 0 if resp.get("ok") else 1
