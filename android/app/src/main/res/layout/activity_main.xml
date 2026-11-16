@@ -15,8 +15,13 @@
         android:paddingEnd="16dp"
         android:paddingBottom="36dp">
 
-        <TextView style="@style/Title" android:text="PhoneLink" />
-        <TextView style="@style/Subtitle" android:text="Your phone, on your computer." />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="4dp">
+            <ImageView android:layout_width="48dp" android:layout_height="48dp" android:src="@drawable/ic_laptop" android:background="@drawable/tile" android:backgroundTint="@color/t_blue" android:padding="10dp" android:layout_marginEnd="12dp" android:importantForAccessibility="no" />
+            <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                <TextView style="@style/Title" android:text="PhoneLink" />
+                <TextView style="@style/Subtitle" android:text="Your phone, on your computer." android:layout_marginTop="0dp" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- Status: the computer, how the link is, what's been sent -->
         <LinearLayout style="@style/Group" android:layout_marginTop="20dp">
@@ -89,6 +94,7 @@
                 <View android:id="@+id/actionSplit" android:layout_width="0.6dp" android:layout_height="match_parent" android:background="@color/divider" />
                 <Button android:id="@+id/btnConnect" style="@style/TextAction" android:text="Connect now" />
                 <Button android:id="@+id/btnShowQR" style="@style/TextAction" android:text="Show QR code" />
+                <Button android:id="@+id/btnScanQR" style="@style/TextAction" android:text="Scan QR code" />
             </LinearLayout>
         </LinearLayout>
 
@@ -234,5 +240,7 @@
         <LinearLayout android:id="@+id/recent" style="@style/Group" />
         <TextView style="@style/Footer" android:layout_marginTop="14dp"
             android:text="Notifications go over Bluetooth, files over Wi-Fi. Nothing goes through the internet." />
+        <TextView style="@style/Footer" android:layout_marginTop="8dp" android:gravity="center"
+            android:text="PhoneLink v1.0 • Made with Codebuff" />
     </LinearLayout>
 </ScrollView>

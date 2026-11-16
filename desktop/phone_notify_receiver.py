@@ -27,12 +27,14 @@ import dbus.service
 from gi.repository import GLib
 
 from fastlink import Bridge, BtLink
+from store import load_trusted, save_trusted
 
 # Must match BluetoothSender.SERVICE_UUID in the Android app.
 SERVICE_UUID = "8f3d6a2e-4c1b-4b7e-9a51-2f6c0d9e7b13"
 PROFILE_PATH = "/org/phonenotify/profile"
 DATA_DIR = os.path.expanduser("~/.local/share/phone-notify")
 LOG_PATH = os.path.join(DATA_DIR, "notifications.jsonl")
+TRUST_PATH = os.path.join(DATA_DIR, "trusted.json")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")  # read by the PhoneLink window
 ICON_DIR = os.path.expanduser("~/.cache/phone-notify/icons")
 
@@ -201,7 +203,87 @@ def main():
     p.add_argument("--no-popup", action="store_true", help="only print/log, don't show desktop pop-ups")
     p.add_argument("--channel", type=int, default=22,
                    help="RFCOMM channel to listen on (1-30, default 22); the phone finds it automatically")
+    p.add_argument("--trust", metavar="ADDRESS",
+                   help="trust a phone's Bluetooth address (e.g. AA:BB:CC:DD:EE:FF)")
+    p.add_argument("--forget", metavar="ADDRESS",
+                   help="forget a trusted phone's Bluetooth address")
+    p.add_argument("--list-trusted", action="store_true",
+                   help="list all trusted phone Bluetooth addresses")
+    p.add_argument("--qr-scan", metavar="QR_CODE",
+                   help="scan a QR code containing BTPAIR|address|name to trust the device")
+    p.add_argument("--qr-generate", action="store_true",
+                   help="generate a QR code image with this computer's Bluetooth address for the phone to scan")
     args = p.parse_args()
+
+    # Handle trust/forget/list-trusted/qr-scan/qr-generate and exit
+    if args.trust:
+        phones = load_trusted(TRUST_PATH)
+        phones[args.trust.upper()] = {"added": datetime.datetime.now().isoformat()}
+        save_trusted(TRUST_PATH, phones)
+        print(f"Trusted {args.trust.upper()} ({TRUST_PATH})")
+        return
+    if args.forget:
+        phones = load_trusted(TRUST_PATH)
+        phones.pop(args.forget.upper(), None)
+        save_trusted(TRUST_PATH, phones)
+        print(f"Forgot {args.forget.upper()}")
+        return
+    if args.list_trusted:
+        phones = load_trusted(TRUST_PATH)
+        if not phones:
+            print("No trusted phones")
+        else:
+            for addr, info in phones.items():
+                name = info.get("name", addr)
+                print(f"  {addr}  {name}  (added {info.get('added', '?')})")
+        return
+    if args.qr_scan:
+        parts = args.qr_scan.split('|')
+        if len(parts) >= 2 and parts[0] == 'BTPAIR':
+            address = parts[1]
+            name = parts[2] if len(parts) > 2 else address
+            phones = load_trusted(TRUST_PATH)
+            phones[address.upper()] = {"added": datetime.datetime.now().isoformat(), "name": name}
+            save_trusted(TRUST_PATH, phones)
+            print(f"Trusted via QR code: {address} ({name})")
+        else:
+            print(f"Invalid QR code format: {args.qr_scan}")
+        return
+    if args.qr_generate:
+        import socket
+        # Get this computer's Bluetooth address
+        bt_addr = None
+        try:
+            import subprocess
+            result = subprocess.run(['bluetoothctl', 'show'], capture_output=True, text=True, timeout=5)
+            for line in result.stdout.splitlines():
+                if 'Controller' in line:
+                    bt_addr = line.split()[1]
+                    break
+        except Exception:
+            pass
+        if not bt_addr:
+            bt_addr = socket.gethostname()
+        qr_content = f"BTPAIR|{bt_addr}|PhoneLink-PC"
+        try:
+            import qrcode
+            img = qrcode.make(qr_content)
+            path = "/tmp/phonelink_qr.png"
+            img.save(path)
+            print(f"QR code saved to {path}")
+            print(f"Content: {qr_content}")
+            print("Scan this QR code with your phone's camera, or use:")
+            print(f"  python3 phone_notify_receiver.py --qr-scan \"{qr_content}\"")
+            # Try to display it
+            try:
+                import subprocess as sp
+                sp.run(['xdg-open', path], timeout=5)
+            except Exception:
+                pass
+        except ImportError:
+            print(f"qrcode library not available. Content: {qr_content}")
+            print(f"On your phone, run: --qr-scan \"{qr_content}\"")
+        return
 
     global bridge
     bridge = Bridge(show_note=show, set_clipboard=set_desktop_clipboard, log=log)

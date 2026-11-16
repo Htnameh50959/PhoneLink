@@ -170,6 +170,7 @@ public class MainActivity extends Activity {
             }
         });
         findViewById(R.id.btnShowQR).setOnClickListener(v -> showQRCode());
+        findViewById(R.id.btnScanQR).setOnClickListener(v -> scanQRCode());
         findViewById(R.id.btnAppInfo).setOnClickListener(v -> startActivity(new Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", getPackageName(), null))));
@@ -428,6 +429,13 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 9001) {
+            if (resultCode == RESULT_OK && data != null) {
+                String contents = data.getStringExtra("SCAN_RESULT");
+                if (contents != null) handleQRResult(contents);
+            }
+            return;
+        }
         if (requestCode != PICK_FILES || resultCode != RESULT_OK || data == null) return;
         List<Uri> uris = new ArrayList<>();
         if (data.getClipData() != null) {
@@ -565,6 +573,76 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Close", null)
                 .show();
+    }
+
+    private void scanQRCode() {
+        // Try to launch a QR scanner app via Intent
+        Intent scanIntent = new Intent("com.google.zxing.client.android.SCAN");
+        scanIntent.putExtra("SCAN_MODE", "QR_CODE_MODE");
+        try {
+            startActivityForResult(scanIntent, 9001);
+        } catch (android.content.ActivityNotFoundException e) {
+            // No QR scanner app installed - show manual entry dialog
+            showManualQRDialog();
+        }
+    }
+
+    private void showManualQRDialog() {
+        android.widget.EditText input = new android.widget.EditText(this);
+        input.setHint("BTPAIR|AA:BB:CC:DD:EE:FF|Name");
+        input.setTextIsSelectable(true);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(24), dp(24), dp(24), dp(24));
+        TextView title = new TextView(this);
+        title.setText("Scan QR code from laptop");
+        title.setTextSize(18);
+        title.setTextColor(color(R.color.text));
+        title.setGravity(android.view.Gravity.CENTER);
+        layout.addView(title);
+        TextView subtitle = new TextView(this);
+        subtitle.setText("No QR scanner app found. Install one, or paste the code from your laptop:");
+        subtitle.setTextSize(13);
+        subtitle.setTextColor(color(R.color.text2));
+        subtitle.setGravity(android.view.Gravity.CENTER);
+        subtitle.setPadding(0, dp(8), 0, dp(16));
+        layout.addView(subtitle);
+        layout.addView(input);
+        TextView hint = new TextView(this);
+        hint.setText("On your laptop, run: python3 phone_notify_receiver.py --qr-generate");
+        hint.setTextSize(12);
+        hint.setTextColor(color(R.color.text2));
+        hint.setGravity(android.view.Gravity.CENTER);
+        hint.setPadding(0, dp(16), 0, 0);
+        layout.addView(hint);
+
+        new AlertDialog.Builder(this)
+                .setView(layout)
+                .setPositiveButton("Trust", (d, w) -> {
+                    String code = input.getText().toString().trim();
+                    handleQRResult(code);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void handleQRResult(String code) {
+        if (code == null || code.isEmpty()) {
+            toast("No code entered");
+            return;
+        }
+        String[] parts = code.split("\\|");
+        if (parts.length >= 2 && parts[0].equals("BTPAIR")) {
+            String address = parts[1].trim();
+            String name = parts.length > 2 ? parts[2].trim() : address;
+            Prefs.setDevice(this, address, name);
+            BluetoothSender.get(this).reset();
+            BluetoothSender.get(this).connectNow();
+            toast("Trusted " + name + " (" + address + ")");
+            refresh();
+        } else {
+            toast("Invalid QR code format. Expected: BTPAIR|address|name");
+        }
     }
 
     private void sendTest() {
