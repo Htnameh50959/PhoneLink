@@ -88,6 +88,7 @@
                 <Button android:id="@+id/btnTest" style="@style/TextAction" android:text="Send test" />
                 <View android:id="@+id/actionSplit" android:layout_width="0.6dp" android:layout_height="match_parent" android:background="@color/divider" />
                 <Button android:id="@+id/btnConnect" style="@style/TextAction" android:text="Connect now" />
+                <Button android:id="@+id/btnShowQR" style="@style/TextAction" android:text="Show QR code" />
             </LinearLayout>
         </LinearLayout>
 

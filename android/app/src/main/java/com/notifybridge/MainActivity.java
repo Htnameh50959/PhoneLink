@@ -169,6 +169,7 @@ public class MainActivity extends Activity {
                 toast("Connecting…");
             }
         });
+        findViewById(R.id.btnShowQR).setOnClickListener(v -> showQRCode());
         findViewById(R.id.btnAppInfo).setOnClickListener(v -> startActivity(new Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", getPackageName(), null))));
@@ -496,6 +497,73 @@ public class MainActivity extends Activity {
                     refresh();
                 })
                 .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showQRCode() {
+        BluetoothManager bm = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
+        String addr = (adapter == null) ? null : adapter.getAddress();
+        String name = Build.MODEL;
+        if (addr == null) addr = Prefs.deviceAddress(this);
+        if (addr == null) {
+            toast("Turn on Bluetooth first");
+            return;
+        }
+        if (Prefs.deviceAddress(this) != null) name = Prefs.deviceName(this);
+        String qrContent = "BTPAIR|" + addr + "|" + name;
+
+        // Build a simple dialog with the QR code content
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        TextView title = new TextView(this);
+        title.setText("QR code for laptop connection");
+        title.setTextSize(18);
+        title.setTextColor(color(R.color.text));
+        title.setGravity(android.view.Gravity.CENTER);
+        layout.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Scan this with your PC camera, or type it on the laptop:");
+        subtitle.setTextSize(13);
+        subtitle.setTextColor(color(R.color.text2));
+        subtitle.setGravity(android.view.Gravity.CENTER);
+        subtitle.setPadding(0, dp(8), 0, dp(16));
+        layout.addView(subtitle);
+
+        // Display the BTPAIR string as large, copyable text
+        TextView qrText = new TextView(this);
+        qrText.setText(qrContent);
+        qrText.setTextSize(16);
+        qrText.setTextColor(color(R.color.text));
+        qrText.setGravity(android.view.Gravity.CENTER);
+        qrText.setTextIsSelectable(true);
+        qrText.setPadding(dp(16), dp(16), dp(16), dp(16));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(0xFFF2F2F2);
+        bg.setCornerRadius(dp(8));
+        qrText.setBackground(bg);
+        layout.addView(qrText);
+
+        TextView instructions = new TextView(this);
+        instructions.setText("On your laptop, run:\npython3 phone_notify_receiver.py --qr-scan \"" + qrContent + "\"");
+        instructions.setTextSize(12);
+        instructions.setTextColor(color(R.color.text2));
+        instructions.setGravity(android.view.Gravity.CENTER);
+        instructions.setPadding(0, dp(16), 0, 0);
+        layout.addView(instructions);
+
+        new AlertDialog.Builder(this)
+                .setView(layout)
+                .setPositiveButton("Copy to clipboard", (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    android.content.ClipData clip = android.content.ClipData.newPlainText("PhoneLink QR", qrContent);
+                    cm.setPrimaryClip(clip);
+                    toast("Copied to clipboard");
+                })
+                .setNegativeButton("Close", null)
                 .show();
     }
 
