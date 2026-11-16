@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Notify Bridge</string>
+    <string name="app_name">PhoneLink</string>
+    <string name="phone_control_description">Lets your computer use this phone while PhoneLink shows its screen there: clicks become taps, the mouse wheel scrolls, and typing goes into the focused text box. Nothing happens unless this phone is sharing its screen with your computer.</string>
 </resources>

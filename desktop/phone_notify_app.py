@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phone Notify — window for the Bluetooth phone-notification receiver.
+"""PhoneLink — window for the Bluetooth phone-notification receiver.
 
 Shows whether your phone is connected, lets you turn the background receiver
 on/off (it also starts at login), and lists recently received notifications.
@@ -79,7 +79,7 @@ def when(iso):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="Phone Notify")
+        super().__init__(application=app, title="PhoneLink")
         self.set_default_size(440, 680)
         self._log_sig = None
         self._updating = False
@@ -115,7 +115,7 @@ class Window(Adw.ApplicationWindow):
 
         how = Adw.ActionRow(
             title="Phone app",
-            subtitle="Open Notify Bridge on your phone and choose this computer")
+            subtitle="Open PhoneLink on your phone and choose this computer")
         how.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
         group.add(how)
         page.append(group)
@@ -124,8 +124,8 @@ class Window(Adw.ApplicationWindow):
         files = Adw.PreferencesGroup(
             title="Send to phone",
             description="Files go over Wi-Fi Direct — no shared Wi-Fi needed. "
-                        "From the phone, share files to Notify Bridge.")
-        send = Adw.ActionRow(title="Send files", subtitle="They arrive in Download/Notify Bridge on the phone",
+                        "From the phone, share files to PhoneLink.")
+        send = Adw.ActionRow(title="Send files", subtitle="They arrive in Download/PhoneLink on the phone",
                              activatable=True)
         send.add_prefix(Gtk.Image(icon_name="document-send-symbolic"))
         send.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
@@ -145,6 +145,19 @@ class Window(Adw.ApplicationWindow):
         folder.connect("activated", self._open_received)
         files.add(folder)
         page.append(files)
+
+        # --- the phone's screen in a window
+        screen = Adw.PreferencesGroup(
+            title="Phone screen",
+            description="Over your Wi-Fi, or Wi-Fi Direct when there isn't one. Click, scroll and type "
+                        "once “PhoneLink: control from computer” is on in the phone's Accessibility settings.")
+        show = Adw.ActionRow(title="Show phone screen", subtitle="Your phone asks before it shares",
+                             activatable=True)
+        show.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
+        show.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        show.connect("activated", self._on_phone_screen)
+        screen.add(show)
+        page.append(screen)
 
         # --- recent notifications
         self.recent = Adw.PreferencesGroup(title="Recent notifications")
@@ -279,6 +292,22 @@ class Window(Adw.ApplicationWindow):
                 self.xfer_icon.set_from_icon_name("go-up-symbolic" if sending else "go-down-symbolic")
                 self.xfer_bar.set_fraction(frac)
         return True
+
+    def _on_phone_screen(self, _row):
+        """Ask the receiver to ask the phone; the window opens when the phone starts sharing."""
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(3)
+            s.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+                                   "phone-notify.sock"))
+            with s:
+                s.sendall(b'{"cmd": "phone_screen"}\n')
+                resp = json.loads(s.makefile("rb").readline() or b"{}")
+        except (OSError, ValueError):
+            resp = {"ok": False, "error": "The receiver isn't running. Turn on “Receive phone notifications”."}
+        msg = "Tap “Start” on your phone to share its screen" if resp.get("ok") \
+            else resp.get("error") or "Couldn't reach the phone"
+        self.toasts.add_toast(Adw.Toast(title=msg, timeout=6))
 
     def _open_received(self, _row):
         path = os.path.expanduser("~/Downloads/Phone")

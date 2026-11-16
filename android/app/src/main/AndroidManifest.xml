@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Android 11 and older -->
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -15,6 +16,21 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- The phone screen on the computer (MirrorService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Switch "control from computer" back on when the phone's cleaner turns it off.
+         Only after: adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- Answer / decline phone calls from the computer (when the dialer's notification has no buttons) -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- Calls on the computer: when the phone rings (phone state), who's calling (number, contacts) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
 
     <!-- Copied text from the Island app (same signing key only) -->
     <permission android:name="com.notifybridge.permission.CLIPBOARD"
@@ -44,7 +60,7 @@
 
         <service
             android:name=".NotificationForwarder"
-            android:label="Notify Bridge"
+            android:label="PhoneLink"
             android:exported="true"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -79,6 +95,40 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <!-- Control the computer: touchpad, its screen, media, slides, power.
+             Rotating keeps the screen stream going instead of restarting it. -->
+        <activity
+            android:name=".RemoteActivity"
+            android:exported="false"
+            android:label="Control computer"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:windowSoftInputMode="adjustResize|stateHidden" />
+
+        <!-- The phone's screen on the computer: Android's "share your screen?" question,
+             then the capture itself, and control from the computer (Accessibility) -->
+        <activity
+            android:name=".MirrorActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.notifybridge.mirror"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".MirrorService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+        <service
+            android:name=".PhoneControlService"
+            android:exported="true"
+            android:label="PhoneLink: control from computer"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/phone_control" />
+        </service>
 
         <receiver android:name=".AnswerReceiver" android:exported="false" />
 

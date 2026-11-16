@@ -135,6 +135,32 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnSendFiles).setOnClickListener(v -> pickToSend(false));
         findViewById(R.id.btnTransfers).setOnClickListener(v ->
                 startActivity(new Intent(this, TransferActivity.class)));
+        findViewById(R.id.rowRemote).setOnClickListener(v -> {
+            if (Prefs.deviceAddress(this) == null) {
+                chooseDevice();
+                return;
+            }
+            startActivity(new Intent(this, RemoteActivity.class));
+        });
+        findViewById(R.id.rowMirror).setOnClickListener(v -> {
+            if (Prefs.deviceAddress(this) == null) {
+                chooseDevice();
+            } else if (MirrorService.running()) {
+                stopService(new Intent(this, MirrorService.class));
+                handler.postDelayed(this::refresh, 300);
+            } else {
+                MirrorService.start(this);
+            }
+        });
+        findViewById(R.id.rowPhoneControl).setOnClickListener(v -> {
+            if (!PhoneControlService.allowed(this)) {
+                toast("Turn on \"PhoneLink: control from computer\"");
+            } else {
+                Prefs.setControlWanted(this, false); // turning it off here: don't switch it back on
+                toast("You can turn it off here");
+            }
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        });
         btnConnect.setOnClickListener(v -> {
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
@@ -156,6 +182,18 @@ public class MainActivity extends Activity {
         Switch ongoing = findViewById(R.id.swOngoing);
         ongoing.setChecked(Prefs.includeOngoing(this));
         ongoing.setOnCheckedChangeListener((b, on) -> Prefs.setIncludeOngoing(this, on));
+        // Ask once, so Answer / Decline on the computer work even without buttons on the call notification.
+        if (Prefs.calls(this) && !CallRelay.hasPhoneState(this)
+                && !getSharedPreferences("notify_bridge", MODE_PRIVATE).getBoolean("asked_calls2", false)) {
+            getSharedPreferences("notify_bridge", MODE_PRIVATE).edit().putBoolean("asked_calls2", true).apply();
+            askCallPermission();
+        }
+        Switch calls = findViewById(R.id.swCalls);
+        calls.setChecked(Prefs.calls(this));
+        calls.setOnCheckedChangeListener((b, on) -> {
+            Prefs.setCalls(this, on);
+            if (on) askCallPermission();
+        });
         Switch clipboard = findViewById(R.id.swClipboard);
         clipboard.setChecked(Prefs.clipboardSync(this));
         clipboard.setOnCheckedChangeListener((b, on) -> Prefs.setClipboardSync(this, on));
@@ -164,6 +202,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        PhoneControlService.repair(this);
         handler.post(refresher);
     }
 
@@ -171,6 +210,16 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(refresher);
+    }
+
+    /** Phone state (when it rings), call log and contacts (who), answer/end calls (the buttons). */
+    private void askCallPermission() {
+        for (String p : CallRelay.permissions()) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(CallRelay.permissions(), 3);
+                return;
+            }
+        }
     }
 
     @Override
@@ -187,7 +236,7 @@ public class MainActivity extends Activity {
         String addr = Prefs.deviceAddress(this);
 
         stepAccess.set(access,
-                access ? "Notify Bridge can read new notifications" : "Lets the app see notifications",
+                access ? "PhoneLink can read new notifications" : "Lets the app see notifications",
                 null, "Allow");
         stepBluetooth.set(bt,
                 bt ? "Allowed" : "Needed to talk to your computer",
@@ -197,7 +246,7 @@ public class MainActivity extends Activity {
                 "Change", "Choose");
         boolean wifi = FastLink.hasPermission(this);
         stepWifi.set(wifi,
-                wifi ? "Files go over Wi-Fi Direct: share them to Notify Bridge"
+                wifi ? "Files go over Wi-Fi Direct: share them to PhoneLink"
                         : "Nearby devices, for sending files over Wi-Fi Direct",
                 null, "Allow");
         restrictedHelp.setVisibility(access ? View.GONE : View.VISIBLE);
@@ -205,6 +254,11 @@ public class MainActivity extends Activity {
         setupSection.setVisibility(access && bt && addr != null && wifi ? View.GONE : View.VISIBLE);
         computerName.setText(addr != null ? Prefs.deviceName(this) : "Choose");
 
+        ((TextView) findViewById(R.id.mirrorTitle)).setText(MirrorService.running()
+                ? "Stop showing this screen" : "Show this screen on computer");
+        ((TextView) findViewById(R.id.phoneControlSub)).setText(PhoneControlService.allowed(this)
+                ? "On: clicks, scrolling and typing from the computer"
+                : "Off. Tap, then turn on PhoneLink in Accessibility");
         renderStatus(access, bt, addr);
         renderRecent();
     }
@@ -453,7 +507,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject j = new JSONObject();
             j.put("type", "notification");
-            j.put("app", "Notify Bridge");
+            j.put("app", "PhoneLink");
             j.put("package", getPackageName());
             j.put("title", "Test from " + Build.MODEL);
             j.put("text", "If you can read this on your computer, it works 🎉");

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-Phone Notify Receiver — shows your Android phone's notifications on this Linux PC.
+PhoneLink Receiver — shows your Android phone's notifications on this Linux PC.
 
 Registers a Bluetooth RFCOMM service with BlueZ (so the phone can find it by UUID),
-accepts connections from the Notify Bridge Android app, and shows each incoming
+accepts connections from the PhoneLink Android app, and shows each incoming
 notification with notify-send. Every notification is also appended to a JSONL log.
 
 Requirements (Ubuntu): bluez, python3-dbus, python3-gi, libnotify-bin
@@ -33,7 +33,7 @@ SERVICE_UUID = "8f3d6a2e-4c1b-4b7e-9a51-2f6c0d9e7b13"
 PROFILE_PATH = "/org/phonenotify/profile"
 DATA_DIR = os.path.expanduser("~/.local/share/phone-notify")
 LOG_PATH = os.path.join(DATA_DIR, "notifications.jsonl")
-STATE_PATH = os.path.join(DATA_DIR, "state.json")  # read by the Phone Notify window
+STATE_PATH = os.path.join(DATA_DIR, "state.json")  # read by the PhoneLink window
 ICON_DIR = os.path.expanduser("~/.cache/phone-notify/icons")
 
 args = None
@@ -44,7 +44,7 @@ bridge = None   # fast link, clipboard and the desktop apps' control socket (fas
 
 
 def write_state(running=True):
-    """Tell the Phone Notify window whether a phone is connected right now."""
+    """Tell the PhoneLink window whether a phone is connected right now."""
     with state_lock:
         os.makedirs(DATA_DIR, exist_ok=True)
         tmp = STATE_PATH + ".tmp"
@@ -214,7 +214,7 @@ def main():
     manager = dbus.Interface(bus.get_object("org.bluez", "/org/bluez"), "org.bluez.ProfileManager1")
     try:
         manager.RegisterProfile(PROFILE_PATH, SERVICE_UUID, {
-            "Name": "Phone Notify Receiver",
+            "Name": "PhoneLink Receiver",
             "Role": "server",
             # BlueZ only opens a listening socket when a channel is given explicitly.
             "Channel": dbus.UInt16(args.channel),
@@ -239,6 +239,10 @@ def main():
             manager.UnregisterProfile(PROFILE_PATH)
         except dbus.DBusException:
             pass
+        try:
+            bridge.remote.shutdown()  # close the remote-control session
+        except Exception as e:  # noqa: BLE001 (stopping anyway)
+            log(f"Remote control shutdown: {e}")
         connected.clear()
         write_state(running=False)
         log("Stopped")

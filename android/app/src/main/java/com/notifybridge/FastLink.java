@@ -33,6 +33,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * Getting files between the phone and the computer.
@@ -331,7 +332,7 @@ final class FastLink {
             }, "hash-files");
             hashing.start();
             FileTransfer.Peer pc = ft.findPc(1500);
-            if (pc == null && !allCancelled(files)) pc = viaWifiDirect();
+            if (pc == null && !allCancelled(files)) pc = viaWifiDirect("files", () -> phase != null);
             if (pc != null && hashing.isAlive()) {
                 phase = "Checking files…";
                 try {
@@ -363,36 +364,60 @@ final class FastLink {
         return true;
     }
 
+    /**
+     * The computer's transfer server for something other than files (watching
+     * its screen): same Wi-Fi if possible, else Wi-Fi Direct. Null if it can't
+     * be reached; {@link #reachError()} says why.
+     */
+    FileTransfer.Peer reachComputer(BooleanSupplier wanted) {
+        return reachComputer("screen", wanted);
+    }
+
+    /** Same, saying what it's for ("screen", "mirror") in the Wi-Fi Direct request. */
+    FileTransfer.Peer reachComputer(String reason, BooleanSupplier wanted) {
+        FileTransfer ft = FileTransfer.get(ctx);
+        ft.start();
+        joinError = null;
+        FileTransfer.Peer pc = ft.findPc(1500);
+        if (pc != null || !wanted.getAsBoolean()) return pc;
+        return viaWifiDirect(reason, wanted);
+    }
+
+    String reachError() { return joinError; }
+
     /** No shared network: ask the computer for Wi-Fi Direct and wait until we've joined it. */
-    private FileTransfer.Peer viaWifiDirect() {
+    private FileTransfer.Peer viaWifiDirect(String reason, BooleanSupplier wanted) {
+        boolean forFiles = "files".equals(reason);
         if (!hasPermission(ctx)) {
-            joinError = "Allow Nearby devices in Notify Bridge";
+            joinError = "Allow Nearby devices in PhoneLink";
             return null;
         }
         joinError = null;
         FileTransfer.Peer existing = joinedPc;
         if (existing != null && FileTransfer.get(ctx).probe(existing, Prefs.pcFingerprint(ctx))) return existing;
         joinedPc = null;
-        phase = "Asking " + Prefs.deviceName(ctx) + " to start Wi-Fi Direct…";
+        if (forFiles) phase = "Asking " + Prefs.deviceName(ctx) + " to start Wi-Fi Direct…";
         JSONObject req = new JSONObject();
         try {
             req.put("type", "p2p_request");
-            req.put("reason", "files");
+            req.put("reason", reason);
         } catch (JSONException ignored) {
         }
         BluetoothSender.get(ctx).sendNow(req);
         long deadline = SystemClock.elapsedRealtime() + JOIN_WAIT_MS;
         synchronized (joinedLock) {
-            while (joinedPc == null && joinError == null && phase != null
+            while (joinedPc == null && joinError == null && wanted.getAsBoolean()
                     && SystemClock.elapsedRealtime() < deadline) {
                 try {
-                    joinedLock.wait(Math.max(1, deadline - SystemClock.elapsedRealtime()));
+                    joinedLock.wait(Math.max(1, Math.min(500, deadline - SystemClock.elapsedRealtime())));
                 } catch (InterruptedException e) {
                     return null;
                 }
             }
         }
-        if (joinedPc == null && joinError == null) joinError = Prefs.deviceName(ctx) + " didn't start Wi-Fi Direct";
+        if (joinedPc == null && joinError == null && wanted.getAsBoolean()) {
+            joinError = Prefs.deviceName(ctx) + " didn't start Wi-Fi Direct";
+        }
         return joinedPc;
     }
 
@@ -414,6 +439,21 @@ final class FastLink {
             case "clipboard":
                 setClipboard(msg.optString("text"));
                 break;
+            case "call_action":
+                CallRelay.act(ctx, msg.optString("key"), msg.optString("action"));
+                break;
+            case "remote_status":
+                RemoteControl.get(ctx).onStatus(msg);
+                break;
+            case "mirror_request":   // "Phone screen" on the computer
+                main.post(() -> MirrorService.ask(ctx));
+                break;
+            case "mirror_stop":
+                main.post(() -> ctx.stopService(new android.content.Intent(ctx, MirrorService.class)));
+                break;
+            case "phone_input":
+                PhoneControlService.handle(msg);
+                break;
         }
     }
 
@@ -434,7 +474,7 @@ final class FastLink {
             return;
         }
         if (!hasPermission(ctx)) {
-            joinFailed("Allow Nearby devices in Notify Bridge");
+            joinFailed("Allow Nearby devices in PhoneLink");
             return;
         }
         FileTransfer.get(ctx).start();
@@ -468,7 +508,7 @@ final class FastLink {
                 @Override public void onFailure(int reason) { connect(config, offer); }
             });
         } catch (SecurityException e) {
-            joinFailed("Allow Nearby devices in Notify Bridge");
+            joinFailed("Allow Nearby devices in PhoneLink");
         }
     }
 
@@ -481,7 +521,7 @@ final class FastLink {
                 @Override public void onFailure(int reason) { joinFailed("Wi-Fi Direct refused (" + reason + ")"); }
             });
         } catch (SecurityException e) {
-            joinFailed("Allow Nearby devices in Notify Bridge");
+            joinFailed("Allow Nearby devices in PhoneLink");
         }
     }
 

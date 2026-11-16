@@ -1,8 +1,10 @@
 """
 Files and clipboard between the computer and the phone.
 
-  Bluetooth (always on)   notifications, clipboard text, and the two devices'
-                          transfer identities (fingerprint, port, addresses)
+  Bluetooth (always on)   notifications, clipboard text, the two devices'
+                          transfer identities (fingerprint, port, addresses),
+                          remote control of this computer (remote.py), and
+                          phone calls with Answer / Decline (calls.py)
   File transfer           our own protocol (filetransfer.py) between the two
                           devices, wherever they can reach each other:
                             • same Wi-Fi: straight away, found by multicast or
@@ -13,7 +15,7 @@ Files and clipboard between the computer and the phone.
                               the transfer then runs over that link
                           Wi-Fi Direct closes again after IDLE_CLOSE_S idle.
 
-The desktop apps (Phone Notify window, Files "Send to phone", phone_send.py,
+The desktop apps (PhoneLink window, Files "Send to phone", phone_send.py,
 the Custom Island extension) talk to the receiver over a Unix socket.
 """
 
@@ -24,7 +26,9 @@ import subprocess
 import threading
 import time
 
-from filetransfer import TransferNode, local_ips, PORT
+from filetransfer import API, TransferNode, local_ips, PORT
+from calls import Calls
+from remote import Remote
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
 IDLE_CLOSE_S = 120
@@ -85,6 +89,10 @@ class Bridge:
                                  is_partner=lambda fp: bool(fp) and fp == self.phone.get("fingerprint"),
                                  on_activity=self._touch)
         self.node.start()
+        self.remote = Remote(log=log, send=self._bt_send, touch=self._touch, set_clipboard=set_clipboard)
+        self.node.routes[("GET", API + "/screen")] = self.remote.serve_screen
+        self.node.routes[("POST", API + "/mirror")] = self.remote.serve_mirror
+        self.calls = Calls(log=log, send=self._bt_send, remote=self.remote)
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._report_progress, name="progress", daemon=True).start()
 
@@ -95,6 +103,7 @@ class Bridge:
     def bt_attached(self, link):
         with self.lock:
             self.bt = link
+        self.remote.phone_name = link.name
         # Tell the phone who we are and where to find us for file transfers.
         try:
             link.send({"type": "pc_hello", "fingerprint": self.node.me.fingerprint, "port": self.node.me.port,
@@ -104,8 +113,10 @@ class Bridge:
 
     def bt_detached(self, link):
         with self.lock:
-            if self.bt is link:
-                self.bt = None
+            if self.bt is not link:
+                return
+            self.bt = None
+        self.calls.end_all()
 
     def on_phone_hello(self, msg):
         """The phone's hello carries its transfer fingerprint, port and addresses."""
@@ -113,9 +124,25 @@ class Bridge:
             self.phone = {"fingerprint": msg["fingerprint"], "port": int(msg.get("port") or PORT),
                           "ips": msg.get("ips") or [], "alias": msg.get("phone") or "phone"}
 
+    def _bt_send(self, obj):
+        bt = self.bt
+        if not bt:
+            return False
+        try:
+            bt.send(obj)
+            return True
+        except OSError:
+            return False
+
     def on_bt_message(self, msg, phone):
         t = msg.get("type")
-        if t == "p2p_request":
+        if t == "input":
+            self.remote.on_input(msg)
+        elif t == "remote":
+            self.remote.on_command(msg)
+        elif t == "call":
+            self.calls.on_call(msg, phone)
+        elif t == "p2p_request":
             self.log(f"{phone} asks for Wi-Fi Direct ({msg.get('reason', '?')})")
             threading.Thread(target=self._offer, daemon=True).start()
         elif t == "clipboard":
@@ -129,7 +156,7 @@ class Bridge:
         if not files:
             raise RuntimeError("No files to send")
         if not self.phone.get("fingerprint"):
-            raise RuntimeError("Your phone hasn't connected yet. Open Notify Bridge on the phone.")
+            raise RuntimeError("Your phone hasn't connected yet. Open PhoneLink on the phone.")
         threading.Thread(target=self._send_files, args=(files,), name="send-files", daemon=True).start()
         return len(files)
 
@@ -290,14 +317,14 @@ class Bridge:
 
     # -------------------------------------------------------- notifications --
     def _notify(self, title, body):
-        subprocess.Popen(["notify-send", "--app-name", "Notify Bridge", "--icon", "phone", title, body],
+        subprocess.Popen(["notify-send", "--app-name", "PhoneLink", "--icon", "phone", title, body],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _notify_received(self, title, body, path):
         def run():
             try:
                 r = subprocess.run(
-                    ["notify-send", "--app-name", "Notify Bridge", "--icon", "phone",
+                    ["notify-send", "--app-name", "PhoneLink", "--icon", "phone",
                      "-A", "open=Open", "-A", "folder=Show in folder", "--wait", title, body],
                     capture_output=True, text=True, timeout=120)
             except (OSError, subprocess.TimeoutExpired):
@@ -338,6 +365,9 @@ class Bridge:
                         resp = {"ok": True, "queued": self.send_files(req.get("paths") or [])}
                     elif cmd == "clipboard":
                         resp = {"ok": True, "sent": self.send_clipboard(req.get("text") or "")}
+                    elif cmd == "phone_screen":
+                        self.remote.request_mirror()
+                        resp = {"ok": True}
                     elif cmd == "status":
                         resp = self.status()
                     else:

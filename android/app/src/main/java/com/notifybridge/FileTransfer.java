@@ -46,7 +46,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * Notify Bridge's file transfer protocol (the same one desktop/filetransfer.py
+ * PhoneLink's file transfer protocol (the same one desktop/filetransfer.py
  * speaks): each device runs a small HTTP server; the sender makes a
  * prepare-upload call with the file list, gets a session and one token per
  * file, then uploads every file on a request of its own, several at once.
@@ -332,7 +332,7 @@ final class FileTransfer {
             ContentValues v = new ContentValues();
             v.put(MediaStore.MediaColumns.DISPLAY_NAME, t.name);
             v.put(MediaStore.MediaColumns.MIME_TYPE, t.mime);
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Notify Bridge");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/PhoneLink");
             v.put(MediaStore.MediaColumns.IS_PENDING, 1);
             uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
             if (uri == null) throw new IOException("can't save to Downloads");

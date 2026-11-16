@@ -41,6 +41,11 @@ public class NotificationForwarder extends NotificationListenerService {
         // so sending the copy too shows the same notification twice ("Island (phone)").
         if ("com.staad.island".equals(sbn.getPackageName())
                 && "shade_copies".equals(n.getChannelId())) return;
+        // Calls get their own message (Answer / Decline on the computer), never a plain notification.
+        if (CallRelay.isCall(n)) {
+            if (Prefs.calls(this)) CallRelay.posted(this, sbn, appLabel(sbn, n.extras));
+            return;
+        }
         if (sbn.isOngoing() && !Prefs.includeOngoing(this)) return; // music players, downloads, etc.
 
         Bundle ex = n.extras;
@@ -75,15 +80,55 @@ public class NotificationForwarder extends NotificationListenerService {
         }
     }
 
+    /** The phone's own calls (ringing, answered, over), for "Calls on computer". */
+    private android.content.BroadcastReceiver phoneState;
+
     @Override
     public void onListenerConnected() {
+        if (phoneState == null) {
+            phoneState = new android.content.BroadcastReceiver() {
+                @Override
+                @SuppressWarnings("deprecation")
+                public void onReceive(android.content.Context c, android.content.Intent i) {
+                    CallRelay.phoneState(c, i.getStringExtra(android.telephony.TelephonyManager.EXTRA_STATE),
+                            i.getStringExtra(android.telephony.TelephonyManager.EXTRA_INCOMING_NUMBER));
+                }
+            };
+            android.content.IntentFilter f =
+                    new android.content.IntentFilter(android.telephony.TelephonyManager.ACTION_PHONE_STATE_CHANGED);
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(phoneState, f, RECEIVER_EXPORTED); // sent by the system
+            } else {
+                registerReceiver(phoneState, f);
+            }
+        }
+        guard.removeCallbacks(repair);
+        guard.post(repair);
         // This service lives as long as notification access is on: keep the link to the computer up.
         BluetoothSender.get(this).keepConnected();
         FileTransfer.get(this).start(); // the computer can send us files
     }
 
+    private final android.os.Handler guard = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable repair = new Runnable() {
+        @Override public void run() {
+            PhoneControlService.repair(NotificationForwarder.this);
+            guard.postDelayed(this, 30_000);
+        }
+    };
+
+    @Override
+    public void onListenerDisconnected() {
+        guard.removeCallbacks(repair);
+        if (phoneState != null) {
+            unregisterReceiver(phoneState);
+            phoneState = null;
+        }
+    }
+
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
+        CallRelay.removed(this, sbn);
         synchronized (lastSent) {
             lastSent.remove(sbn.getKey());
         }

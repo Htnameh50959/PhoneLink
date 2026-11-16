@@ -6,7 +6,7 @@ import android.content.Intent;
 
 /**
  * Copied text from the Island app (it can see copies; Android doesn't let
- * Notify Bridge read the clipboard in the background). Protected by a
+ * PhoneLink read the clipboard in the background). Protected by a
  * signature permission, so only apps signed with the same key can send it.
  */
 public class ClipboardReceiver extends BroadcastReceiver {

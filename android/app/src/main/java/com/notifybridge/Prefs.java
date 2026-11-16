@@ -16,6 +16,10 @@ final class Prefs {
     }
 
     static boolean enabled(Context c) { return sp(c).getBoolean("enabled", true); }
+
+    /** "Control from computer" was turned on (and not turned off from PhoneLink since). */
+    static boolean controlWanted(Context c) { return sp(c).getBoolean("control_wanted", false); }
+    static void setControlWanted(Context c, boolean on) { sp(c).edit().putBoolean("control_wanted", on).apply(); }
     static void setEnabled(Context c, boolean on) { sp(c).edit().putBoolean("enabled", on).apply(); }
 
     /** This phone's transfer identity (a random string, made once). */
@@ -47,6 +51,9 @@ final class Prefs {
 
     static boolean clipboardSync(Context c) { return sp(c).getBoolean("clipboard", true); }
     static void setClipboardSync(Context c, boolean on) { sp(c).edit().putBoolean("clipboard", on).apply(); }
+
+    static boolean calls(Context c) { return sp(c).getBoolean("calls", true); }
+    static void setCalls(Context c, boolean on) { sp(c).edit().putBoolean("calls", on).apply(); }
 
     static boolean includeOngoing(Context c) { return sp(c).getBoolean("ongoing", false); }
     static void setIncludeOngoing(Context c, boolean on) { sp(c).edit().putBoolean("ongoing", on).apply(); }
