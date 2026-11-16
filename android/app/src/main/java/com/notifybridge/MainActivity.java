@@ -429,6 +429,12 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 9002) {
+            // Camera photo taken - now show manual entry dialog
+            // (Android has no built-in QR decoder without external libraries)
+            showManualQRDialog();
+            return;
+        }
         if (requestCode == 9001) {
             if (resultCode == RESULT_OK && data != null) {
                 String contents = data.getStringExtra("SCAN_RESULT");
@@ -576,13 +582,12 @@ public class MainActivity extends Activity {
     }
 
     private void scanQRCode() {
-        // Try to launch a QR scanner app via Intent
-        Intent scanIntent = new Intent("com.google.zxing.client.android.SCAN");
-        scanIntent.putExtra("SCAN_MODE", "QR_CODE_MODE");
+        // Open the device camera so the user can photograph the QR code on the laptop screen
+        Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
         try {
-            startActivityForResult(scanIntent, 9001);
+            startActivityForResult(cameraIntent, 9002);
         } catch (android.content.ActivityNotFoundException e) {
-            // No QR scanner app installed - show manual entry dialog
+            // No camera app available - show manual entry directly
             showManualQRDialog();
         }
     }
@@ -595,21 +600,21 @@ public class MainActivity extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(dp(24), dp(24), dp(24), dp(24));
         TextView title = new TextView(this);
-        title.setText("Scan QR code from laptop");
+        title.setText("Connect to laptop");
         title.setTextSize(18);
         title.setTextColor(color(R.color.text));
         title.setGravity(android.view.Gravity.CENTER);
         layout.addView(title);
         TextView subtitle = new TextView(this);
-        subtitle.setText("No QR scanner app found. Install one, or paste the code from your laptop:");
+        subtitle.setText("1. On your laptop, run: python3 phone_notify_receiver.py --qr-generate\n2. A QR code image will open on your laptop screen\n3. Type the code shown below the QR code here:");
         subtitle.setTextSize(13);
         subtitle.setTextColor(color(R.color.text2));
-        subtitle.setGravity(android.view.Gravity.CENTER);
+        subtitle.setGravity(android.view.Gravity.LEFT);
         subtitle.setPadding(0, dp(8), 0, dp(16));
         layout.addView(subtitle);
         layout.addView(input);
         TextView hint = new TextView(this);
-        hint.setText("On your laptop, run: python3 phone_notify_receiver.py --qr-generate");
+        hint.setText("Or use your phone camera to photograph the QR code, then type the code shown below it.");
         hint.setTextSize(12);
         hint.setTextColor(color(R.color.text2));
         hint.setGravity(android.view.Gravity.CENTER);
