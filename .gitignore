@@ -10,3 +10,4 @@ android/local.properties
 __pycache__/
 *.pyc
 NotifyBridge.apk
+.venv/
