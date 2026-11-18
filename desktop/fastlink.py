@@ -24,6 +24,7 @@ import base64
 import binascii
 import hashlib
 import os
+import shutil
 import socket
 import subprocess
 import threading
@@ -34,6 +35,7 @@ from filetransfer import API, TransferNode, local_ips, PORT
 from calls import Calls
 from notification_policy import load_settings
 from remote import Remote
+from store import load_trusted, save_trusted
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
 IDLE_CLOSE_S = 120
@@ -111,6 +113,16 @@ class BtLink:
         data = (json.dumps(obj, ensure_ascii=False).replace("\n", " ") + "\n").encode()
         with self.lock:
             self.sock.sendall(data)
+
+    def disconnect(self):
+        try:
+            self.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
 
 
 class Bridge:
@@ -311,6 +323,31 @@ class Bridge:
                     return device
             return self.phone
 
+    def disconnect_phone(self, phone=None):
+        device = self._device(phone)
+        if not device:
+            return False
+        link = device.get("link")
+        if not link:
+            return False
+        link.disconnect()
+        return True
+
+    def forget_phone(self, phone=None):
+        device = self._device(phone)
+        if not device:
+            return False
+        link = device.get("link")
+        address = getattr(link, "address", None)
+        if address:
+            trust_path = os.path.expanduser("~/.local/share/phone-notify/trusted.json")
+            trusted = load_trusted(trust_path)
+            trusted.pop(address.upper(), None)
+            save_trusted(trust_path, trusted)
+        if link:
+            link.disconnect()
+        return True
+
     def select_phone(self, phone):
         with self.lock:
             if phone and str(phone) not in self.phone_devices:
@@ -392,6 +429,10 @@ class Bridge:
 
     def ring_phone(self, phone=None):
         if not self._bt_send({"type": "ring"}, phone):
+            raise RuntimeError("Phone is not connected")
+
+    def stop_phone_ringing(self, phone=None):
+        if not self._bt_send({"type": "ring_stop"}, phone):
             raise RuntimeError("Phone is not connected")
 
     def cancel_transfer(self):
@@ -617,6 +658,9 @@ class Bridge:
                     elif cmd == "ring":
                         self.ring_phone(req.get("phone"))
                         resp = {"ok": True}
+                    elif cmd == "stop_ring":
+                        self.stop_phone_ringing(req.get("phone"))
+                        resp = {"ok": True}
                     elif cmd == "notification_action":
                         action = req.get("action")
                         if action not in ("open", "dismiss", "reply"):
@@ -651,6 +695,14 @@ class Bridge:
                         resp = {"ok": True}
                     elif cmd == "select_phone":
                         self.select_phone(req.get("phone"))
+                        resp = {"ok": True}
+                    elif cmd == "disconnect_phone":
+                        if not self.disconnect_phone(req.get("phone")):
+                            raise RuntimeError("No phone is connected")
+                        resp = {"ok": True}
+                    elif cmd == "forget_phone":
+                        if not self.forget_phone(req.get("phone")):
+                            raise RuntimeError("No phone is connected")
                         resp = {"ok": True}
                     elif cmd == "status":
                         resp = self.status()

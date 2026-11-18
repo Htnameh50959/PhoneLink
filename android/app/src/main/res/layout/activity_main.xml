@@ -21,6 +21,11 @@
                 <TextView style="@style/Title" android:text="PhoneLink" />
                 <TextView style="@style/Subtitle" android:text="Your phone, on your computer." android:layout_marginTop="0dp" />
             </LinearLayout>
+            <Button
+                android:id="@+id/btnAddDevice"
+                style="@style/RowButton"
+                android:text="Add device"
+                android:contentDescription="Add or switch computer" />
         </LinearLayout>
 
         <!-- Status: the computer, how the link is, what's been sent -->
@@ -93,8 +98,8 @@
                 <Button android:id="@+id/btnTest" style="@style/TextAction" android:text="Send test" />
                 <View android:id="@+id/actionSplit" android:layout_width="0.6dp" android:layout_height="match_parent" android:background="@color/divider" />
                 <Button android:id="@+id/btnConnect" style="@style/TextAction" android:text="Connect now" />
-                <Button android:id="@+id/btnShowQR" style="@style/TextAction" android:text="Show QR code" />
-                <Button android:id="@+id/btnScanQR" style="@style/TextAction" android:text="Scan QR code" />
+                <Button android:id="@+id/btnDisconnect" style="@style/TextAction" android:text="Disconnect" />
+                <Button android:id="@+id/btnForget" style="@style/TextAction" android:text="Forget" />
             </LinearLayout>
         </LinearLayout>
 
@@ -187,8 +192,9 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Options -->
-        <TextView style="@style/SectionLabel" android:text="Options" />
+        <!-- Feature switches, grouped by what they control -->
+        <TextView style="@style/SectionLabel" android:text="Features" />
+        <TextView style="@style/SectionLabel" android:text="Notifications &amp; calls" />
         <LinearLayout style="@style/Group">
 
             <LinearLayout style="@style/Row">
@@ -218,14 +224,224 @@
             </LinearLayout>
             <View style="@style/Divider" />
             <LinearLayout style="@style/Row">
-                <ImageView style="@style/RowIcon" android:src="@drawable/ic_clipboard" android:backgroundTint="@color/t_indigo" android:importantForAccessibility="no" />
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_bell" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
                 <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Sync clipboard" />
-                    <TextView style="@style/RowSub" android:text="Copy on one, paste on the other" />
+                    <TextView style="@style/RowTitle" android:text="Open notifications on phone" />
+                    <TextView style="@style/RowSub" android:text="Allow the computer to open a notification" />
                 </LinearLayout>
-                <Switch android:id="@+id/swClipboard" style="@style/RowSwitch" android:contentDescription="Sync clipboard" />
+                <Switch android:id="@+id/swNotificationOpen" style="@style/RowSwitch" android:contentDescription="Open notifications on phone" />
             </LinearLayout>
             <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_bell" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Dismiss notifications" />
+                    <TextView style="@style/RowSub" android:text="Allow the computer to dismiss them on both devices" />
+                </LinearLayout>
+                <Switch android:id="@+id/swNotificationDismiss" style="@style/RowSwitch" android:contentDescription="Dismiss notifications" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_bell" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Reply to notifications" />
+                    <TextView style="@style/RowSub" android:text="Allow replies when the app supports them" />
+                </LinearLayout>
+                <Switch android:id="@+id/swNotificationReply" style="@style/RowSwitch" android:contentDescription="Reply to notifications" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_bell" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Open notification links" />
+                    <TextView style="@style/RowSub" android:text="Include web links for opening on the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swNotificationLinks" style="@style/RowSwitch" android:contentDescription="Open notification links" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_bell" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Share verification codes" />
+                    <TextView style="@style/RowSub" android:text="Send detected OTP codes to the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swShareCodes" style="@style/RowSwitch" android:contentDescription="Share verification codes" />
+            </LinearLayout>
+        </LinearLayout>
+        <TextView style="@style/SectionLabel" android:text="Clipboard sync" />
+        <LinearLayout style="@style/Group">
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_clipboard" android:backgroundTint="@color/t_indigo" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Sync text clipboard" />
+                    <TextView style="@style/RowSub" android:text="Copy text on one device and paste on the other" />
+                </LinearLayout>
+                <Switch android:id="@+id/swClipboardText" style="@style/RowSwitch" android:contentDescription="Sync text clipboard" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_clipboard" android:backgroundTint="@color/t_indigo" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Sync image clipboard" />
+                    <TextView style="@style/RowSub" android:text="Sync supported images up to 1 MB" />
+                </LinearLayout>
+                <Switch android:id="@+id/swClipboardImage" style="@style/RowSwitch" android:contentDescription="Sync image clipboard" />
+            </LinearLayout>
+        </LinearLayout>
+        <TextView style="@style/SectionLabel" android:text="File transfer" />
+        <LinearLayout style="@style/Group">
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_folder" android:backgroundTint="@color/t_orange" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Send files and photos" />
+                    <TextView style="@style/RowSub" android:text="Allow sending files from this phone" />
+                </LinearLayout>
+                <Switch android:id="@+id/swSendFiles" style="@style/RowSwitch" android:contentDescription="Send files and photos" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_folder" android:backgroundTint="@color/t_orange" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Receive files and photos" />
+                    <TextView style="@style/RowSub" android:text="Allow the computer to send files to this phone" />
+                </LinearLayout>
+                <Switch android:id="@+id/swReceiveFiles" style="@style/RowSwitch" android:contentDescription="Receive files and photos" />
+            </LinearLayout>
+        </LinearLayout>
+        <TextView style="@style/SectionLabel" android:text="Computer controls" />
+        <LinearLayout style="@style/Group">
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_mouse" android:backgroundTint="@color/t_teal" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Computer touchpad" />
+                    <TextView style="@style/RowSub" android:text="Use the phone as a mouse for the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRemoteTouchpad" style="@style/RowSwitch" android:contentDescription="Computer touchpad" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_mouse" android:backgroundTint="@color/t_teal" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Computer keyboard" />
+                    <TextView style="@style/RowSub" android:text="Type and send keys to the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRemoteKeyboard" style="@style/RowSwitch" android:contentDescription="Computer keyboard" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="View computer screen" />
+                    <TextView style="@style/RowSub" android:text="Stream the computer's screen to the phone" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRemoteScreen" style="@style/RowSwitch" android:contentDescription="View computer screen" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_music" android:backgroundTint="@color/t_orange" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Control computer media" />
+                    <TextView style="@style/RowSub" android:text="Playback, volume and brightness" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRemoteMedia" style="@style/RowSwitch" android:contentDescription="Control computer media" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_next" android:backgroundTint="@color/t_green" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Control slides" />
+                    <TextView style="@style/RowSub" android:text="Use the phone as a presentation clicker" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRemoteSlides" style="@style/RowSwitch" android:contentDescription="Control slides" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_grey" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Computer power controls" />
+                    <TextView style="@style/RowSub" android:text="Lock, sleep, restart, shut down and sign out" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRemotePower" style="@style/RowSwitch" android:contentDescription="Computer power controls" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_grey" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Custom computer commands" />
+                    <TextView style="@style/RowSub" android:text="Run commands configured on the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRemoteCommands" style="@style/RowSwitch" android:contentDescription="Custom computer commands" />
+            </LinearLayout>
+        </LinearLayout>
+        <TextView style="@style/SectionLabel" android:text="Phone controls" />
+        <LinearLayout style="@style/Group">
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Share phone screen" />
+                    <TextView style="@style/RowSub" android:text="Allow screen sharing when requested" />
+                </LinearLayout>
+                <Switch android:id="@+id/swScreenSharing" style="@style/RowSwitch" android:contentDescription="Share phone screen" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_mouse" android:backgroundTint="@color/t_teal" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Control phone from computer" />
+                    <TextView style="@style/RowSub" android:text="Requires PhoneLink Accessibility access" />
+                </LinearLayout>
+                <Switch android:id="@+id/swPhoneControl" style="@style/RowSwitch" android:contentDescription="Control phone from computer" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_call" android:backgroundTint="@color/t_green" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Ring phone remotely" />
+                    <TextView style="@style/RowSub" android:text="Allow the computer to ring or stop ringing this phone" />
+                </LinearLayout>
+                <Switch android:id="@+id/swPhoneRing" style="@style/RowSwitch" android:contentDescription="Ring phone remotely" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_music" android:backgroundTint="@color/t_orange" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Control phone media" />
+                    <TextView style="@style/RowSub" android:text="Allow playback controls from the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swPhoneMedia" style="@style/RowSwitch" android:contentDescription="Control phone media" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Open links on phone" />
+                    <TextView style="@style/RowSub" android:text="Allow the computer to open web links here" />
+                </LinearLayout>
+                <Switch android:id="@+id/swPhoneLinks" style="@style/RowSwitch" android:contentDescription="Open links on phone" />
+            </LinearLayout>
+            <View style="@style/Divider" />
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Share phone status" />
+                    <TextView style="@style/RowSub" android:text="Send battery, charging and signal status" />
+                </LinearLayout>
+                <Switch android:id="@+id/swPhoneStatus" style="@style/RowSwitch" android:contentDescription="Share phone status" />
+            </LinearLayout>
+        </LinearLayout>
+        <TextView style="@style/SectionLabel" android:text="History" />
+        <LinearLayout style="@style/Group">
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_bell" android:backgroundTint="@color/t_blue" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Recently sent list" />
+                    <TextView style="@style/RowSub" android:text="Show recent notifications sent to the computer" />
+                </LinearLayout>
+                <Switch android:id="@+id/swRecentHistory" style="@style/RowSwitch" android:contentDescription="Recently sent list" />
+            </LinearLayout>
+        </LinearLayout>
+        <TextView style="@style/SectionLabel" android:text="Connection" />
+        <LinearLayout style="@style/Group">
             <LinearLayout android:id="@+id/rowComputer" style="@style/Row.Tappable">
                 <ImageView style="@style/RowIcon" android:src="@drawable/ic_laptop" android:backgroundTint="@color/t_grey" android:importantForAccessibility="no" />
                 <TextView style="@style/RowTitle" android:layout_width="0dp" android:layout_weight="1"
@@ -236,7 +452,7 @@
         </LinearLayout>
 
         <!-- Recent -->
-        <TextView style="@style/SectionLabel" android:text="Recently sent" />
+        <TextView android:id="@+id/recentTitle" style="@style/SectionLabel" android:text="Recently sent" />
         <LinearLayout android:id="@+id/recent" style="@style/Group" />
         <TextView style="@style/Footer" android:layout_marginTop="14dp"
             android:text="Notifications go over Bluetooth, files over Wi-Fi. Nothing goes through the internet." />

@@ -258,6 +258,32 @@ final class FastLink {
         cancelNotification();
     }
 
+    void cancelOutgoing() {
+        cancelTransfers(true);
+    }
+
+    void cancelIncoming() {
+        answer(false);
+        cancelTransfers(false);
+        FileTransfer.get(ctx).cancelIncomingLocally();
+    }
+
+    private void cancelTransfers(boolean outgoing) {
+        for (Transfer t : list) {
+            if (t.finished() || t.outgoing != outgoing) continue;
+            t.state = Transfer.State.CANCELED;
+            t.endedAt = SystemClock.elapsedRealtime();
+            HttpURLConnection c = t.connection;
+            if (c != null) new Thread(c::disconnect).start();
+        }
+        boolean active = false;
+        for (Transfer t : list) active |= !t.finished();
+        if (!active) {
+            phase = null;
+            cancelNotification();
+        }
+    }
+
     // ------------------------------------------------------- accept first --
 
     Request pendingRequest() { return request; }
@@ -334,6 +360,10 @@ final class FastLink {
     // ------------------------------------------------------------ sending --
 
     void sendFiles(List<OutFile> files) {
+        if (!Prefs.sendFiles(ctx)) {
+            for (OutFile file : files) closeQuietly(file.pfd);
+            return;
+        }
         for (OutFile f : files) f.transfer = track(f.name, f.mime, f.size, true);
         phase = "Looking for " + Prefs.deviceName(ctx) + "…";
         progress("Sending to " + Prefs.deviceName(ctx), phase, 0, true);
@@ -452,10 +482,12 @@ final class FastLink {
                 leaveGroup();
                 break;
             case "clipboard":
-                setClipboard(msg.optString("text"));
+                if (Prefs.clipboardText(ctx)) setClipboard(msg.optString("text"));
                 break;
             case "clipboard_image":
-                setClipboardImage(msg.optString("mime"), msg.optString("data"));
+                if (Prefs.clipboardImage(ctx)) {
+                    setClipboardImage(msg.optString("mime"), msg.optString("data"));
+                }
                 break;
             case "call_action":
                 CallRelay.act(ctx, msg.optString("key"), msg.optString("action"));
@@ -464,10 +496,10 @@ final class FastLink {
                 NotificationForwarder.handleRemoteAction(ctx, msg);
                 break;
             case "phone_media":
-                NotificationForwarder.handleMediaAction(ctx, msg.optString("action"));
+                if (Prefs.phoneMedia(ctx)) NotificationForwarder.handleMediaAction(ctx, msg.optString("action"));
                 break;
             case "open_url":
-                openUrl(msg.optString("url"));
+                if (Prefs.phoneLinks(ctx)) openUrl(msg.optString("url"));
                 break;
             case "transfer_cancel":
                 cancelAll();
@@ -485,7 +517,10 @@ final class FastLink {
                 PhoneControlService.handle(msg);
                 break;
             case "ring":
-                main.post(this::ringPhone);
+                if (Prefs.phoneRing(ctx)) main.post(this::ringPhone);
+                break;
+            case "ring_stop":
+                if (Prefs.phoneRing(ctx)) main.post(this::stopRinging);
                 break;
         }
     }
@@ -647,6 +682,7 @@ final class FastLink {
 
     /** Copied on the phone: put it on the computer's clipboard (over Bluetooth). */
     void sendClipboard(String text) {
+        if (!Prefs.clipboardText(ctx)) return;
         if (text == null || text.trim().isEmpty()) return;
         if (text.equals(lastFromComputer) && SystemClock.elapsedRealtime() - lastFromComputerAt < 15_000) {
             return; // it just came from the computer: don't send it back
@@ -662,7 +698,7 @@ final class FastLink {
     }
 
     void sendClipboardImage(String mime, String encoded) {
-        if (!Prefs.enabled(ctx) || !Prefs.clipboardSync(ctx) || encoded == null
+        if (!Prefs.clipboardImage(ctx) || encoded == null
                 || encoded.length() > 1_333_344) return;
         if (!isImageMime(mime)) return;
         try {
@@ -679,7 +715,7 @@ final class FastLink {
     }
 
     private void setClipboardImage(String mime, String encoded) {
-        if (!Prefs.clipboardSync(ctx) || encoded.length() > 1_333_344 || !isImageMime(mime)) return;
+        if (!Prefs.clipboardImage(ctx) || encoded.length() > 1_333_344 || !isImageMime(mime)) return;
         if (Build.VERSION.SDK_INT < 29) {
             android.util.Log.w("PhoneLink", "Image clipboard requires Android 10 or newer");
             return;
@@ -745,7 +781,7 @@ final class FastLink {
     }
 
     private void setClipboard(String text) {
-        if (text == null || text.isEmpty() || !Prefs.clipboardSync(ctx)) return;
+        if (text == null || text.isEmpty() || !Prefs.clipboardText(ctx)) return;
         lastFromComputer = text;
         lastFromComputerAt = SystemClock.elapsedRealtime();
         main.post(() -> {
@@ -838,10 +874,14 @@ final class FastLink {
     // ------------------------------------------------------ phone status/ring --
 
     void startStatusReporter() {
-        if (statusReporterRunning) return;
+        if (!Prefs.phoneStatus(ctx)) return;
+        if (statusReporterRunning) {
+            sendPhoneStatus();
+            return;
+        }
         statusReporterRunning = true;
         new Thread(() -> {
-            while (statusReporterRunning && Prefs.enabled(ctx) && Prefs.deviceAddress(ctx) != null) {
+            while (statusReporterRunning && Prefs.phoneStatus(ctx) && Prefs.deviceAddress(ctx) != null) {
                 sendPhoneStatus();
                 try { Thread.sleep(60_000); } catch (InterruptedException e) { return; }
             }
@@ -850,12 +890,26 @@ final class FastLink {
         sendPhoneStatus();
     }
 
-    private void sendPhoneStatus() {
+    void sendPhoneStatus() {
+        if (!Prefs.phoneStatus(ctx)) return;
         try {
             JSONObject st = collectPhoneStatus();
             st.put("type", "phone_status");
             BluetoothSender.get(ctx).sendNow(st);
         } catch (Exception ignored) { }
+    }
+
+    void clearPhoneStatus() {
+        try {
+            JSONObject status = new JSONObject();
+            status.put("type", "phone_status");
+            status.put("disabled", true);
+            BluetoothSender.get(ctx).sendNow(status);
+        } catch (JSONException ignored) { }
+    }
+
+    void disablePhoneRing() {
+        stopRinging();
     }
 
     private JSONObject collectPhoneStatus() throws JSONException {
@@ -882,9 +936,8 @@ final class FastLink {
     }
 
     private void ringPhone() {
+        stopRinging();
         try {
-            if (ringing != null) { try { ringing.stop(); } catch (Exception ignored) { } }
-            if (stopRing != null) main.removeCallbacks(stopRing);
             Uri alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             if (alarm == null) alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
             if (alarm == null) alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
@@ -901,19 +954,42 @@ final class FastLink {
                     ringing.play();
                 }
             }
+        } catch (RuntimeException e) {
+            android.util.Log.w("PhoneLink", "Couldn't play phone ringtone", e);
+        }
+        try {
             Vibrator v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null) {
                 long[] pattern = {0, 800, 400, 800, 400, 800};
                 if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1));
                 else v.vibrate(pattern, -1);
             }
-            stopRing = () -> {
-                try { if (ringing != null) ringing.stop(); } catch (Exception ignored) { }
-                ringing = null;
-                try { if (v != null) v.cancel(); } catch (Exception ignored) { }
-            };
-            main.postDelayed(stopRing, 20_000);
-        } catch (Exception ignored) { }
+        } catch (RuntimeException e) {
+            android.util.Log.w("PhoneLink", "Couldn't vibrate phone while ringing", e);
+        }
+        stopRing = this::stopRinging;
+        main.postDelayed(stopRing, 20_000);
+    }
+
+    private void stopRinging() {
+        if (stopRing != null) {
+            main.removeCallbacks(stopRing);
+            stopRing = null;
+        }
+        try {
+            if (ringing != null) ringing.stop();
+        } catch (RuntimeException e) {
+            android.util.Log.w("PhoneLink", "Couldn't stop phone ringtone", e);
+        }
+        ringing = null;
+        Vibrator vibrator = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+        if (vibrator != null) {
+            try {
+                vibrator.cancel();
+            } catch (SecurityException e) {
+                android.util.Log.w("PhoneLink", "Couldn't stop phone vibration", e);
+            }
+        }
     }
 
 }

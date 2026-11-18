@@ -6,7 +6,10 @@ import android.app.AlertDialog;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -42,6 +45,39 @@ public class MainActivity extends Activity {
     private TextView computerName;
     private Step stepAccess, stepBluetooth, stepComputer, stepWifi;
     private int shownRecentVersion = -1;
+    private static final int REQUEST_QR_CAMERA_PERMISSION = 4;
+    private static final int REQUEST_QR_BLUETOOTH_PERMISSION = 5;
+    private static final int REQUEST_QR_SCAN = 9003;
+    private String pendingBondAddress;
+    private boolean waitingForBond;
+    private final BroadcastReceiver bondReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(intent.getAction())) return;
+            BluetoothDevice device = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            if (device == null || pendingBondAddress == null
+                    || !pendingBondAddress.equalsIgnoreCase(device.getAddress())) return;
+            int bondState = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR);
+            if (bondState == BluetoothDevice.BOND_BONDED && waitingForBond) {
+                waitingForBond = false;
+                pendingBondAddress = null;
+                connectPairedComputer();
+            } else if (bondState == BluetoothDevice.BOND_NONE && waitingForBond) {
+                int previous = intent.getIntExtra(
+                        BluetoothDevice.EXTRA_PREVIOUS_BOND_STATE, BluetoothDevice.ERROR);
+                if (previous == BluetoothDevice.BOND_BONDING) {
+                    waitingForBond = false;
+                    pendingBondAddress = null;
+                    new AlertDialog.Builder(MainActivity.this)
+                            .setTitle("Pairing didn't finish")
+                            .setMessage("Keep Bluetooth on and approve the pairing request on both devices, "
+                                    + "then tap Add device to try again.")
+                            .setPositiveButton("OK", null)
+                            .show();
+                }
+            }
+        }
+    };
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable refresher = new Runnable() {
@@ -90,6 +126,12 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+        IntentFilter bondFilter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(bondReceiver, bondFilter, Context.RECEIVER_EXPORTED);
+        } else {
+            registerReceiver(bondReceiver, bondFilter);
+        }
 
         View content = findViewById(R.id.content);
         int baseTop = content.getPaddingTop(), baseBottom = content.getPaddingBottom();
@@ -123,6 +165,7 @@ public class MainActivity extends Activity {
         actionSplit = findViewById(R.id.actionSplit);
         computerName = findViewById(R.id.computerName);
         findViewById(R.id.rowComputer).setOnClickListener(v -> chooseDevice());
+        findViewById(R.id.btnAddDevice).setOnClickListener(v -> chooseDevice());
 
         stepAccess = new Step(1, "Notification access", v -> openNotificationAccess());
         stepBluetooth = new Step(2, "Bluetooth permission", v -> requestBluetoothPermission());
@@ -136,6 +179,10 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnTransfers).setOnClickListener(v ->
                 startActivity(new Intent(this, TransferActivity.class)));
         findViewById(R.id.rowRemote).setOnClickListener(v -> {
+            if (!Prefs.remoteControl(this)) {
+                toast("Turn on Control computer in Features first");
+                return;
+            }
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
                 return;
@@ -143,6 +190,10 @@ public class MainActivity extends Activity {
             startActivity(new Intent(this, RemoteActivity.class));
         });
         findViewById(R.id.rowMirror).setOnClickListener(v -> {
+            if (!Prefs.screenSharing(this)) {
+                toast("Turn on Share phone screen in Features first");
+                return;
+            }
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
             } else if (MirrorService.running()) {
@@ -153,12 +204,6 @@ public class MainActivity extends Activity {
             }
         });
         findViewById(R.id.rowPhoneControl).setOnClickListener(v -> {
-            if (!PhoneControlService.allowed(this)) {
-                toast("Turn on \"PhoneLink: control from computer\"");
-            } else {
-                Prefs.setControlWanted(this, false); // turning it off here: don't switch it back on
-                toast("You can turn it off here");
-            }
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
         btnConnect.setOnClickListener(v -> {
@@ -169,8 +214,33 @@ public class MainActivity extends Activity {
                 toast("Connecting…");
             }
         });
-        findViewById(R.id.btnShowQR).setOnClickListener(v -> showQRCode());
-        findViewById(R.id.btnScanQR).setOnClickListener(v -> scanQRCode());
+        findViewById(R.id.btnDisconnect).setOnClickListener(v -> {
+            if (Prefs.deviceAddress(this) == null) {
+                toast("No computer is selected");
+                return;
+            }
+            BluetoothSender sender = BluetoothSender.get(this);
+            sender.disconnect();
+            toast("Disconnected");
+            refresh();
+        });
+        findViewById(R.id.btnForget).setOnClickListener(v -> {
+            if (Prefs.deviceAddress(this) == null) {
+                toast("No computer is saved");
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Forget computer?")
+                    .setMessage("This removes " + Prefs.deviceName(this) + " from this phone.")
+                    .setPositiveButton("Forget", (d, w) -> {
+                        BluetoothSender.get(this).disconnect();
+                        Prefs.clearDevice(this);
+                        toast("Computer forgotten");
+                        refresh();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
         findViewById(R.id.btnAppInfo).setOnClickListener(v -> startActivity(new Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", getPackageName(), null))));
@@ -194,11 +264,90 @@ public class MainActivity extends Activity {
         calls.setChecked(Prefs.calls(this));
         calls.setOnCheckedChangeListener((b, on) -> {
             Prefs.setCalls(this, on);
-            if (on) askCallPermission();
+            if (on) {
+                askCallPermission();
+            } else {
+                CallRelay.disable(this);
+            }
         });
-        Switch clipboard = findViewById(R.id.swClipboard);
-        clipboard.setChecked(Prefs.clipboardSync(this));
-        clipboard.setOnCheckedChangeListener((b, on) -> Prefs.setClipboardSync(this, on));
+        bindFeatureSwitch(R.id.swNotificationOpen, Prefs.notificationOpen(this),
+                (button, on) -> Prefs.setNotificationOpen(this, on));
+        bindFeatureSwitch(R.id.swNotificationDismiss, Prefs.notificationDismiss(this),
+                (button, on) -> Prefs.setNotificationDismiss(this, on));
+        bindFeatureSwitch(R.id.swNotificationReply, Prefs.notificationReply(this),
+                (button, on) -> Prefs.setNotificationReply(this, on));
+        bindFeatureSwitch(R.id.swNotificationLinks, Prefs.notificationLinks(this),
+                (button, on) -> Prefs.setNotificationLinks(this, on));
+        bindFeatureSwitch(R.id.swShareCodes, Prefs.shareVerificationCodes(this),
+                (button, on) -> Prefs.setShareVerificationCodes(this, on));
+        bindFeatureSwitch(R.id.swClipboardText, Prefs.clipboardText(this),
+                (button, on) -> Prefs.setClipboardText(this, on));
+        bindFeatureSwitch(R.id.swClipboardImage, Prefs.clipboardImage(this),
+                (button, on) -> Prefs.setClipboardImage(this, on));
+        bindFeatureSwitch(R.id.swSendFiles, Prefs.sendFiles(this), (button, on) -> {
+            Prefs.setSendFiles(this, on);
+            if (!on) FastLink.get(this).cancelOutgoing();
+            refresh();
+        });
+        bindFeatureSwitch(R.id.swReceiveFiles, Prefs.receiveFiles(this), (button, on) -> {
+            Prefs.setReceiveFiles(this, on);
+            if (!on) FastLink.get(this).cancelIncoming();
+            refresh();
+        });
+        bindFeatureSwitch(R.id.swRemoteTouchpad, Prefs.remoteTouchpad(this),
+                (button, on) -> Prefs.setRemoteTouchpad(this, on));
+        bindFeatureSwitch(R.id.swRemoteKeyboard, Prefs.remoteKeyboard(this),
+                (button, on) -> Prefs.setRemoteKeyboard(this, on));
+        bindFeatureSwitch(R.id.swRemoteScreen, Prefs.remoteScreen(this),
+                (button, on) -> Prefs.setRemoteScreen(this, on));
+        bindFeatureSwitch(R.id.swRemoteMedia, Prefs.remoteMedia(this),
+                (button, on) -> Prefs.setRemoteMedia(this, on));
+        bindFeatureSwitch(R.id.swRemoteSlides, Prefs.remoteSlides(this),
+                (button, on) -> Prefs.setRemoteSlides(this, on));
+        bindFeatureSwitch(R.id.swRemotePower, Prefs.remotePower(this),
+                (button, on) -> Prefs.setRemotePower(this, on));
+        bindFeatureSwitch(R.id.swRemoteCommands, Prefs.remoteCommands(this),
+                (button, on) -> Prefs.setRemoteCommands(this, on));
+        bindFeatureSwitch(R.id.swScreenSharing, Prefs.screenSharing(this), (button, on) -> {
+            Prefs.setScreenSharing(this, on);
+            if (!on) MirrorService.disable(this);
+            refresh();
+        });
+        bindFeatureSwitch(R.id.swPhoneControl, Prefs.controlWanted(this), (button, on) -> {
+            Prefs.setControlWanted(this, on);
+            if (on && !PhoneControlService.allowed(this)) {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            }
+            refresh();
+        });
+        bindFeatureSwitch(R.id.swPhoneRing, Prefs.phoneRing(this), (button, on) -> {
+            Prefs.setPhoneRing(this, on);
+            if (!on) FastLink.get(this).disablePhoneRing();
+        });
+        bindFeatureSwitch(R.id.swPhoneMedia, Prefs.phoneMedia(this),
+                (button, on) -> Prefs.setPhoneMedia(this, on));
+        bindFeatureSwitch(R.id.swPhoneLinks, Prefs.phoneLinks(this),
+                (button, on) -> Prefs.setPhoneLinks(this, on));
+        bindFeatureSwitch(R.id.swPhoneStatus, Prefs.phoneStatus(this), (button, on) -> {
+            Prefs.setPhoneStatus(this, on);
+            if (on) {
+                FastLink.get(this).startStatusReporter();
+            } else {
+                FastLink.get(this).clearPhoneStatus();
+            }
+        });
+        bindFeatureSwitch(R.id.swRecentHistory, Prefs.recentHistory(this), (button, on) -> {
+            Prefs.setRecentHistory(this, on);
+            if (!on) BluetoothSender.get(this).clearRecent();
+            refresh();
+        });
+    }
+
+    private void bindFeatureSwitch(int id, boolean enabled,
+                                   android.widget.CompoundButton.OnCheckedChangeListener listener) {
+        Switch feature = findViewById(id);
+        feature.setChecked(enabled);
+        feature.setOnCheckedChangeListener(listener);
     }
 
     @Override
@@ -212,6 +361,12 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(refresher);
+    }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceiver(bondReceiver);
+        super.onDestroy();
     }
 
     /** Phone state (when it rings), call log and contacts (who), answer/end calls (the buttons). */
@@ -228,6 +383,22 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
         refresh();
+        if (requestCode == REQUEST_QR_CAMERA_PERMISSION) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+                openQrScanner();
+            } else {
+                toast("Camera permission is needed to scan a QR code");
+            }
+            return;
+        }
+        if (requestCode == REQUEST_QR_BLUETOOTH_PERMISSION) {
+            if (hasBluetoothPermission()) {
+                connectToSavedComputer();
+            } else {
+                toast("Bluetooth connect and scan permissions are needed");
+            }
+            return;
+        }
         if (hasBluetoothPermission() && Prefs.deviceAddress(this) == null) chooseDevice();
     }
 
@@ -255,12 +426,23 @@ public class MainActivity extends Activity {
         // Setup steps only while something's missing; the computer stays in Options.
         setupSection.setVisibility(access && bt && addr != null && wifi ? View.GONE : View.VISIBLE);
         computerName.setText(addr != null ? Prefs.deviceName(this) : "Choose");
+        ((Button) findViewById(R.id.btnAddDevice)).setText(addr == null ? "Add device" : "Switch device");
 
         ((TextView) findViewById(R.id.mirrorTitle)).setText(MirrorService.running()
                 ? "Stop showing this screen" : "Show this screen on computer");
         ((TextView) findViewById(R.id.phoneControlSub)).setText(PhoneControlService.allowed(this)
-                ? "On: clicks, scrolling and typing from the computer"
-                : "Off. Tap, then turn on PhoneLink in Accessibility");
+                ? (Prefs.controlWanted(this) ? "On: clicks, scrolling and typing from the computer"
+                        : "Off in PhoneLink; Accessibility access remains enabled")
+                : (Prefs.controlWanted(this) ? "Turn on PhoneLink in Accessibility" : "Off"));
+        boolean sendFiles = Prefs.sendFiles(this);
+        findViewById(R.id.btnSendPhotos).setEnabled(sendFiles);
+        findViewById(R.id.btnSendFiles).setEnabled(sendFiles);
+        findViewById(R.id.btnTransfers).setEnabled(true);
+        findViewById(R.id.rowRemote).setEnabled(Prefs.remoteControl(this));
+        findViewById(R.id.rowMirror).setEnabled(Prefs.screenSharing(this));
+        int historyVisibility = Prefs.recentHistory(this) ? View.VISIBLE : View.GONE;
+        findViewById(R.id.recentTitle).setVisibility(historyVisibility);
+        recentList.setVisibility(historyVisibility);
         renderStatus(access, bt, addr);
         renderRecent();
     }
@@ -380,7 +562,8 @@ public class MainActivity extends Activity {
 
     private boolean hasBluetoothPermission() {
         return Build.VERSION.SDK_INT < 31
-                || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED;
+                || (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN) == PackageManager.PERMISSION_GRANTED);
     }
 
     private void openNotificationAccess() {
@@ -388,8 +571,17 @@ public class MainActivity extends Activity {
     }
 
     private void requestBluetoothPermission() {
+        requestBluetoothPermission(1);
+    }
+
+    private void requestBluetoothPermission(int requestCode) {
         if (!hasBluetoothPermission()) {
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 1);
+            if (Build.VERSION.SDK_INT >= 31) {
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_SCAN}, requestCode);
+            } else {
+                requestPermissions(new String[]{Manifest.permission.BLUETOOTH}, requestCode);
+            }
         }
     }
 
@@ -397,6 +589,10 @@ public class MainActivity extends Activity {
 
     /** Pick photos/videos (the system photo picker) or any files, then send them to the computer. */
     private void pickToSend(boolean photos) {
+        if (!Prefs.sendFiles(this)) {
+            toast("Sending files is turned off in Features");
+            return;
+        }
         if (Prefs.deviceAddress(this) == null) {
             toast("Choose your computer first");
             chooseDevice();
@@ -429,20 +625,17 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 9002) {
-            // Camera photo taken - now show manual entry dialog
-            // (Android has no built-in QR decoder without external libraries)
-            showManualQRDialog();
-            return;
-        }
-        if (requestCode == 9001) {
+        if (requestCode == REQUEST_QR_SCAN) {
             if (resultCode == RESULT_OK && data != null) {
-                String contents = data.getStringExtra("SCAN_RESULT");
-                if (contents != null) handleQRResult(contents);
+                handleQRResult(data.getStringExtra(QrScannerActivity.EXTRA_QR_CONTENT));
             }
             return;
         }
         if (requestCode != PICK_FILES || resultCode != RESULT_OK || data == null) return;
+        if (!Prefs.sendFiles(this)) {
+            toast("Sending files is turned off in Features");
+            return;
+        }
         List<Uri> uris = new ArrayList<>();
         if (data.getClipData() != null) {
             for (int i = 0; i < data.getClipData().getItemCount(); i++) {
@@ -481,12 +674,22 @@ public class MainActivity extends Activity {
         if (adapter == null) { toast("This phone has no Bluetooth"); return; }
         if (!adapter.isEnabled()) { toast("Turn Bluetooth on first"); return; }
 
-        List<BluetoothDevice> devices = new ArrayList<>(adapter.getBondedDevices());
+        List<BluetoothDevice> devices = new ArrayList<>();
+        for (BluetoothDevice device : adapter.getBondedDevices()) {
+            android.bluetooth.BluetoothClass bluetoothClass = device.getBluetoothClass();
+            if (bluetoothClass != null
+                    && bluetoothClass.getMajorDeviceClass()
+                    == android.bluetooth.BluetoothClass.Device.Major.COMPUTER) {
+                devices.add(device);
+            }
+        }
         if (devices.isEmpty()) {
             new AlertDialog.Builder(this)
-                    .setTitle("No paired devices")
-                    .setMessage("Pair your computer in Bluetooth settings first, then come back.")
-                    .setPositiveButton("Open Bluetooth settings",
+                    .setTitle("No paired computers")
+                    .setMessage("Pair your computer in Bluetooth settings, or add it by scanning its PhoneLink QR code.")
+                    .setPositiveButton("Add by QR code",
+                            (d, w) -> showQrAddOptions())
+                    .setNeutralButton("Bluetooth settings",
                             (d, w) -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)))
                     .setNegativeButton("Cancel", null)
                     .show();
@@ -501,7 +704,7 @@ public class MainActivity extends Activity {
             if (d.getAddress().equals(current)) checked = i;
         }
         new AlertDialog.Builder(this)
-                .setTitle("Send notifications to")
+                .setTitle("Select a computer")
                 .setSingleChoiceItems(labels, checked, (dlg, which) -> {
                     BluetoothDevice d = devices.get(which);
                     Prefs.setDevice(this, d.getAddress(), labels[which]);
@@ -509,6 +712,20 @@ public class MainActivity extends Activity {
                     BluetoothSender.get(this).connectNow();
                     dlg.dismiss();
                     refresh();
+                })
+                .setNeutralButton("Add by QR code", (dlg, which) -> showQrAddOptions())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showQrAddOptions() {
+        String[] actions = {"Scan a computer QR code", "Show this phone's QR code", "Enter a code manually"};
+        new AlertDialog.Builder(this)
+                .setTitle("Add a computer")
+                .setItems(actions, (dialog, which) -> {
+                    if (which == 0) scanQRCode();
+                    else if (which == 1) showQRCode();
+                    else showManualQRDialog();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -547,6 +764,27 @@ public class MainActivity extends Activity {
         subtitle.setPadding(0, dp(8), 0, dp(16));
         layout.addView(subtitle);
 
+        try {
+            com.google.zxing.common.BitMatrix matrix =
+                    new com.google.zxing.MultiFormatWriter().encode(
+                            qrContent, com.google.zxing.BarcodeFormat.QR_CODE, dp(220), dp(220));
+            android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(
+                    matrix.getWidth(), matrix.getHeight(), android.graphics.Bitmap.Config.RGB_565);
+            for (int y = 0; y < matrix.getHeight(); y++) {
+                for (int x = 0; x < matrix.getWidth(); x++) {
+                    bitmap.setPixel(x, y, matrix.get(x, y) ? android.graphics.Color.BLACK
+                            : android.graphics.Color.WHITE);
+                }
+            }
+            android.widget.ImageView qrImage = new android.widget.ImageView(this);
+            qrImage.setImageBitmap(bitmap);
+            qrImage.setAdjustViewBounds(true);
+            qrImage.setPadding(dp(8), dp(8), dp(8), dp(8));
+            layout.addView(qrImage);
+        } catch (com.google.zxing.WriterException e) {
+            toast("Couldn't create QR code");
+        }
+
         // Display the BTPAIR string as large, copyable text
         TextView qrText = new TextView(this);
         qrText.setText(qrContent);
@@ -582,14 +820,15 @@ public class MainActivity extends Activity {
     }
 
     private void scanQRCode() {
-        // Open the device camera so the user can photograph the QR code on the laptop screen
-        Intent cameraIntent = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
-        try {
-            startActivityForResult(cameraIntent, 9002);
-        } catch (android.content.ActivityNotFoundException e) {
-            // No camera app available - show manual entry directly
-            showManualQRDialog();
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, REQUEST_QR_CAMERA_PERMISSION);
+            return;
         }
+        openQrScanner();
+    }
+
+    private void openQrScanner() {
+        startActivityForResult(new Intent(this, QrScannerActivity.class), REQUEST_QR_SCAN);
     }
 
     private void showManualQRDialog() {
@@ -641,13 +880,105 @@ public class MainActivity extends Activity {
             String address = parts[1].trim();
             String name = parts.length > 2 ? parts[2].trim() : address;
             Prefs.setDevice(this, address, name);
-            BluetoothSender.get(this).reset();
-            BluetoothSender.get(this).connectNow();
-            toast("Trusted " + name + " (" + address + ")");
+            if (!hasBluetoothPermission()) {
+                requestBluetoothPermission(REQUEST_QR_BLUETOOTH_PERMISSION);
+                return;
+            }
+            connectToSavedComputer();
             refresh();
         } else {
             toast("Invalid QR code format. Expected: BTPAIR|address|name");
         }
+    }
+
+    private void connectToSavedComputer() {
+        String address = Prefs.deviceAddress(this);
+        if (address == null) {
+            toast("Choose a computer first");
+            return;
+        }
+        if (!hasBluetoothPermission()) {
+            requestBluetoothPermission(REQUEST_QR_BLUETOOTH_PERMISSION);
+            return;
+        }
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        if (adapter == null || !adapter.isEnabled()) {
+            showQrConnectionResult(Prefs.deviceName(this), "Bluetooth is off on this phone");
+            return;
+        }
+        BluetoothDevice device;
+        try {
+            device = adapter.getRemoteDevice(address);
+            if (device.getBondState() != BluetoothDevice.BOND_BONDED) {
+                promptToPair(device);
+                return;
+            }
+        } catch (IllegalArgumentException | SecurityException error) {
+            showQrConnectionResult(Prefs.deviceName(this), error.getMessage());
+            return;
+        }
+        connectPairedComputer();
+    }
+
+    private void promptToPair(BluetoothDevice device) {
+        String name = Prefs.deviceName(this);
+        String address = Prefs.deviceAddress(this);
+        new AlertDialog.Builder(this)
+                .setTitle("Pair with " + name + "?")
+                .setMessage("Scanning the QR code added this computer, but Android Bluetooth pairing "
+                        + "is still needed. Continue, then approve the pairing request on your phone "
+                        + "and computer.")
+                .setPositiveButton("Pair", (dialog, which) -> {
+                    pendingBondAddress = address;
+                    waitingForBond = true;
+                    try {
+                        if (!device.createBond()) {
+                            waitingForBond = false;
+                            pendingBondAddress = null;
+                            new AlertDialog.Builder(this)
+                                    .setTitle("Couldn't start pairing")
+                                    .setMessage("Open Bluetooth settings and pair with " + name
+                                            + ", then return to PhoneLink.")
+                                    .setPositiveButton("Bluetooth settings", (d, w) -> startActivity(
+                                            new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)))
+                                    .setNegativeButton("OK", null)
+                                    .show();
+                        }
+                    } catch (SecurityException error) {
+                        waitingForBond = false;
+                        pendingBondAddress = null;
+                        showQrConnectionResult(name, error.getMessage());
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void connectPairedComputer() {
+        String name = Prefs.deviceName(this);
+        BluetoothSender sender = BluetoothSender.get(this);
+        sender.reset();
+        sender.connectNow(error -> runOnUiThread(() -> showQrConnectionResult(name, error)));
+    }
+
+    private void showQrConnectionResult(String name, String error) {
+        if (isFinishing() || isDestroyed()) return;
+        AlertDialog.Builder result = new AlertDialog.Builder(this)
+                .setPositiveButton("OK", null);
+        if (error == null) {
+            result.setTitle("Connected to " + name)
+                    .setMessage("PhoneLink is connected to your computer.");
+        } else {
+            result.setTitle("Couldn't connect to " + name)
+                    .setMessage(friendly(error) + "\n\nConnection detail: " + error
+                            + "\n\nMake sure the computer is paired in Bluetooth settings and PhoneLink "
+                            + "is running on it.")
+                    .setNeutralButton("Bluetooth settings",
+                            (dialog, which) -> startActivity(
+                                    new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        }
+        result.show();
     }
 
     private void sendTest() {

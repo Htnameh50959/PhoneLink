@@ -13,6 +13,10 @@ public final class MirrorActivity extends Activity {
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (!Prefs.screenSharing(this)) {
+            finish();
+            return;
+        }
         if (saved != null) return; // the question is already showing
         if (MirrorService.running()) {
             finish();

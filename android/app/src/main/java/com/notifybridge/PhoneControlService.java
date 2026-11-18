@@ -53,7 +53,6 @@ public final class PhoneControlService extends AccessibilityService {
     @Override
     protected void onServiceConnected() {
         instance = this;
-        Prefs.setControlWanted(this, true);
     }
 
     /**
@@ -100,8 +99,9 @@ public final class PhoneControlService extends AccessibilityService {
     /** A message from the computer (Bluetooth thread). */
     static void handle(JSONObject msg) {
         PhoneControlService s = instance;
-        if (s == null || !MirrorService.running()) return; // only while the screen is being shown
+        if (s == null || !Prefs.controlWanted(s) || !MirrorService.running()) return;
         s.main.post(() -> {
+            if (!Prefs.controlWanted(s) || !MirrorService.running()) return;
             try {
                 s.act(msg);
             } catch (RuntimeException ignored) {

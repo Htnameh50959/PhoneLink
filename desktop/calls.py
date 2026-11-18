@@ -58,13 +58,13 @@ class Calls:
             detail = msg.get("detail") or ""
             if state == "ringing":
                 summary = f"{name} is calling"
-                body = " · ".join(x for x in (detail, f"{app} on {phone}") if x)
+                body = " · ".join(x for x in (detail, app) if x)
                 actions = (["answer", "Answer"] if msg.get("can_answer") else []) + \
                           (["decline", "Decline"] if msg.get("can_decline") else [])
                 urgency = 2  # critical: stays on screen until the call is answered or over
             else:
                 summary = f"On a call with {name}"
-                body = f"{app} on {phone}"
+                body = app
                 actions = ["hangup", "Hang up"] if msg.get("can_decline") else []
                 urgency = 1
             # A fresh notification for every change, never an in-place update: the

@@ -81,6 +81,10 @@ public final class MirrorService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!Prefs.screenSharing(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stopSelf();
             return START_NOT_STICKY;
@@ -233,7 +237,8 @@ public final class MirrorService extends Service {
             }
             JSONObject info = new JSONObject();
             try {
-                info.put("w", w).put("h", h).put("control", PhoneControlService.enabled());
+                info.put("w", w).put("h", h).put("control",
+                        PhoneControlService.enabled() && Prefs.controlWanted(this));
             } catch (JSONException ignored) {
             }
             packet(out, 0, info.toString().getBytes(StandardCharsets.UTF_8), 0, -1);
@@ -362,8 +367,15 @@ public final class MirrorService extends Service {
 
     /** Ask Android for permission to share the screen, then start (from a screen the user is on). */
     static void start(Context c) {
+        if (!Prefs.screenSharing(c)) return;
         if (running()) return;
         c.startActivity(new Intent(c, MirrorActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    static void disable(Context c) {
+        c.stopService(new Intent(c, MirrorService.class));
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(ASK_ID);
     }
 
     /**
@@ -372,8 +384,9 @@ public final class MirrorService extends Service {
      * otherwise a notification asks, and tapping it shows the question.
      */
     static void ask(Context c) {
+        if (!Prefs.screenSharing(c)) return;
         if (running()) return;
-        if (PhoneControlService.enabled()) {
+        if (PhoneControlService.enabled() && Prefs.controlWanted(c)) {
             try {
                 start(c);
                 return;

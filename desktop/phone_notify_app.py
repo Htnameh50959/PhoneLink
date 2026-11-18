@@ -120,6 +120,29 @@ class Window(Adw.ApplicationWindow):
             subtitle="Open PhoneLink on your phone and choose this computer")
         how.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
         group.add(how)
+
+        pairing = Adw.ActionRow(
+            title="Pair with QR code",
+            subtitle="Show this computer's code in the PhoneLink phone app")
+        pairing.add_prefix(Gtk.Image(icon_name="qrscanner-symbolic"))
+        pairing_button = Gtk.Button(label="Show QR", valign=Gtk.Align.CENTER)
+        pairing_button.connect("clicked", self._show_pairing_qr)
+        pairing.add_suffix(pairing_button)
+        pairing.set_activatable_widget(pairing_button)
+        group.add(pairing)
+
+        device_actions = Adw.ActionRow(
+            title="Connected phone",
+            subtitle="Disconnect this session or remove it from trusted devices")
+        disconnect_button = Gtk.Button(label="Disconnect", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        disconnect_button.connect("clicked", self._disconnect_phone)
+        forget_button = Gtk.Button(label="Forget", valign=Gtk.Align.CENTER, css_classes=["destructive-action"])
+        forget_button.connect("clicked", self._forget_phone)
+        actions = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        actions.append(disconnect_button)
+        actions.append(forget_button)
+        device_actions.add_suffix(actions)
+        group.add(device_actions)
         page.append(group)
 
         # --- notification rules
@@ -226,8 +249,10 @@ class Window(Adw.ApplicationWindow):
         ring = Adw.ActionRow(title="Find my phone", subtitle="Play a sound on the phone, even if it's silent",
                              activatable=True)
         ring.add_prefix(Gtk.Image(icon_name="audio-volume-high-symbolic"))
-        ring.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
         ring.connect("activated", self._on_ring_phone)
+        stop_ring = Gtk.Button(label="Stop ringing", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        stop_ring.connect("clicked", self._on_stop_ringing)
+        ring.add_suffix(stop_ring)
         screen.add(ring)
 
         media = Adw.ActionRow(title="Phone music", subtitle="Control the active media session")
@@ -385,13 +410,96 @@ class Window(Adw.ApplicationWindow):
                     reply_button = Gtk.Button(label="Reply", css_classes=["flat"])
                     reply_button.connect("clicked", self._reply_to_notification, n)
                     actions.append(reply_button)
-                dismiss_button = Gtk.Button(label="Dismiss", css_classes=["flat"])
-                dismiss_button.connect("clicked", self._notification_action_clicked, n, "dismiss")
-                actions.append(dismiss_button)
-                row.add_suffix(actions)
+                if n.get("canDismiss", True):
+                    dismiss_button = Gtk.Button(label="Dismiss", css_classes=["flat"])
+                    dismiss_button.connect("clicked", self._notification_action_clicked, n, "dismiss")
+                    actions.append(dismiss_button)
+                if actions.get_first_child():
+                    row.add_suffix(actions)
             self.list.append(row)
 
     # ------------------------------------------------------------ actions --
+    @staticmethod
+    def _bluetooth_address():
+        try:
+            with open("/sys/class/bluetooth/hci0/address", encoding="ascii") as address_file:
+                address = address_file.read().strip().upper()
+                if address:
+                    return address
+        except OSError:
+            pass
+        try:
+            result = subprocess.run(
+                ["bluetoothctl", "show"], capture_output=True, text=True, timeout=5)
+            for line in result.stdout.splitlines():
+                if "Controller " in line:
+                    address = line.split()[1].strip().upper()
+                    if address:
+                        return address
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return None
+
+    def _show_pairing_qr(self, _button):
+        address = self._bluetooth_address()
+        if not address:
+            self.toasts.add_toast(Adw.Toast(
+                title="Bluetooth address unavailable. Turn on Bluetooth and try again.",
+                timeout=6))
+            return
+        try:
+            import qrcode
+        except ImportError:
+            self.toasts.add_toast(Adw.Toast(
+                title="QR support is missing. Install python3-qrcode.",
+                timeout=8))
+            return
+
+        content = f"BTPAIR|{address}|PhoneLink-PC"
+        os.makedirs(DATA_DIR, exist_ok=True)
+        qr_path = os.path.join(DATA_DIR, "pairing-qr.png")
+        qrcode.make(content).save(qr_path)
+
+        dialog = Gtk.Window(title="Pair PhoneLink", transient_for=self, modal=True)
+        dialog.set_default_size(380, 500)
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL, spacing=12,
+            margin_top=24, margin_bottom=24, margin_start=24, margin_end=24)
+        image = Gtk.Image.new_from_file(qr_path)
+        image.set_pixel_size(320)
+        box.append(image)
+        label = Gtk.Label(
+            label=content, selectable=True, wrap=True,
+            justify=Gtk.Justification.CENTER, css_classes=["monospace"])
+        box.append(label)
+        hint = Gtk.Label(
+            label="Open PhoneLink on the phone and choose Scan QR code.",
+            wrap=True, justify=Gtk.Justification.CENTER)
+        box.append(hint)
+        close = Gtk.Button(label="Close", halign=Gtk.Align.CENTER)
+        close.connect("clicked", lambda _button: dialog.close())
+        box.append(close)
+        dialog.set_child(box)
+        dialog.present()
+
+    def _disconnect_phone(self, _button):
+        response = self._control_request({
+            "cmd": "disconnect_phone",
+            "phone": self._selected_phone(),
+        })
+        message = "Phone disconnected" if response.get("ok") \
+            else response.get("error") or "Couldn't disconnect phone"
+        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
+
+    def _forget_phone(self, _button):
+        response = self._control_request({
+            "cmd": "forget_phone",
+            "phone": self._selected_phone(),
+        })
+        message = "Phone forgotten" if response.get("ok") \
+            else response.get("error") or "Couldn't forget phone"
+        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
+
     def _save_notification_settings(self, *_args):
         settings = load_settings()
         settings["allowed_apps"] = self._split_setting(self.allowed_apps.get_text())
@@ -552,6 +660,11 @@ class Window(Adw.ApplicationWindow):
     def _on_ring_phone(self, _row):
         resp = self._control_request({"cmd": "ring", "phone": self._selected_phone()})
         msg = "Ringing your phone…" if resp.get("ok") else resp.get("error") or "Couldn't ring the phone"
+        self.toasts.add_toast(Adw.Toast(title=msg, timeout=5))
+
+    def _on_stop_ringing(self, _button):
+        resp = self._control_request({"cmd": "stop_ring", "phone": self._selected_phone()})
+        msg = "Stopped ringing" if resp.get("ok") else resp.get("error") or "Couldn't stop ringing"
         self.toasts.add_toast(Adw.Toast(title=msg, timeout=5))
 
     def _on_phone_media(self, _button, action):

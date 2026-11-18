@@ -7,6 +7,7 @@ license = { text = "GPL-2.0-or-later" }
 dependencies = [
     "dbus-python",
     "PyGObject",
+    "qrcode",
 ]
 
 [project.optional-dependencies]

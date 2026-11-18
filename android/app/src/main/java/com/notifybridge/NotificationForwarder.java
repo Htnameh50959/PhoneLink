@@ -65,8 +65,6 @@ public class NotificationForwarder extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        if (!Prefs.enabled(this)) return;
-
         Notification n = sbn.getNotification();
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         // The Island app's "Only in the island" mode removes an app's notification and
@@ -79,6 +77,7 @@ public class NotificationForwarder extends NotificationListenerService {
             if (Prefs.calls(this)) CallRelay.posted(this, sbn, appLabel(sbn, n.extras));
             return;
         }
+        if (!Prefs.enabled(this)) return;
         if (sbn.isOngoing() && !Prefs.includeOngoing(this)) return; // music players, downloads, etc.
 
         Bundle ex = n.extras;
@@ -113,11 +112,12 @@ public class NotificationForwarder extends NotificationListenerService {
             j.put("title", title);
             j.put("text", text);
             j.put("time", sbn.getPostTime());
-            j.put("canOpen", n.contentIntent != null);
-            j.put("canReply", reply != null);
-            String otp = verificationCode(title + " " + text);
+            j.put("canOpen", Prefs.notificationOpen(this) && n.contentIntent != null);
+            j.put("canDismiss", Prefs.notificationDismiss(this));
+            j.put("canReply", Prefs.notificationReply(this) && reply != null);
+            String otp = Prefs.shareVerificationCodes(this) ? verificationCode(title + " " + text) : null;
             if (otp != null) j.put("otp", otp);
-            String url = webLink(text);
+            String url = Prefs.notificationLinks(this) ? webLink(text) : null;
             if (url != null) j.put("url", url);
             // The app's icon (small PNG) so the computer can show it next to the name.
             String icon = appIcon(sbn.getPackageName());
@@ -197,6 +197,12 @@ public class NotificationForwarder extends NotificationListenerService {
         NotificationForwarder service = active;
         String key = message.optString("key");
         String action = message.optString("action");
+        if (("open".equals(action) && !Prefs.notificationOpen(context))
+                || ("dismiss".equals(action) && !Prefs.notificationDismiss(context))
+                || ("reply".equals(action) && !Prefs.notificationReply(context))) {
+            reportAction(context, key, action, false, "This notification action is turned off in PhoneLink");
+            return;
+        }
         if (service == null || key.isEmpty()) {
             reportAction(context, key, action, false, "Notification access is unavailable");
             return;

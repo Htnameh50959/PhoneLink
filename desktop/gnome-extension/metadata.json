@@ -1,0 +1,8 @@
+{
+  "uuid": "phone-link@hemanth",
+  "name": "PhoneLink",
+  "description": "PhoneLink shortcuts in the GNOME top bar",
+  "version": 3,
+  "settings-schema": "org.gnome.shell.extensions.phone-link",
+  "shell-version": ["45", "46", "47", "48"]
+}

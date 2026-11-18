@@ -12,12 +12,11 @@ import android.content.Intent;
 public class ClipboardReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (!Prefs.enabled(context) || !Prefs.clipboardSync(context)) return;
         if (Prefs.deviceAddress(context) == null) return;
         String text = intent.getStringExtra("text");
-        if (text != null) FastLink.get(context).sendClipboard(text);
+        if (text != null && Prefs.clipboardText(context)) FastLink.get(context).sendClipboard(text);
         String image = intent.getStringExtra("image");
-        if (image != null) {
+        if (image != null && Prefs.clipboardImage(context)) {
             FastLink.get(context).sendClipboardImage(intent.getStringExtra("mime"), image);
         }
     }

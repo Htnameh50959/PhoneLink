@@ -29,10 +29,12 @@ def make_calls():
     calls.calls = {}
     calls.paused = []
     notifications = []
+    calls.notification_details = []
 
-    def notify(_replaces, *_args):
+    def notify(_replaces, summary, body, actions, urgency, ringing):
         notification_id = len(notifications) + 1
         notifications.append(notification_id)
+        calls.notification_details.append((summary, body, actions, urgency, ringing))
         return notification_id
 
     calls._notify = notify
@@ -65,3 +67,13 @@ def test_call_action_is_sent_to_the_phone_that_started_it():
     assert sent == [
         ({"type": "call_action", "key": "incoming", "action": "answer"}, "phone-b")
     ]
+
+
+def test_call_notification_does_not_show_internal_phone_id():
+    calls, _notifications = make_calls()
+    phone_id = "b3f4a24710669284e578"
+
+    calls.on_call({"key": "active", "state": "active", "app": "Phone"}, phone_id)
+
+    assert calls.notification_details[0][1] == "Phone"
+    assert phone_id not in calls.notification_details[0][1]

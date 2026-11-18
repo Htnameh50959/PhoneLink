@@ -12,7 +12,7 @@ Your Android phone's notifications on your Linux PC, over Bluetooth. No internet
 - On the PC: BlueZ, Python 3 with `dbus` and GObject, and `notify-send`. On Ubuntu:
 
   ```sh
-  sudo apt install bluez python3-dbus python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin
+  sudo apt install bluez python3-dbus python3-gi python3-qrcode gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin
   ```
 
   The PhoneLink window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer.
@@ -63,6 +63,58 @@ sudo desktop/install-wifi-direct.sh
 
 It only switches Wi-Fi Direct on while files are moving, and closes it after two idle minutes.
 
+## Android app features
+
+The phone app's **Features** section gives each capability its own on/off switch:
+
+| Category | Feature | What it does |
+|---|---|---|
+| Notifications & calls | Forward notifications | Sends phone notifications to the computer over Bluetooth. |
+| Notifications & calls | Ongoing notifications | Includes ongoing items such as music and downloads. |
+| Notifications & calls | Calls on computer | Shows caller and call controls on the computer. |
+| Notifications & calls | Open notifications on phone | Lets the computer open the original phone notification. |
+| Notifications & calls | Dismiss notifications | Lets the computer dismiss a notification on both devices. |
+| Notifications & calls | Reply to notifications | Enables inline replies when the phone app supports them. |
+| Notifications & calls | Open notification links | Sends web links from notifications for opening on the computer. |
+| Notifications & calls | Share verification codes | Includes detected OTP codes in forwarded notifications. |
+| Clipboard sync | Sync text clipboard | Copies text between the phone and computer. |
+| Clipboard sync | Sync image clipboard | Copies supported PNG, JPEG and WebP images up to 1 MB. |
+| File transfer | Send files and photos | Enables sending files from the phone to the computer. |
+| File transfer | Receive files and photos | Enables receiving files sent from the computer. |
+| Computer controls | Computer touchpad | Moves/clicks the computer pointer and scrolls. |
+| Computer controls | Computer keyboard | Types and sends keyboard shortcuts to the computer. |
+| Computer controls | View computer screen | Streams the computer screen to the phone for viewing and touch control. |
+| Computer controls | Control computer media | Controls playback, volume and brightness on the computer. |
+| Computer controls | Control slides | Uses the phone as a presentation clicker. |
+| Computer controls | Computer power controls | Locks, sleeps, restarts, shuts down or signs out of the computer. |
+| Computer controls | Custom computer commands | Runs commands configured by the user on the computer. |
+| Phone controls | Share phone screen | Allows starting a phone-screen stream to the computer; Android still asks for confirmation. |
+| Phone controls | Control phone from computer | Allows remote touch, scrolling and typing; requires enabling PhoneLink in Accessibility settings. |
+| Phone controls | Ring phone remotely | Allows the computer to ring or stop ringing the phone. |
+| Phone controls | Control phone media | Allows playback controls from the computer. |
+| Phone controls | Open links on phone | Allows the computer to open web links on the phone. |
+| Phone controls | Share phone status | Sends battery, charging and signal status to the computer. |
+| History | Recently sent list | Shows or hides recent notifications sent to the computer. |
+
+Most switches default to the app's previous behavior. Phone control from the computer remains opt-in and requires Android Accessibility access. Pairing, QR setup, sending a test message, and transfer cancel controls are on-demand setup or actions rather than background features.
+
+### Using and testing the feature switches
+
+Keep the phone and computer paired and connected before testing. In the phone app, turn on only the switch you want to use; then perform the matching action below. Turn the switch off afterward if you do not want that capability enabled. Android permissions and desktop setup still apply even when a switch is on.
+
+| Category | How to use and safely test |
+|---|---|
+| **Notifications & calls** | Turn on **Forward notifications**, then tap **Send test** on the app's main screen; the test notification should appear on the computer. To test real notification forwarding, create a harmless notification on the phone. For **Ongoing notifications**, start a music playback or download and confirm its ongoing notification appears. Test **Open**, **Dismiss**, **Reply**, and **Open notification links** with a non-sensitive notification that offers the relevant action; replies only work for apps that expose Android inline replies, and link opening needs a web link in the notification. For **Calls on computer**, grant the requested phone/call permissions and test only with a consenting caller or a test call; the computer should show the call and available controls. **Share verification codes** can expose sensitive codes to the paired computer, so leave it off unless you need it and do not test it with a real login code. |
+| **Clipboard sync** | Enable **Sync text clipboard** or **Sync image clipboard**, then copy harmless sample text or an image on one device and paste on the other. On Android, background clipboard access is restricted; phone-to-computer clipboard monitoring needs Island and the Custom Island extension, or share text to PhoneLink manually. Image sync supports PNG, JPEG, and WebP up to 1 MB. |
+| **File transfer** | Enable the direction you need. To send from the phone, use Android Share and choose **PhoneLink**; to receive, send a small, non-private test file from the computer. Check the destination in `~/Downloads/Phone` on the computer or **Download/PhoneLink** on the phone. Computer-to-phone transfers also need the PC Wi-Fi Direct helper installed. The phone's **Transfers** screen can show or cancel active transfers. |
+| **Computer controls** | Open **Remote control** on the phone. **Touchpad**, **Keyboard**, **Screen**, **Media**, and **Slides** use their matching tabs; first test pointer and typing in a harmless text editor, screen viewing with no private content visible, media with a disposable audio/video track, and slides with a test presentation. **Power** controls and **Custom commands** can cause significant changes on the computer: do not use restart, shut down, sign out, or an unfamiliar command as a test. Custom commands only work when configured on the computer in `~/.config/phone-notify/commands.json`. Remote desktop controls require a supported GNOME session. |
+| **Phone controls** | **Share phone screen**: start a screen-sharing request from the computer and approve Android's screen-capture prompt on the phone. **Control phone from computer**: enable PhoneLink under Android Accessibility settings, then test touch or typing only on a harmless screen; the Android service may remain enabled in system settings while PhoneLink blocks its own controls when the switch is off. **Ring phone remotely**: start ringing from the computer and use its stop control. **Control phone media**: play a test track and use the computer's media controls. **Open links on phone**: send a safe `https://` link from the computer and confirm Android opens it. **Share phone status**: check the computer's Phone section for battery, charging, and signal. |
+| **History** | Turn on **Recently sent list**, send the test notification, and confirm it appears in the phone app's **Recently sent** section. Turn the switch off to hide the list and clear its recent entries. |
+
+#### Test results so far
+
+The Android debug build and installation succeeded. In the connected test setup, the app displayed **Connected**, and the active desktop receiver logged the expected notification after **Send test** was tapped. The other features require their matching real-world conditions above and have not all been exercised end to end.
+
 ## Sending files and the clipboard
 
 | From | How |
@@ -92,9 +144,9 @@ In the PhoneLink desktop window, **Notification rules** lets you:
 
 Settings are stored in `~/.config/phone-notify/settings.json`. Verification codes labelled as an OTP, 2FA, or verification/authentication code are copied to the computer clipboard for 60 seconds. PhoneLink clears the clipboard only if the code is still there, and redacts the detected code in its notification history. Automatic expiry requires `wl-copy` and `wl-paste` on Wayland or `xclip` on X11; if neither is available, PhoneLink logs that the code could not be copied safely.
 
-The desktop's notification history can be searched and filtered by Android app. The **Phone** section also shows battery, charging, and signal status, can ring the phone, controls the active phone media session, and opens an `http`/`https` link on the phone. Active file transfers can be cancelled from the desktop or the phone's Transfers screen.
+The desktop's notification history can be searched and filtered by Android app. The **Phone** section also shows battery, charging, and signal status, can ring the phone (and stop the ring on demand), controls the active phone media session, and opens an `http`/`https` link on the phone. Active file transfers can be cancelled from the desktop or the phone's Transfers screen.
 
-PhoneLink can keep multiple phones connected; choose a phone in the desktop window before sending files or device commands. Image clipboard sync supports PNG, JPEG, and WebP images up to 1 MB and can be switched off under **Device safety**. Interrupted file uploads resume from the received byte offset while both apps remain running and the active transfer session is still valid. A tray menu is available when the Ayatana AppIndicator extension is installed in the desktop environment.
+PhoneLink can keep multiple phones connected; choose a phone in the desktop window before sending files or device commands. Image clipboard sync supports PNG, JPEG, and WebP images up to 1 MB and can be switched off under **Device safety**. Interrupted file uploads resume from the received byte offset while both apps remain running and the active transfer session is still valid. On GNOME, `desktop/install.sh` installs and enables the PhoneLink top-bar menu. It groups shortcuts under **Phone controls**, **File transfer**, **Notifications and calls**, **Clipboard sync**, and **Computer controls**. Use the extension's **Preferences** to place its icon on the left, center beside the date, or right side of the top bar. Use **Open PhoneLink** for full settings and history.
 
 ## Controlling the computer from the phone
 
@@ -105,7 +157,7 @@ Open **PhoneLink → Remote control**. Like KDE Connect and Chrome Remote Deskto
 | **Touchpad** | Move with one finger, tap to click, two-finger tap for right-click, two fingers to scroll, long-press (or tap then hold) to drag. **⌨ Keyboard** types on the PC; the key row has Esc, Tab, arrows, Ctrl/Alt/Shift/Super (tap once to hold for the next key, e.g. Ctrl then C) and more. |
 | **Screen** | The PC's screen, live (over your Wi-Fi, or Wi-Fi Direct when there isn't one). Tap to click there, two-finger tap to right-click, long-press to drag, two fingers to scroll, pinch to zoom. **Fast / Balanced / Sharp** trades detail for delay; the overlay shows frames per second, bandwidth and how far behind the picture is. **⛶** goes full screen. |
 | **Media** | Play/pause, next, previous and ±10 s for whatever is playing (browser, Spotify, VLC…), volume and mute, screen brightness. |
-| **Slides** | A presentation clicker: Next, Previous, Start (F5), From here (Shift+F5), Black, End. The phone's volume buttons change slides too. |
+| **Slides** | A presentation clicker: Next, Previous, Start (F5), From here (Shift+F5), Black, End. Turn on **Motion pointer** and tilt the phone to move the computer pointer; tap again to stop. Choose Low, Medium, or High sensitivity; Medium is faster than before. The active pointer button lights up. The phone's volume buttons change slides too. |
 | **Power** | Screen off / on in one button (only the display; music keeps playing, and the next touch or key from the phone also wakes it), lock, sleep, restart, shut down, sign out, and your own commands. |
 
 **Your own commands** live in `~/.config/phone-notify/commands.json` (made with two examples the first time):

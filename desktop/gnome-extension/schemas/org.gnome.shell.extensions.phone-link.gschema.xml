@@ -1,0 +1,14 @@
+<schemalist>
+  <enum id="org.gnome.shell.extensions.phone-link.Position">
+    <value value="0" nick="left"/>
+    <value value="1" nick="center"/>
+    <value value="2" nick="right"/>
+  </enum>
+  <schema id="org.gnome.shell.extensions.phone-link" path="/org/gnome/shell/extensions/phone-link/">
+    <key name="position" enum="org.gnome.shell.extensions.phone-link.Position">
+      <default>'right'</default>
+      <summary>PhoneLink top bar icon position</summary>
+      <description>The top bar area where the PhoneLink icon is displayed.</description>
+    </key>
+  </schema>
+</schemalist>

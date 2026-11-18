@@ -21,6 +21,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 
@@ -74,6 +75,7 @@ final class BluetoothSender {
     private volatile String lastError;
     private volatile int sentCount;
     private volatile int changeCounter; // bumps whenever the recent list changes
+    private volatile boolean reconnectSuppressed;
 
     private BluetoothSender(Context ctx) {
         this.ctx = ctx;
@@ -92,8 +94,16 @@ final class BluetoothSender {
         }
     }
 
+    void clearRecent() {
+        synchronized (recent) {
+            recent.clear();
+        }
+        changeCounter++;
+    }
+
     // ------------------------------------------------------------ actions --
     void send(JSONObject message) {
+        if (!deliveryEnabled(message)) return;
         while (queue.size() >= MAX_QUEUE) queue.pollFirst(); // drop oldest
         queue.offerLast(message);
         ensureWorker();
@@ -112,6 +122,7 @@ final class BluetoothSender {
      * queued: a click or "shut down" replayed minutes later would be wrong.
      */
     boolean sendLive(JSONObject message) {
+        if (!deliveryEnabled(message)) return false;
         if (state != State.CONNECTED) return false;
         try {
             write(message);
@@ -138,7 +149,8 @@ final class BluetoothSender {
             long backoff = 10_000;
             while (true) {
                 pause(backoff);
-                if (!Prefs.enabled(ctx) || Prefs.deviceAddress(ctx) == null || state == State.CONNECTED) {
+                if (reconnectSuppressed || !Prefs.backgroundConnection(ctx) || Prefs.deviceAddress(ctx) == null
+                        || state == State.CONNECTED) {
                     backoff = 10_000;
                     continue;
                 }
@@ -160,28 +172,63 @@ final class BluetoothSender {
 
     /** Skip the 30-second wait and try right away (also connects with nothing queued). */
     void connectNow() {
+        reconnectSuppressed = false;
         if (!queue.isEmpty()) {
             ensureWorker();
             wakeUp();
             return;
         }
+        connectNow(null);
+    }
+
+    void connectNow(Consumer<String> completion) {
+        reconnectSuppressed = false;
         new Thread(() -> {
+            String error = null;
             synchronized (this) {
-                try {
-                    ensureConnected();
-                } catch (IOException | SecurityException e) {
-                    closeSocket();
-                    fail(e);
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        ensureConnected();
+                        error = null;
+                        break;
+                    } catch (IOException e) {
+                        closeSocket();
+                        fail(e);
+                        error = e.getMessage();
+                        if (attempt < 2) {
+                            try {
+                                Thread.sleep(750L * (attempt + 1));
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        }
+                    } catch (SecurityException e) {
+                        closeSocket();
+                        fail(e);
+                        error = e.getMessage();
+                        break;
+                    }
                 }
             }
+            if (completion != null) completion.accept(error);
         }, "bt-connect").start();
     }
 
     /** Called when the user picks a different computer. */
     synchronized void reset() {
+        reconnectSuppressed = false;
         closeSocket();
         state = State.IDLE;
         lastError = null;
+    }
+
+    /** Close the current session without forgetting or changing the saved computer. */
+    synchronized void disconnect() {
+        reconnectSuppressed = true;
+        closeSocket();
+        state = State.OFFLINE;
+        lastError = "Disconnected";
     }
 
     // ------------------------------------------------------------- worker --
@@ -220,6 +267,10 @@ final class BluetoothSender {
 
             boolean sent = false;
             for (int attempt = 1; attempt <= 3 && !sent; attempt++) {
+                if (!deliveryEnabled(msg)) {
+                    sent = true;
+                    break;
+                }
                 try {
                     write(msg);
                     sent = true;
@@ -241,7 +292,8 @@ final class BluetoothSender {
     }
 
     private void remember(JSONObject msg) {
-        if (!"notification".equals(msg.optString("type"))) return;
+        if (!deliveryEnabled(msg) || !Prefs.recentHistory(ctx)
+                || !"notification".equals(msg.optString("type"))) return;
         sentCount++;
         synchronized (recent) {
             recent.addFirst(new Sent(msg.optString("app"), msg.optString("title"),
@@ -249,6 +301,23 @@ final class BluetoothSender {
             while (recent.size() > MAX_RECENT) recent.removeLast();
         }
         changeCounter++;
+    }
+
+    private boolean deliveryEnabled(JSONObject message) {
+        switch (message.optString("type")) {
+            case "notification":
+                return Prefs.enabled(ctx);
+            case "clipboard":
+                return Prefs.clipboardText(ctx);
+            case "clipboard_image":
+                return Prefs.clipboardImage(ctx);
+            case "phone_status":
+                return Prefs.phoneStatus(ctx) || message.optBoolean("disabled");
+            case "call":
+                return Prefs.calls(ctx) || "ended".equals(message.optString("state"));
+            default:
+                return true;
+        }
     }
 
     private void fail(Exception e) {
@@ -263,27 +332,41 @@ final class BluetoothSender {
     }
 
     private void ensureConnected() throws IOException {
+        if (reconnectSuppressed) throw new IOException("Disconnected");
         String address = Prefs.deviceAddress(ctx);
         if (address == null) throw new IOException("No computer chosen");
 
         if (socket != null && socket.isConnected() && address.equals(connectedAddress)) return;
         closeSocket();
 
-        if (Build.VERSION.SDK_INT >= 31
-                && ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
-                != PackageManager.PERMISSION_GRANTED) {
-            throw new IOException("Bluetooth permission not granted");
+        if (Build.VERSION.SDK_INT >= 31) {
+            if (ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                    != PackageManager.PERMISSION_GRANTED) {
+                throw new IOException("Bluetooth connect permission not granted");
+            }
+            if (ctx.checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)
+                    != PackageManager.PERMISSION_GRANTED) {
+                throw new IOException("Bluetooth scan permission not granted");
+            }
         }
-
         BluetoothManager bm = ctx.getSystemService(BluetoothManager.class);
         BluetoothAdapter adapter = bm == null ? null : bm.getAdapter();
         if (adapter == null) throw new IOException("This phone has no Bluetooth");
         if (!adapter.isEnabled()) throw new IOException("Bluetooth is off");
-
+        adapter.cancelDiscovery();
         state = State.CONNECTING;
         BluetoothDevice device = adapter.getRemoteDevice(address);
         BluetoothSocket s = device.createRfcommSocketToServiceRecord(SERVICE_UUID);
-        s.connect();
+        try {
+            s.connect();
+        } catch (IOException | SecurityException e) {
+            try {
+                s.close();
+            } catch (IOException closeError) {
+                e.addSuppressed(closeError);
+            }
+            throw e;
+        }
         socket = s;
         out = s.getOutputStream();
         connectedAddress = address;

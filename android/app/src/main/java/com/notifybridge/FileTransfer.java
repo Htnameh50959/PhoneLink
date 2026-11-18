@@ -233,6 +233,12 @@ final class FileTransfer {
             Map<String, String> query = parseQuery(q >= 0 ? target.substring(q + 1) : "");
             String ip = sock.getInetAddress().getHostAddress();
 
+            if (!Prefs.receiveFiles(ctx)
+                    && (path.equals(API + "/offset") || path.equals(API + "/prepare-upload")
+                    || path.equals(API + "/upload") || path.equals(API + "/cancel"))) {
+                reply(out, 403, msg("File transfers are turned off"));
+                return;
+            }
             if (method.equals("GET") && path.equals(API + "/info")) {
                 reply(out, 200, info(false));
             } else if (method.equals("GET") && path.equals(API + "/offset")) {

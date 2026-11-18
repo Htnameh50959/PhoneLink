@@ -249,6 +249,7 @@ final class CallRelay {
     /** Answer, Decline or Hang up pressed on the computer. */
     @SuppressWarnings({"deprecation", "MissingPermission"})
     static void act(Context ctx, String key, String action) {
+        if (!Prefs.calls(ctx)) return;
         Call c = calls.get(key);
         PendingIntent pi = null;
         if (c != null) {
@@ -279,12 +280,19 @@ final class CallRelay {
         }
     }
 
+    static void disable(Context ctx) {
+        for (String key : new java.util.ArrayList<>(calls.keySet())) {
+            ended(ctx, key);
+        }
+    }
+
     private static boolean isPhoneApp(String pkg) {
         return pkg.contains("dialer") || pkg.contains("incallui") || pkg.contains("telecom") || pkg.contains("phone");
     }
 
     /** Right away or not at all: a "ringing" delivered after the call is over would be wrong. */
     private static void send(Context ctx, JSONObject j) {
+        if (!Prefs.calls(ctx) && !"ended".equals(j.optString("state"))) return;
         out.execute(() -> {
             BluetoothSender bt = BluetoothSender.get(ctx);
             if (!bt.sendLive(j)) {

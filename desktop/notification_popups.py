@@ -37,8 +37,11 @@ class NotificationPopups:
     def show(self, note, phone, icon="phone"):
         key = str(note.get("key") or "")
         identity = (phone, key)
-        actions = ["dismiss", "Dismiss"]
-        action_map = {"dismiss": ("phone", "dismiss")}
+        actions = []
+        action_map = {}
+        if note.get("canDismiss", True):
+            actions.extend(("dismiss", "Dismiss"))
+            action_map["dismiss"] = ("phone", "dismiss")
         if note.get("canOpen"):
             actions.extend(("default", "Open on phone"))
             action_map["default"] = ("phone", "open")

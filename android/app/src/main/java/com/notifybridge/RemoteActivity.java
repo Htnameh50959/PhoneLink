@@ -7,6 +7,10 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -38,15 +42,24 @@ import java.util.List;
  * Control the computer from the phone: touchpad and keyboard, its screen live,
  * media with volume and brightness, a slide clicker, and power.
  */
-public class RemoteActivity extends Activity {
+public class RemoteActivity extends Activity implements SensorEventListener {
 
     private static final String[] TABS = {"Touchpad", "Screen", "Media", "Slides", "Power"};
     private static final int TOUCHPAD = 0, SCREEN = 1, MEDIA = 2, SLIDES = 3, POWER = 4;
+    private static final String[] MOTION_SENSITIVITY_LABELS = {"Low", "Medium", "High"};
+    private static final float[] MOTION_POINTER_SENSITIVITIES = {700f, 1100f, 1800f};
+    private static final int DEFAULT_MOTION_SENSITIVITY = 1;
+    private static final float GYROSCOPE_DEAD_ZONE = 0.035f;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private RemoteControl rc;
     private ScreenStream stream;
+    private SensorManager sensorManager;
+    private Sensor gyroscope;
     private boolean resumed, fullScreen;
+    private boolean motionPointerEnabled;
+    private int motionPointerSensitivity;
+    private long lastGyroscopeTimestamp;
     private int tab;
     private long lastStatusAsk;
     private int shownStatus = -1;
@@ -59,6 +72,10 @@ public class RemoteActivity extends Activity {
     private KeySink keys;
     private ScreenView screen;
     private View screenControls;
+    private View touchpadPad, touchpadButtons, touchpadKeyBar, screenKeyBar;
+    private View fullKeyboardButton, computerPowerControls, customCommandsSection;
+    private TextView motionPointerButton;
+    private final TextView[] motionSensitivityButtons = new TextView[MOTION_SENSITIVITY_LABELS.length];
     private LinearLayout fullBar;
     private boolean landscape;
     private final List<TextView> qualityChips = new ArrayList<>();
@@ -87,7 +104,14 @@ public class RemoteActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (!Prefs.remoteControl(this)) {
+            finish();
+            return;
+        }
         rc = RemoteControl.get(this);
+        motionPointerSensitivity = getMotionPointerSensitivity();
+        sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
+        gyroscope = sensorManager == null ? null : sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
 
@@ -158,8 +182,110 @@ public class RemoteActivity extends Activity {
     protected void onPause() {
         super.onPause();
         resumed = false;
+        stopMotionPointer();
         handler.removeCallbacks(tick);
         updateStream();
+    }
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (!motionPointerEnabled || tab != SLIDES || event.sensor.getType() != Sensor.TYPE_GYROSCOPE) return;
+        if (lastGyroscopeTimestamp == 0) {
+            lastGyroscopeTimestamp = event.timestamp;
+            return;
+        }
+        float elapsed = Math.min((event.timestamp - lastGyroscopeTimestamp) / 1_000_000_000f, 0.05f);
+        lastGyroscopeTimestamp = event.timestamp;
+        if (elapsed <= 0) return;
+
+        float horizontal = withoutDeadZone(event.values[2]);
+        float vertical = withoutDeadZone(event.values[0]);
+        rc.move(-horizontal * elapsed * MOTION_POINTER_SENSITIVITIES[motionPointerSensitivity],
+                -vertical * elapsed * MOTION_POINTER_SENSITIVITIES[motionPointerSensitivity]);
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {
+    }
+
+    private static float withoutDeadZone(float value) {
+        float magnitude = Math.abs(value);
+        if (magnitude <= GYROSCOPE_DEAD_ZONE) return 0;
+        return Math.copySign(magnitude - GYROSCOPE_DEAD_ZONE, value);
+    }
+
+    private void toggleMotionPointer() {
+        if (motionPointerEnabled) {
+            stopMotionPointer();
+            return;
+        }
+        if (gyroscope == null) {
+            Toast.makeText(this, "This phone does not have a gyroscope for motion pointer.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        lastGyroscopeTimestamp = 0;
+        if (!sensorManager.registerListener(this, gyroscope, SensorManager.SENSOR_DELAY_GAME)) {
+            Toast.makeText(this, "Could not start the phone's gyroscope.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        motionPointerEnabled = true;
+        motionPointerButton.setText("Motion pointer: On · tap to stop");
+        motionPointerButton.setContentDescription("Motion pointer on. Tap to stop.");
+        paintMotionPointerButton();
+        motionPointerButton.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+    }
+
+    private void stopMotionPointer() {
+        if (!motionPointerEnabled) return;
+        sensorManager.unregisterListener(this);
+        motionPointerEnabled = false;
+        lastGyroscopeTimestamp = 0;
+        if (motionPointerButton != null) {
+            motionPointerButton.setText("Motion pointer: Off");
+            motionPointerButton.setContentDescription("Motion pointer off. Tap to start.");
+            paintMotionPointerButton();
+        }
+    }
+
+    private int getMotionPointerSensitivity() {
+        return Math.max(0, Math.min(MOTION_SENSITIVITY_LABELS.length - 1,
+                prefs().getInt("motion_pointer_sensitivity", DEFAULT_MOTION_SENSITIVITY)));
+    }
+
+    private void setMotionPointerSensitivity(int sensitivity) {
+        motionPointerSensitivity = sensitivity;
+        prefs().edit().putInt("motion_pointer_sensitivity", sensitivity).apply();
+        paintMotionSensitivityButtons();
+    }
+
+    private void paintMotionSensitivityButtons() {
+        for (int i = 0; i < motionSensitivityButtons.length; i++) {
+            TextView button = motionSensitivityButtons[i];
+            if (button == null) continue;
+            boolean selected = i == motionPointerSensitivity;
+            button.setBackground(round(color(selected ? R.color.accent : R.color.card), 10));
+            button.setTextColor(color(selected ? R.color.on_accent : R.color.text));
+            button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        }
+    }
+
+    private void paintMotionPointerButton() {
+        if (motionPointerButton == null) return;
+        if (motionPointerEnabled) {
+            GradientDrawable shine = new GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    new int[]{0xFF32C5FF, color(R.color.accent), 0xFF155EEF});
+            shine.setCornerRadius(dp(16));
+            shine.setStroke(dp(1), 0x99FFFFFF);
+            motionPointerButton.setBackground(shine);
+            motionPointerButton.setTextColor(color(R.color.on_accent));
+            motionPointerButton.setElevation(dp(8));
+        } else {
+            motionPointerButton.setBackground(new android.graphics.drawable.RippleDrawable(
+                    ColorStateList.valueOf(color(R.color.pressed)), round(color(R.color.card), 16), null));
+            motionPointerButton.setTextColor(color(R.color.text));
+            motionPointerButton.setElevation(0);
+        }
     }
 
     @Override
@@ -231,6 +357,7 @@ public class RemoteActivity extends Activity {
         tabBar.setPadding(dp(3), dp(3), dp(3), dp(3));
         tabBar.setBackground(round(color(R.color.tonal), 12));
         for (int i = 0; i < TABS.length; i++) {
+            if (!isTabEnabled(i)) continue;
             TextView t = text(13.5f, R.color.text, false);
             t.setText(TABS[i]);
             t.setGravity(Gravity.CENTER);
@@ -246,14 +373,29 @@ public class RemoteActivity extends Activity {
     }
 
     private void select(int i) {
+        if (!isTabEnabled(i)) {
+            for (int candidate = 0; candidate < TABS.length; candidate++) {
+                if (isTabEnabled(candidate)) {
+                    i = candidate;
+                    break;
+                }
+            }
+        }
+        if (!isTabEnabled(i)) {
+            finish();
+            return;
+        }
         tab = i;
+        if (i != SLIDES) stopMotionPointer();
         prefs().edit().putInt("remote_tab", i).apply();
         for (int k = 0; k < TABS.length; k++) {
             boolean on = k == i;
             pages[k].setVisibility(on ? View.VISIBLE : View.GONE);
-            tabViews[k].setBackground(on ? round(color(R.color.card), 10) : null);
-            tabViews[k].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            tabViews[k].setTextColor(color(on ? R.color.text : R.color.text2));
+            if (tabViews[k] != null) {
+                tabViews[k].setBackground(on ? round(color(R.color.card), 10) : null);
+                tabViews[k].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+                tabViews[k].setTextColor(color(on ? R.color.text : R.color.text2));
+            }
         }
         if (i != TOUCHPAD && i != SCREEN) keys.hide();
         if (i == MEDIA || i == POWER) rc.requestStatus();
@@ -262,10 +404,21 @@ public class RemoteActivity extends Activity {
 
     private void updateStream() {
         if (stream == null) return;
-        if (resumed && tab == SCREEN) {
+        if (resumed && tab == SCREEN && Prefs.remoteScreen(this)) {
             stream.start(quality());
         } else {
             stream.stop();
+        }
+    }
+
+    private boolean isTabEnabled(int i) {
+        switch (i) {
+            case TOUCHPAD: return Prefs.remoteTouchpad(this) || Prefs.remoteKeyboard(this);
+            case SCREEN: return Prefs.remoteScreen(this);
+            case MEDIA: return Prefs.remoteMedia(this);
+            case SLIDES: return Prefs.remoteSlides(this);
+            case POWER: return Prefs.remotePower(this) || Prefs.remoteCommands(this);
+            default: return false;
         }
     }
 
@@ -328,6 +481,7 @@ public class RemoteActivity extends Activity {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(16), 0, dp(16), dp(8));
         TouchpadView pad = new TouchpadView(this, rc, color(R.color.card), color(R.color.text2));
+        touchpadPad = pad;
         page.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         LinearLayout buttons = new LinearLayout(this);
@@ -340,10 +494,13 @@ public class RemoteActivity extends Activity {
             if (i > 0) lp.setMarginStart(dp(8));
             buttons.addView(t, lp);
         }
+        touchpadButtons = buttons;
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, -2);
         blp.topMargin = dp(8);
         page.addView(buttons, blp);
-        page.addView(keyBar(), keyBarParams());
+        touchpadKeyBar = keyBar();
+        page.addView(touchpadKeyBar, keyBarParams());
+        updateTouchpadFeatures();
         return page;
     }
 
@@ -422,7 +579,8 @@ public class RemoteActivity extends Activity {
         fullBar = new LinearLayout(this);
         fullBar.setOrientation(LinearLayout.HORIZONTAL);
         fullBar.addView(floatingButton("⟳", "Rotate", v -> toggleRotation()));
-        fullBar.addView(floatingButton("⌨", "Keyboard", v -> keys.show()));
+        fullKeyboardButton = floatingButton("⌨", "Keyboard", v -> keys.show());
+        fullBar.addView(fullKeyboardButton);
         fullBar.addView(floatingButton("✕", "Leave full screen", v -> setFullScreen(false)));
         fullBar.setVisibility(View.GONE);
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
@@ -462,9 +620,11 @@ public class RemoteActivity extends Activity {
                 + "Fast keeps the delay lowest, Sharp shows more detail.");
         help.setPadding(dp(4), dp(6), dp(4), 0);
         controls.addView(help);
-        controls.addView(keyBar(), keyBarParams());
+        screenKeyBar = keyBar();
+        controls.addView(screenKeyBar, keyBarParams());
         screenControls = controls;
         page.addView(controls);
+        updateKeyboardFeatures();
         paintQuality();
         return page;
     }
@@ -484,6 +644,23 @@ public class RemoteActivity extends Activity {
             t.setBackground(round(color(on ? R.color.accent : R.color.card), 10));
             t.setTextColor(color(on ? R.color.on_accent : R.color.text));
         }
+    }
+
+    private void updateTouchpadFeatures() {
+        if (touchpadPad != null) touchpadPad.setVisibility(Prefs.remoteTouchpad(this) ? View.VISIBLE : View.GONE);
+        if (touchpadButtons != null) {
+            touchpadButtons.setVisibility(Prefs.remoteTouchpad(this) ? View.VISIBLE : View.GONE);
+        }
+        if (touchpadKeyBar != null) {
+            touchpadKeyBar.setVisibility(Prefs.remoteKeyboard(this) ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void updateKeyboardFeatures() {
+        boolean enabled = Prefs.remoteKeyboard(this);
+        if (touchpadKeyBar != null) touchpadKeyBar.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        if (screenKeyBar != null) screenKeyBar.setVisibility(enabled ? View.VISIBLE : View.GONE);
+        if (fullKeyboardButton != null) fullKeyboardButton.setVisibility(enabled ? View.VISIBLE : View.GONE);
     }
 
     // ------------------------------------------------------------- media --
@@ -640,6 +817,36 @@ public class RemoteActivity extends Activity {
         plp.topMargin = dp(10);
         page.addView(prev, plp);
 
+        motionPointerButton = bigButton("Motion pointer: Off", false, v -> toggleMotionPointer());
+        motionPointerButton.setTextSize(15);
+        motionPointerButton.setContentDescription("Motion pointer off. Tap to start.");
+        LinearLayout.LayoutParams pointerLp = new LinearLayout.LayoutParams(-1, dp(48));
+        pointerLp.topMargin = dp(10);
+        page.addView(motionPointerButton, pointerLp);
+
+        TextView sensitivityLabel = text(13, R.color.text2, true);
+        sensitivityLabel.setText("Pointer sensitivity");
+        LinearLayout.LayoutParams sensitivityLabelLp = new LinearLayout.LayoutParams(-1, -2);
+        sensitivityLabelLp.topMargin = dp(10);
+        page.addView(sensitivityLabel, sensitivityLabelLp);
+        LinearLayout sensitivityRow = new LinearLayout(this);
+        sensitivityRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < MOTION_SENSITIVITY_LABELS.length; i++) {
+            final int sensitivity = i;
+            TextView button = keyButton(MOTION_SENSITIVITY_LABELS[i], false);
+            button.setGravity(Gravity.CENTER);
+            button.setMinWidth(0);
+            button.setOnClickListener(v -> setMotionPointerSensitivity(sensitivity));
+            motionSensitivityButtons[i] = button;
+            LinearLayout.LayoutParams sensitivityButtonLp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+            if (i > 0) sensitivityButtonLp.setMarginStart(dp(8));
+            sensitivityRow.addView(button, sensitivityButtonLp);
+        }
+        LinearLayout.LayoutParams sensitivityRowLp = new LinearLayout.LayoutParams(-1, -2);
+        sensitivityRowLp.topMargin = dp(6);
+        page.addView(sensitivityRow, sensitivityRowLp);
+        paintMotionSensitivityButtons();
+
         String[][] actions = {{"Start", "F5", ""}, {"From here", "F5", "Shift"}, {"Black", "b", ""}, {"End", "Escape", ""}};
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -658,7 +865,9 @@ public class RemoteActivity extends Activity {
         rlp.topMargin = dp(10);
         page.addView(row, rlp);
         TextView help = text(12.5f, R.color.text2, false);
-        help.setText("The volume buttons change slides too while you're here. Works with PowerPoint, Google Slides "
+        help.setText("Turn on Motion pointer, then tilt your phone to move the computer pointer. Tap again to stop. "
+                + "Choose Low, Medium, or High sensitivity above. "
+                + "The volume buttons change slides too while you're here. Works with PowerPoint, Google Slides "
                 + "(start it with Ctrl+F5), LibreOffice Impress and PDF viewers. Black hides the slide; press it again to bring it back.");
         help.setPadding(dp(4), dp(10), dp(4), 0);
         page.addView(help);
@@ -678,7 +887,9 @@ public class RemoteActivity extends Activity {
         info.addView(battery);
         col.addView(info);
 
-        col.addView(section("Power"));
+        LinearLayout powerSection = new LinearLayout(this);
+        powerSection.setOrientation(LinearLayout.VERTICAL);
+        powerSection.addView(section("Power"));
         LinearLayout power = card();
         screenRow = powerRow(power, "Screen off", "Only the display: music and downloads carry on", "screen_toggle", null);
         powerRow(power, "Lock", "Locks the screen", "lock", null);
@@ -686,13 +897,21 @@ public class RemoteActivity extends Activity {
         powerRow(power, "Restart", "Unsaved work in open apps may be lost", "reboot", "Restart the computer?");
         powerRow(power, "Shut down", "Unsaved work in open apps may be lost", "poweroff", "Shut the computer down?");
         powerRow(power, "Sign out", "Closes all your apps", "logout", "Sign out of the computer?");
-        col.addView(power);
+        powerSection.addView(power);
+        col.addView(powerSection);
+        computerPowerControls = powerSection;
 
-        col.addView(section("Your commands"));
         commandList = card();
-        col.addView(commandList);
-        col.addView(footer("Add your own on the computer in ~/.config/phone-notify/commands.json, as a list of "
-                + "{\"name\": …, \"command\": …}. Only commands written there can run."));
+        customCommandsSection = new LinearLayout(this);
+        ((LinearLayout) customCommandsSection).setOrientation(LinearLayout.VERTICAL);
+        ((LinearLayout) customCommandsSection).addView(section("Your commands"));
+        ((LinearLayout) customCommandsSection).addView(commandList);
+        ((LinearLayout) customCommandsSection).addView(footer(
+                "Add your own on the computer in ~/.config/phone-notify/commands.json, as a list of "
+                        + "{\"name\": …, \"command\": …}. Only commands written there can run."));
+        col.addView(customCommandsSection);
+        computerPowerControls.setVisibility(Prefs.remotePower(this) ? View.VISIBLE : View.GONE);
+        customCommandsSection.setVisibility(Prefs.remoteCommands(this) ? View.VISIBLE : View.GONE);
         renderCommands(new ArrayList<>());
         return (View) col.getParent();
     }

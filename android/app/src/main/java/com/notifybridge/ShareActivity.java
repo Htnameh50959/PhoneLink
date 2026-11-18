@@ -60,11 +60,20 @@ public class ShareActivity extends Activity {
                 toast("Nothing to send");
                 return;
             }
+            if (!Prefs.clipboardText(this)) {
+                toast("Clipboard sync is turned off in PhoneLink");
+                return;
+            }
             FastLink.get(this).sendClipboard(text.toString());
             toast("Copied to " + Prefs.deviceName(this));
             return;
         }
 
+        if (!Prefs.sendFiles(this)) {
+            toast("File transfers are turned off in PhoneLink");
+            startActivity(new Intent(this, MainActivity.class));
+            return;
+        }
         if (!FastLink.hasPermission(this)) {
             toast("Allow Nearby devices for fast transfers");
             startActivity(new Intent(this, MainActivity.class));

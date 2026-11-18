@@ -368,7 +368,6 @@ def main():
         # Get this computer's Bluetooth address
         bt_addr = None
         try:
-            import subprocess
             result = subprocess.run(['bluetoothctl', 'show'], capture_output=True, text=True, timeout=5)
             for line in result.stdout.splitlines():
                 if 'Controller' in line:
@@ -430,24 +429,12 @@ def main():
     log(f"Waiting for your phone on RFCOMM channel {args.channel}… (Ctrl+C to stop)")
     log(f"Log file: {LOG_PATH}")
     loop = GLib.MainLoop()
-    tray_process = None
-    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
-        tray_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "tray.py")
-        try:
-            tray_process = subprocess.Popen([sys.executable, tray_path])
-        except OSError as e:
-            log(f"Couldn't start the system tray: {e}")
-    else:
-        log("No graphical session; system tray isn't available")
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, loop.quit)  # SIGTERM from systemctl stop
     try:
         loop.run()
     except KeyboardInterrupt:
         pass
     finally:
-        if tray_process and tray_process.poll() is None:
-            tray_process.terminate()
-            tray_process.wait(timeout=3)
         try:
             manager.UnregisterProfile(PROFILE_PATH)
         except dbus.DBusException:
