@@ -7,17 +7,28 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.net.wifi.p2p.WifiP2pConfig;
 import android.net.wifi.p2p.WifiP2pManager;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.provider.MediaStore;
+import android.telephony.TelephonyManager;
 import android.webkit.MimeTypeMap;
 
 import org.json.JSONArray;
@@ -143,6 +154,9 @@ final class FastLink {
     private final Object joinedLock = new Object();
     private volatile FileTransfer.Peer joinedPc;
     private volatile String joinError;
+    private Ringtone ringing;
+    private Runnable stopRing;
+    private volatile boolean statusReporterRunning;
 
     private volatile long batchStartedAt, lastUi;
     private volatile String lastFromComputer = "";
@@ -428,6 +442,7 @@ final class FastLink {
         switch (msg.optString("type")) {
             case "pc_hello":
                 rememberComputer(msg);
+                startStatusReporter();
                 break;
             case "p2p_offer":
                 main.post(() -> join(msg));
@@ -439,8 +454,23 @@ final class FastLink {
             case "clipboard":
                 setClipboard(msg.optString("text"));
                 break;
+            case "clipboard_image":
+                setClipboardImage(msg.optString("mime"), msg.optString("data"));
+                break;
             case "call_action":
                 CallRelay.act(ctx, msg.optString("key"), msg.optString("action"));
+                break;
+            case "notification_action":
+                NotificationForwarder.handleRemoteAction(ctx, msg);
+                break;
+            case "phone_media":
+                NotificationForwarder.handleMediaAction(ctx, msg.optString("action"));
+                break;
+            case "open_url":
+                openUrl(msg.optString("url"));
+                break;
+            case "transfer_cancel":
+                cancelAll();
                 break;
             case "remote_status":
                 RemoteControl.get(ctx).onStatus(msg);
@@ -454,7 +484,34 @@ final class FastLink {
             case "phone_input":
                 PhoneControlService.handle(msg);
                 break;
+            case "ring":
+                main.post(this::ringPhone);
+                break;
         }
+    }
+
+    private void openUrl(String value) {
+        Uri uri;
+        try {
+            uri = Uri.parse(value);
+        } catch (IllegalArgumentException e) {
+            NotificationForwarder.reportAction(ctx, "link", "open_url", false, "Invalid link");
+            return;
+        }
+        String scheme = uri.getScheme();
+        if (uri.getHost() == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+            NotificationForwarder.reportAction(ctx, "link", "open_url", false, "Only http and https links can be opened");
+            return;
+        }
+        main.post(() -> {
+            Intent intent = new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                ctx.startActivity(intent);
+            } catch (android.content.ActivityNotFoundException e) {
+                android.util.Log.w("PhoneLink", "No app can open the link", e);
+                NotificationForwarder.reportAction(ctx, "link", "open_url", false, "No app can open this link");
+            }
+        });
     }
 
     private void rememberComputer(JSONObject msg) {
@@ -604,6 +661,89 @@ final class FastLink {
         BluetoothSender.get(ctx).sendNow(j);
     }
 
+    void sendClipboardImage(String mime, String encoded) {
+        if (!Prefs.enabled(ctx) || !Prefs.clipboardSync(ctx) || encoded == null
+                || encoded.length() > 1_333_344) return;
+        if (!isImageMime(mime)) return;
+        try {
+            byte[] data = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
+            if (data.length == 0 || data.length > 1_000_000 || !validImage(data, mime)) return;
+            JSONObject message = new JSONObject();
+            message.put("type", "clipboard_image");
+            message.put("mime", mime);
+            message.put("data", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+            BluetoothSender.get(ctx).sendNow(message);
+        } catch (IllegalArgumentException | JSONException e) {
+            android.util.Log.w("PhoneLink", "Ignoring malformed clipboard image", e);
+        }
+    }
+
+    private void setClipboardImage(String mime, String encoded) {
+        if (!Prefs.clipboardSync(ctx) || encoded.length() > 1_333_344 || !isImageMime(mime)) return;
+        if (Build.VERSION.SDK_INT < 29) {
+            android.util.Log.w("PhoneLink", "Image clipboard requires Android 10 or newer");
+            return;
+        }
+        Uri uri = null;
+        boolean published = false;
+        try {
+            byte[] data = android.util.Base64.decode(encoded, android.util.Base64.DEFAULT);
+            if (data.length == 0 || data.length > 1_000_000 || !validImage(data, mime)) {
+                throw new IllegalArgumentException("Invalid clipboard image");
+            }
+            String extension = "image/png".equals(mime) ? "png" : "image/jpeg".equals(mime) ? "jpg" : "webp";
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, "PhoneLink clipboard." + extension);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, "Pictures/PhoneLink");
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            ContentResolver resolver = ctx.getContentResolver();
+            uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (uri == null) throw new IOException("Couldn't save clipboard image");
+            try (java.io.OutputStream output = resolver.openOutputStream(uri)) {
+                if (output == null) throw new IOException("Couldn't write clipboard image");
+                output.write(data);
+            }
+            ContentValues ready = new ContentValues();
+            ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (resolver.update(uri, ready, null, null) <= 0) {
+                throw new IOException("Couldn't publish clipboard image");
+            }
+            published = true;
+            Uri clipUri = uri;
+            main.post(() -> {
+                ClipboardManager manager = ctx.getSystemService(ClipboardManager.class);
+                if (manager != null) {
+                    manager.setPrimaryClip(ClipData.newUri(resolver, "From computer", clipUri));
+                }
+            });
+        } catch (IllegalArgumentException | IOException e) {
+            android.util.Log.w("PhoneLink", "Couldn't set clipboard image", e);
+        } finally {
+            if (!published && uri != null) {
+                ctx.getContentResolver().delete(uri, null, null);
+            }
+        }
+    }
+
+    private static boolean isImageMime(String mime) {
+        return "image/png".equals(mime) || "image/jpeg".equals(mime) || "image/webp".equals(mime);
+    }
+
+    private static boolean validImage(byte[] data, String mime) {
+        if ("image/png".equals(mime)) {
+            return data.length >= 8 && data[0] == (byte) 0x89 && data[1] == 'P'
+                    && data[2] == 'N' && data[3] == 'G';
+        }
+        if ("image/jpeg".equals(mime)) {
+            return data.length >= 3 && data[0] == (byte) 0xff && data[1] == (byte) 0xd8
+                    && data[2] == (byte) 0xff;
+        }
+        return "image/webp".equals(mime) && data.length >= 12 && data[0] == 'R'
+                && data[1] == 'I' && data[2] == 'F' && data[3] == 'F'
+                && data[8] == 'W' && data[9] == 'E' && data[10] == 'B' && data[11] == 'P';
+    }
+
     private void setClipboard(String text) {
         if (text == null || text.isEmpty() || !Prefs.clipboardSync(ctx)) return;
         lastFromComputer = text;
@@ -694,4 +834,86 @@ final class FastLink {
         } catch (IOException ignored) {
         }
     }
+
+    // ------------------------------------------------------ phone status/ring --
+
+    void startStatusReporter() {
+        if (statusReporterRunning) return;
+        statusReporterRunning = true;
+        new Thread(() -> {
+            while (statusReporterRunning && Prefs.enabled(ctx) && Prefs.deviceAddress(ctx) != null) {
+                sendPhoneStatus();
+                try { Thread.sleep(60_000); } catch (InterruptedException e) { return; }
+            }
+            statusReporterRunning = false;
+        }, "phone-status").start();
+        sendPhoneStatus();
+    }
+
+    private void sendPhoneStatus() {
+        try {
+            JSONObject st = collectPhoneStatus();
+            st.put("type", "phone_status");
+            BluetoothSender.get(ctx).sendNow(st);
+        } catch (Exception ignored) { }
+    }
+
+    private JSONObject collectPhoneStatus() throws JSONException {
+        JSONObject j = new JSONObject();
+        IntentFilter f = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+        Intent b = ctx.registerReceiver(null, f);
+        if (b != null) {
+            int level = b.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = b.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            int status = b.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            if (level >= 0 && scale > 0) j.put("battery", Math.round(level * 100f / scale));
+            boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                    || status == BatteryManager.BATTERY_STATUS_FULL;
+            j.put("charging", charging);
+        }
+        try {
+            TelephonyManager tm = (TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm != null && Build.VERSION.SDK_INT >= 28) {
+                android.telephony.SignalStrength ss = tm.getSignalStrength();
+                if (ss != null) j.put("signal", ss.getLevel());
+            }
+        } catch (SecurityException ignored) { }
+        return j;
+    }
+
+    private void ringPhone() {
+        try {
+            if (ringing != null) { try { ringing.stop(); } catch (Exception ignored) { } }
+            if (stopRing != null) main.removeCallbacks(stopRing);
+            Uri alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+            if (alarm == null) alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            if (alarm == null) alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+            if (alarm != null) {
+                ringing = RingtoneManager.getRingtone(ctx, alarm);
+                if (ringing != null) {
+                    if (Build.VERSION.SDK_INT >= 21) {
+                        ringing.setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build());
+                    }
+                    if (Build.VERSION.SDK_INT >= 28) ringing.setLooping(true);
+                    ringing.play();
+                }
+            }
+            Vibrator v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null) {
+                long[] pattern = {0, 800, 400, 800, 400, 800};
+                if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createWaveform(pattern, -1));
+                else v.vibrate(pattern, -1);
+            }
+            stopRing = () -> {
+                try { if (ringing != null) ringing.stop(); } catch (Exception ignored) { }
+                ringing = null;
+                try { if (v != null) v.cancel(); } catch (Exception ignored) { }
+            };
+            main.postDelayed(stopRing, 20_000);
+        } catch (Exception ignored) { }
+    }
+
 }

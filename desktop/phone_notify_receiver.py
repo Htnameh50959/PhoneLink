@@ -27,6 +27,8 @@ import dbus.service
 from gi.repository import GLib
 
 from fastlink import Bridge, BtLink
+from notification_policy import load_settings, should_forward
+from notification_popups import NotificationPopups
 from store import load_trusted, save_trusted
 
 # Must match BluetoothSender.SERVICE_UUID in the Android app.
@@ -43,6 +45,9 @@ log_lock = threading.Lock()
 state_lock = threading.Lock()
 connected = {}  # connection id -> phone name
 bridge = None   # fast link, clipboard and the desktop apps' control socket (fastlink.py)
+popups = None
+otp_lock = threading.Lock()
+otp_generation = 0
 
 
 def write_state(running=True):
@@ -87,30 +92,101 @@ def app_icon(note):
 
 
 def show(note, phone):
+    settings = load_settings()
+    if not should_forward(note, settings):
+        return
+
     app = note.get("app") or note.get("package") or "Phone"
     title = note.get("title") or app
     text = note.get("text") or ""
-    log(f"{phone} | {app} | {title}: {text}")
+    otp = str(note.get("otp") or "")
+    safe_title = title.replace(otp, "[code]") if otp else title
+    safe_text = text.replace(otp, "[code]") if otp else text
+    log(f"{note.get('device') or phone} | {app} | {safe_title}: {safe_text}")
+    if otp:
+        copy_otp_for_one_minute(otp)
 
     with log_lock:
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
         with open(LOG_PATH, "a", encoding="utf-8") as f:
-            entry = {k: v for k, v in note.items() if k != "icon"}  # keep the log small
+            entry = {k: v for k, v in note.items() if k not in ("icon", "otp")}
+            if otp:
+                for field in ("title", "text"):
+                    entry[field] = str(entry.get(field) or "").replace(otp, "[code]")
             f.write(json.dumps({**entry, "phone": phone,
                                 "received": datetime.datetime.now().isoformat()},
                                ensure_ascii=False) + "\n")
 
     if not args.no_popup:
-        # Put the app in the heading itself ("WhatsApp · Mom"): GNOME and the island
-        # don't always show --app-name, and then you'd only see the message.
-        heading = app if title == app else f"{app} · {title}"
+        if not popups or not popups.show(note, phone, app_icon(note)):
+            heading = app if title == app else f"{app} · {title}"
+            try:
+                subprocess.run(
+                    ["notify-send", "--app-name", f"{app} (phone)", "--icon", app_icon(note),
+                     heading, text[:500]],
+                    check=False, timeout=5)
+            except (OSError, subprocess.TimeoutExpired) as error:
+                log(f"notify-send failed: {error}")
+
+
+def _clipboard_backend():
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy") and shutil.which("wl-paste"):
+        return "wayland"
+    if os.environ.get("DISPLAY") and shutil.which("xclip"):
+        return "x11"
+    return None
+
+
+def copy_otp_for_one_minute(code):
+    """Copy an OTP and clear it after 60 seconds only if the user hasn't replaced it."""
+    global otp_generation
+    backend = _clipboard_backend()
+    if not backend:
+        log("OTP detected, but a readable clipboard tool (wl-copy/wl-paste or xclip) is unavailable")
+        return
+    try:
+        if backend == "wayland":
+            subprocess.run(["wl-copy", "--", code], check=True, timeout=5)
+        else:
+            subprocess.run(["xclip", "-selection", "clipboard", "-in"],
+                           input=code, text=True, check=True, timeout=5)
+    except (OSError, subprocess.SubprocessError) as error:
+        log(f"Couldn't copy verification code: {error}")
+        return
+
+    with otp_lock:
+        otp_generation += 1
+        generation = otp_generation
+
+    def clear():
+        with otp_lock:
+            if generation != otp_generation:
+                return
         try:
-            subprocess.run(
-                ["notify-send", "--app-name", f"{app} (phone)", "--icon", app_icon(note),
-                 heading, text[:500]],
-                check=False, timeout=5)
-        except (OSError, subprocess.TimeoutExpired) as e:
-            log(f"notify-send failed: {e}")
+            if backend == "wayland":
+                current = subprocess.run(["wl-paste", "--no-newline"], capture_output=True,
+                                         text=True, check=True, timeout=5).stdout
+            else:
+                current = subprocess.run(["xclip", "-selection", "clipboard", "-out"],
+                                         capture_output=True, text=True, check=True, timeout=5).stdout
+            if current != code:
+                return
+            if backend == "wayland":
+                subprocess.run(["wl-copy", "--clear"], check=True, timeout=5)
+            else:
+                subprocess.run(["xclip", "-selection", "clipboard", "-in"],
+                               input="", text=True, check=True, timeout=5)
+        except (OSError, subprocess.SubprocessError) as error:
+            log(f"Couldn't clear expired verification code: {error}")
+
+    timer = threading.Timer(60, clear)
+    timer.daemon = True
+    timer.start()
+
+
+def close_notification(phone, key):
+    if popups:
+        popups.close(phone, key)
 
 
 def set_desktop_clipboard(text):
@@ -130,17 +206,21 @@ def set_desktop_clipboard(text):
         subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
 
 
-def handle_connection(fd, device_name):
+def handle_connection(fd, device_name, device_addr=None):
     phone = device_name
     conn_id = object()
     connected[conn_id] = phone
     write_state()
-    log(f"Connected: {device_name}")
+    if device_addr:
+        log(f"Connected: {device_name} ({device_addr})")
+    else:
+        log(f"Connected: {device_name}")
     link = None
     try:
         os.set_blocking(fd, True)  # BlueZ hands over a non-blocking socket
         sock = socket.socket(fileno=fd)
         link = BtLink(sock, phone)
+        link.address = device_addr
         bridge.bt_attached(link)  # the computer can now talk back (invitations, clipboard)
         with sock, sock.makefile("rb") as stream:
             for raw in stream:
@@ -151,16 +231,22 @@ def handle_connection(fd, device_name):
                     continue
                 t = msg.get("type")
                 if t == "hello":
-                    bridge.on_phone_hello(msg)  # its LocalSend identity and addresses
-                    phone = msg.get("phone") or device_name
-                    link.name = phone
+                    phone_id = bridge.on_phone_hello(msg, link)  # transfer identity and route
+                    phone = link.name
                     connected[conn_id] = phone
                     write_state()
                     log(f"Phone says hello: {phone}")
                 elif t == "notification":
-                    show(msg, phone)
+                    msg["device"] = phone
+                    msg["phone_id"] = phone_id or phone
+                    show(msg, phone_id or phone)
+                elif t == "notification_removed":
+                    close_notification(phone_id or phone, msg.get("key"))
+                elif t == "notification_action_result":
+                    if not msg.get("ok"):
+                        log(f"Couldn't {msg.get('action', 'act on')} notification: {msg.get('error', 'unknown error')}")
                 else:
-                    bridge.on_bt_message(msg, phone)
+                    bridge.on_bt_message(msg, phone, link)
     except OSError as e:
         log(f"Connection error ({device_name}): {e}")
     if link:
@@ -183,6 +269,18 @@ class Profile(dbus.service.Object):
         except dbus.DBusException:
             return str(path)
 
+    def device_address(self, path):
+        try:
+            dev = self.bus.get_object("org.bluez", path)
+            return str(dev.Get("org.bluez.Device1", "Address",
+                               dbus_interface="org.freedesktop.DBus.Properties")).upper()
+        except dbus.DBusException:
+            # path is usually .../dev_AA_BB_CC_DD_EE_FF
+            tail = str(path).rsplit('/', 1)[-1]
+            if tail.startswith('dev_'):
+                return tail[4:].replace('_', ':').upper()
+            return None
+
     @dbus.service.method("org.bluez.Profile1", in_signature="", out_signature="")
     def Release(self):
         log("BlueZ released the profile")
@@ -190,7 +288,23 @@ class Profile(dbus.service.Object):
     @dbus.service.method("org.bluez.Profile1", in_signature="oha{sv}", out_signature="")
     def NewConnection(self, device, fd, properties):
         name = self.device_name(device)
-        threading.Thread(target=handle_connection, args=(fd.take(), name), daemon=True).start()
+        addr = self.device_address(device)
+        phones = load_trusted(TRUST_PATH)
+        if phones:
+            if not addr or addr.upper() not in {a.upper() for a in phones}:
+                log(f"Rejected untrusted device {name} ({addr}); trust it with --trust or --qr-scan")
+                try:
+                    os.close(fd.take())
+                except Exception:
+                    pass
+                return
+        else:
+            # First trusted device: pin it automatically so future unknown devices are rejected.
+            if addr:
+                phones[addr.upper()] = {"added": datetime.datetime.now().isoformat(), "name": name}
+                save_trusted(TRUST_PATH, phones)
+                log(f"Trusted first device {name} ({addr}) — future unknown devices will be rejected")
+        threading.Thread(target=handle_connection, args=(fd.take(), name, addr), daemon=True).start()
 
     @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
     def RequestDisconnection(self, device):
@@ -285,11 +399,16 @@ def main():
             print(f"On your phone, run: --qr-scan \"{qr_content}\"")
         return
 
+    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     global bridge
     bridge = Bridge(show_note=show, set_clipboard=set_desktop_clipboard, log=log)
+    global popups
+    try:
+        popups = NotificationPopups(bridge._bt_send, log, load_settings)
+    except dbus.DBusException as e:
+        log(f"Desktop notification service unavailable: {e.get_dbus_message()}")
     log(f"Desktop apps talk to the receiver on {bridge.serve_control()}")
 
-    dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     bus = dbus.SystemBus()
     profile = Profile(bus, PROFILE_PATH)
 
@@ -311,12 +430,24 @@ def main():
     log(f"Waiting for your phone on RFCOMM channel {args.channel}… (Ctrl+C to stop)")
     log(f"Log file: {LOG_PATH}")
     loop = GLib.MainLoop()
+    tray_process = None
+    if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+        tray_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "tray.py")
+        try:
+            tray_process = subprocess.Popen([sys.executable, tray_path])
+        except OSError as e:
+            log(f"Couldn't start the system tray: {e}")
+    else:
+        log("No graphical session; system tray isn't available")
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, loop.quit)  # SIGTERM from systemctl stop
     try:
         loop.run()
     except KeyboardInterrupt:
         pass
     finally:
+        if tray_process and tray_process.poll() is None:
+            tray_process.terminate()
+            tray_process.wait(timeout=3)
         try:
             manager.UnregisterProfile(PROFILE_PATH)
         except dbus.DBusException:

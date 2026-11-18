@@ -6,8 +6,14 @@ import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
+import android.app.PendingIntent;
+import android.content.Intent;
+import android.util.Log;
 import android.os.Bundle;
 import android.util.Base64;
+import android.app.RemoteInput;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
@@ -18,9 +24,36 @@ import java.io.ByteArrayOutputStream;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Android calls this for every notification once "Notification access" is granted. */
 public class NotificationForwarder extends NotificationListenerService {
+    private static final Pattern CODE_LABEL = Pattern.compile(
+            "(?i)(?:code|otp|verification|2fa|two-factor|authentication)[^0-9]{0,20}([0-9]{4,8})"
+                    + "|([0-9]{4,8})[^A-Za-z0-9]{0,20}(?:is your|verification|security|authentication|one[- ]time)");
+    private static final Pattern WEB_LINK = Pattern.compile("https?://[^\\s<>\"']+", Pattern.CASE_INSENSITIVE);
+    private static volatile NotificationForwarder active;
+
+    private static final class RemoteActions {
+        final PendingIntent open;
+        final PendingIntent replyIntent;
+        final RemoteInput[] remoteInputs;
+
+        RemoteActions(PendingIntent open, PendingIntent replyIntent, RemoteInput[] remoteInputs) {
+            this.open = open;
+            this.replyIntent = replyIntent;
+            this.remoteInputs = remoteInputs;
+        }
+    }
+
+    private final Map<String, RemoteActions> liveActions = new LinkedHashMap<String, RemoteActions>(64, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, RemoteActions> eldest) {
+            return size() > 300;
+        }
+    };
 
     // Last content sent per notification key, so app updates that don't change the text aren't re-sent.
     private final Map<String, Integer> lastSent = new LinkedHashMap<String, Integer>(64, 0.75f, true) {
@@ -58,6 +91,13 @@ public class NotificationForwarder extends NotificationListenerService {
         }
         if (title.isEmpty() && text.isEmpty()) return;
 
+        Notification.Action reply = replyAction(n);
+        synchronized (liveActions) {
+            liveActions.put(sbn.getKey(), new RemoteActions(
+                    n.contentIntent,
+                    reply == null ? null : reply.actionIntent,
+                    reply == null ? null : reply.getRemoteInputs()));
+        }
         int hash = (title + "\u0000" + text).hashCode();
         synchronized (lastSent) {
             Integer prev = lastSent.put(sbn.getKey(), hash);
@@ -67,11 +107,18 @@ public class NotificationForwarder extends NotificationListenerService {
         try {
             JSONObject j = new JSONObject();
             j.put("type", "notification");
+            j.put("key", sbn.getKey());
             j.put("app", appLabel(sbn, ex));
             j.put("package", sbn.getPackageName());
             j.put("title", title);
             j.put("text", text);
             j.put("time", sbn.getPostTime());
+            j.put("canOpen", n.contentIntent != null);
+            j.put("canReply", reply != null);
+            String otp = verificationCode(title + " " + text);
+            if (otp != null) j.put("otp", otp);
+            String url = webLink(text);
+            if (url != null) j.put("url", url);
             // The app's icon (small PNG) so the computer can show it next to the name.
             String icon = appIcon(sbn.getPackageName());
             if (icon != null) j.put("icon", icon);
@@ -85,6 +132,7 @@ public class NotificationForwarder extends NotificationListenerService {
 
     @Override
     public void onListenerConnected() {
+        active = this;
         if (phoneState == null) {
             phoneState = new android.content.BroadcastReceiver() {
                 @Override
@@ -119,6 +167,7 @@ public class NotificationForwarder extends NotificationListenerService {
 
     @Override
     public void onListenerDisconnected() {
+        if (active == this) active = null;
         guard.removeCallbacks(repair);
         if (phoneState != null) {
             unregisterReceiver(phoneState);
@@ -132,6 +181,157 @@ public class NotificationForwarder extends NotificationListenerService {
         synchronized (lastSent) {
             lastSent.remove(sbn.getKey());
         }
+        synchronized (liveActions) {
+            liveActions.remove(sbn.getKey());
+        }
+        try {
+            JSONObject message = new JSONObject();
+            message.put("type", "notification_removed");
+            message.put("key", sbn.getKey());
+            BluetoothSender.get(this).send(message);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    static void handleRemoteAction(android.content.Context context, JSONObject message) {
+        NotificationForwarder service = active;
+        String key = message.optString("key");
+        String action = message.optString("action");
+        if (service == null || key.isEmpty()) {
+            reportAction(context, key, action, false, "Notification access is unavailable");
+            return;
+        }
+        try {
+            if ("dismiss".equals(action)) {
+                service.cancelNotification(key);
+            } else {
+                RemoteActions actions;
+                synchronized (service.liveActions) {
+                    actions = service.liveActions.get(key);
+                }
+                if (actions == null) throw new IllegalStateException("Notification is no longer available");
+                if ("open".equals(action)) {
+                    if (actions.open == null) throw new IllegalStateException("This notification cannot be opened");
+                    actions.open.send();
+                } else if ("reply".equals(action)) {
+                    if (actions.replyIntent == null || actions.remoteInputs == null) {
+                        throw new IllegalStateException("This notification does not support replies");
+                    }
+                    String text = message.optString("text").trim();
+                    if (text.isEmpty()) throw new IllegalArgumentException("Reply cannot be empty");
+                    Intent fillIn = new Intent();
+                    Bundle results = new Bundle();
+                    for (RemoteInput input : actions.remoteInputs) {
+                        if (!input.isDataOnly()) results.putCharSequence(input.getResultKey(), text);
+                    }
+                    RemoteInput.addResultsToIntent(actions.remoteInputs, fillIn, results);
+                    actions.replyIntent.send(context, 0, fillIn);
+                } else {
+                    throw new IllegalArgumentException("Unknown notification action");
+                }
+            }
+            reportAction(context, key, action, true, null);
+        } catch (PendingIntent.CanceledException | IllegalStateException | IllegalArgumentException e) {
+            reportAction(context, key, action, false, e.getMessage());
+        } catch (SecurityException e) {
+            reportAction(context, key, action, false, "Android denied this notification action");
+            Log.w("PhoneLink", "Notification action denied", e);
+        }
+    }
+
+    static void handleMediaAction(android.content.Context context, String action) {
+        NotificationForwarder service = active;
+        if (service == null) {
+            reportAction(context, "media", action, false, "Notification access is unavailable");
+            return;
+        }
+        try {
+            MediaSessionManager manager = service.getSystemService(MediaSessionManager.class);
+            if (manager == null) throw new IllegalStateException("Phone media controls are unavailable");
+            List<MediaController> sessions = manager.getActiveSessions(
+                    new android.content.ComponentName(service, NotificationForwarder.class));
+            MediaController selected = null;
+            for (MediaController controller : sessions) {
+                if (controller.getPlaybackState() != null) {
+                    selected = controller;
+                    break;
+                }
+            }
+            if (selected == null) throw new IllegalStateException("No active phone media session");
+            MediaController.TransportControls controls = selected.getTransportControls();
+            switch (action) {
+                case "play":
+                    controls.play();
+                    break;
+                case "pause":
+                    controls.pause();
+                    break;
+                case "play_pause": {
+                    int state = selected.getPlaybackState().getState();
+                    if (state == android.media.session.PlaybackState.STATE_PLAYING
+                            || state == android.media.session.PlaybackState.STATE_BUFFERING) {
+                        controls.pause();
+                    } else {
+                        controls.play();
+                    }
+                    break;
+                }
+                case "next":
+                    controls.skipToNext();
+                    break;
+                case "previous":
+                    controls.skipToPrevious();
+                    break;
+                default:
+                    throw new IllegalArgumentException("Unknown media action");
+            }
+            reportAction(context, "media", action, true, null);
+        } catch (SecurityException e) {
+            reportAction(context, "media", action, false, "Allow PhoneLink notification access first");
+            Log.w("PhoneLink", "Couldn't access phone media sessions", e);
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            reportAction(context, "media", action, false, e.getMessage());
+        }
+    }
+
+    static void reportAction(android.content.Context context, String key, String action,
+                             boolean ok, String error) {
+        try {
+            JSONObject result = new JSONObject();
+            result.put("type", "notification_action_result");
+            result.put("key", key);
+            result.put("action", action);
+            result.put("ok", ok);
+            if (error != null) result.put("error", error);
+            BluetoothSender.get(context).sendNow(result);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    private static Notification.Action replyAction(Notification notification) {
+        if (notification.actions == null) return null;
+        for (Notification.Action action : notification.actions) {
+            RemoteInput[] inputs = action.getRemoteInputs();
+            if (action.actionIntent != null && inputs != null) {
+                for (RemoteInput input : inputs) {
+                    if (!input.isDataOnly()) return action;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String verificationCode(String text) {
+        Matcher matcher = CODE_LABEL.matcher(text);
+        if (!matcher.find()) return null;
+        return matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+    }
+
+    private static String webLink(String text) {
+        Matcher matcher = WEB_LINK.matcher(text);
+        if (!matcher.find()) return null;
+        String url = matcher.group().replaceAll("[).,!?;:]+$", "");
+        return url.length() <= 2048 ? url : null;
     }
 
     private String appLabel(StatusBarNotification sbn, Bundle ex) {

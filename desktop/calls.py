@@ -37,12 +37,13 @@ class Calls:
         key, state = msg.get("key"), msg.get("state")
         if not key or state not in ("ringing", "active", "ended"):
             return
+        call_key = (phone, key)
         name = msg.get("name") or "Unknown caller"
         with self.lock:
-            call = self.calls.get(key)
+            call = self.calls.get(call_key)
             if state == "ended":
                 if call:
-                    del self.calls[key]
+                    del self.calls[call_key]
                     self._close(call["id"])
                     self.log(f"Call with {call['name']} ended")
                 if not self.calls and self.paused:
@@ -71,16 +72,22 @@ class Calls:
             if call:
                 self._close(call["id"])
             nid = self._notify(0, summary, body, actions, urgency, state == "ringing")
-            self.calls[key] = {"id": nid, "state": state, "name": name}
+            self.calls[call_key] = {"id": nid, "state": state, "name": name, "phone": phone, "key": key}
             if not call or call["state"] != state:
                 self.log(f"Call: {summary}")
 
     def end_all(self):
         """The phone's link dropped: we won't hear how its calls end, so end them here."""
         with self.lock:
-            keys = list(self.calls)
-        for key in keys:
-            self.on_call({"key": key, "state": "ended"}, "")
+            calls = list(self.calls.values())
+        for call in calls:
+            self.on_call({"key": call["key"], "state": "ended"}, call["phone"])
+
+    def end_phone(self, phone):
+        with self.lock:
+            calls = [call for call in self.calls.values() if call["phone"] == phone]
+        for call in calls:
+            self.on_call({"key": call["key"], "state": "ended"}, phone)
 
     # ------------------------------------------------------- notifications --
     def _notify(self, replaces, summary, body, actions, urgency, ringing):
@@ -111,9 +118,9 @@ class Calls:
         if action not in ("answer", "decline", "hangup"):
             return
         with self.lock:
-            key = next((k for k, c in self.calls.items() if c["id"] == nid), None)
-        if not key:
+            call = next((c for c in self.calls.values() if c["id"] == nid), None)
+        if not call:
             return
         self.log(f"Call: {action} (from the computer)")
-        if not self.send({"type": "call_action", "key": key, "action": action}):
-            self.log("Call: the phone isn't connected")
+        if not self.send({"type": "call_action", "key": call["key"], "action": action}, call["phone"]):
+            self.log(f"Call: {call['phone']} isn't connected")

@@ -12,7 +12,7 @@ Your Android phone's notifications on your Linux PC, over Bluetooth. No internet
 - On the PC: BlueZ, Python 3 with `dbus` and GObject, and `notify-send`. On Ubuntu:
 
   ```sh
-  sudo apt install bluez python3-dbus python3-gi libnotify-bin
+  sudo apt install bluez python3-dbus python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin
   ```
 
   The PhoneLink window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer.
@@ -26,7 +26,7 @@ In Bluetooth settings on both, pair them once. Skip this if they're already pair
 ### 2. Install the receiver on the PC
 
 ```sh
-git clone https://github.com/GITHUB_USER/notify-bridge.git
+git clone https://github.com/Htnameh50959/PhoneLink.git
 cd notify-bridge
 desktop/install.sh
 ```
@@ -76,6 +76,25 @@ Like LocalSend, every file travels on a connection of its own, three at a time, 
 ## Calls on the computer
 
 When the phone rings, the computer shows who's calling with **Answer** and **Decline**, and pauses any music or video playing on it; once you answer, the notification turns into **Hang up**, and playback resumes when the call is over. It works for phone calls and for calling apps like WhatsApp. The conversation itself stays on the phone. Turn it off with **Calls on computer** in the app; allow it to answer and end calls when asked, so the buttons work even when the dialer's notification has none.
+
+## Notification actions and rules
+
+When the phone and computer are connected, desktop notifications can open the original notification on the phone, dismiss it on both devices, and show canned replies or a reply box when the messaging app supports Android's inline-reply action. If a notification contains a web link, the desktop notification can open it in the computer's browser.
+
+In the PhoneLink desktop window, **Notification rules** lets you:
+
+- Allow only selected Android app package names (leave empty to allow all).
+- Suppress notifications containing comma-separated keywords.
+- Set quiet-hour start and end times in `HH:MM` using the computer's local clock; ranges that cross midnight work.
+- Mute desktop notifications for one hour.
+- Edit the comma-separated canned replies shown on actionable notifications.
+- Optionally lock the computer five seconds after its Bluetooth link to the phone drops. This is off by default because a temporary radio interruption can also trigger it.
+
+Settings are stored in `~/.config/phone-notify/settings.json`. Verification codes labelled as an OTP, 2FA, or verification/authentication code are copied to the computer clipboard for 60 seconds. PhoneLink clears the clipboard only if the code is still there, and redacts the detected code in its notification history. Automatic expiry requires `wl-copy` and `wl-paste` on Wayland or `xclip` on X11; if neither is available, PhoneLink logs that the code could not be copied safely.
+
+The desktop's notification history can be searched and filtered by Android app. The **Phone** section also shows battery, charging, and signal status, can ring the phone, controls the active phone media session, and opens an `http`/`https` link on the phone. Active file transfers can be cancelled from the desktop or the phone's Transfers screen.
+
+PhoneLink can keep multiple phones connected; choose a phone in the desktop window before sending files or device commands. Image clipboard sync supports PNG, JPEG, and WebP images up to 1 MB and can be switched off under **Device safety**. Interrupted file uploads resume from the received byte offset while both apps remain running and the active transfer session is still valid. A tray menu is available when the Ayatana AppIndicator extension is installed in the desktop environment.
 
 ## Controlling the computer from the phone
 

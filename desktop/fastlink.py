@@ -20,25 +20,66 @@ the Custom Island extension) talk to the receiver over a Unix socket.
 """
 
 import json
+import base64
+import binascii
+import hashlib
 import os
 import socket
 import subprocess
 import threading
 import time
+import urllib.parse
 
 from filetransfer import API, TransferNode, local_ips, PORT
 from calls import Calls
+from notification_policy import load_settings
 from remote import Remote
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
 IDLE_CLOSE_S = 120
 FIND_TIMEOUT_S = 45
 MAX_CLIPBOARD = 100_000
+MAX_CLIPBOARD_IMAGE = 1_000_000
+IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
 
 
 def control_socket_path():
     run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     return os.path.join(run_dir, "phone-notify.sock")
+
+
+def _clipboard_image_supported():
+    return bool(
+        (os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste") and shutil.which("wl-copy"))
+        or (os.environ.get("DISPLAY") and shutil.which("xclip"))
+    )
+
+
+def _read_clipboard_image():
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+        types = subprocess.run(["wl-paste", "--list-types"], capture_output=True,
+                               check=True, timeout=3).stdout.decode("ascii", "ignore").splitlines()
+        read = lambda mime: ["wl-paste", "--type", mime]
+    elif os.environ.get("DISPLAY") and shutil.which("xclip"):
+        types = subprocess.run(["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"],
+                               capture_output=True, check=True, timeout=3).stdout.decode(
+                                   "ascii", "ignore").splitlines()
+        read = lambda mime: ["xclip", "-selection", "clipboard", "-t", mime, "-o"]
+    else:
+        raise RuntimeError("Image clipboard needs wl-paste or xclip")
+    mime = next((candidate for candidate in IMAGE_MIMES if candidate in types), None)
+    if not mime:
+        return "", b""
+    process = subprocess.Popen(read(mime), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    image = process.stdout.read(MAX_CLIPBOARD_IMAGE + 1)
+    if len(image) > MAX_CLIPBOARD_IMAGE:
+        process.terminate()
+        process.wait(timeout=1)
+        return mime, image
+    _, error = process.communicate(timeout=3)
+    if process.returncode:
+        raise RuntimeError(error.decode("utf-8", "replace")[:200] or "clipboard read failed")
+    return mime, image
 
 
 def helper(cmd):
@@ -79,14 +120,22 @@ class Bridge:
         self.log = log
         self.lock = threading.RLock()
         self.bt = None
+        self.bt_links = {}
+        self.phone_devices = {}
+        self.selected_phone = None
+        self.connection_epoch = 0
         self.phone = {}                    # the phone's transfer identity: fingerprint, port, ips, alias
         self.p2p_up = False
         self.offered_at = 0.0
         self.last_activity = time.time()
         self.sending = 0
+        self.cancel_requested = threading.Event()
         self.remote_clip = ("", 0.0)       # last text from the phone, so it isn't echoed back
+        self.remote_image = None
+        self.phone_status = {}             # battery/charging/signal reported by the phone
         self.node = TransferNode(log=log, notify=self._notify_received,
-                                 is_partner=lambda fp: bool(fp) and fp == self.phone.get("fingerprint"),
+                                 is_partner=lambda fp: bool(fp) and any(
+                                     d.get("fingerprint") == fp for d in self.phone_devices.values()),
                                  on_activity=self._touch)
         self.node.start()
         self.remote = Remote(log=log, send=self._bt_send, touch=self._touch, set_clipboard=set_clipboard)
@@ -95,6 +144,7 @@ class Bridge:
         self.calls = Calls(log=log, send=self._bt_send, remote=self.remote)
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._report_progress, name="progress", daemon=True).start()
+        threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
 
     def _touch(self):
         self.last_activity = time.time()
@@ -102,30 +152,94 @@ class Bridge:
     # ------------------------------------------------------------ bluetooth --
     def bt_attached(self, link):
         with self.lock:
+            self.connection_epoch += 1
             self.bt = link
+            self.bt_links[id(link)] = link
         self.remote.phone_name = link.name
         # Tell the phone who we are and where to find us for file transfers.
         try:
-            link.send({"type": "pc_hello", "fingerprint": self.node.me.fingerprint, "port": self.node.me.port,
+            link.send({"type": "pc_hello", "protocol": 1, "fingerprint": self.node.me.fingerprint, "port": self.node.me.port,
                        "alias": self.node.me.alias, "ips": local_ips()})
         except OSError:
             pass
 
     def bt_detached(self, link):
         with self.lock:
-            if self.bt is not link:
-                return
-            self.bt = None
+            phone_id = getattr(link, "phone_id", None)
+            device_removed = False
+            link_key = phone_id or id(link)
+            if self.bt_links.get(link_key) is link:
+                self.bt_links.pop(link_key, None)
+            if phone_id and self.phone_devices.get(phone_id, {}).get("link") is link:
+                self.phone_devices.pop(phone_id, None)
+                self.phone_status.pop(phone_id, None)
+                device_removed = True
+                if self.selected_phone == phone_id:
+                    self.selected_phone = None
+                if self.phone.get("id") == phone_id:
+                    self.phone = next(reversed(self.phone_devices.values()), {})
+            if self.bt is link:
+                self.bt = next(iter(self.bt_links.values()), None)
+            if not self.bt_links:
+                self.connection_epoch += 1
+                epoch = self.connection_epoch
+            else:
+                epoch = None
+        if phone_id and device_removed:
+            self.calls.end_phone(phone_id)
+        if epoch is None:
+            return
         self.calls.end_all()
+        if load_settings().get("lock_on_disconnect"):
+            threading.Thread(target=self._lock_after_disconnect, args=(epoch,),
+                             name="walk-away-lock", daemon=True).start()
 
-    def on_phone_hello(self, msg):
+    def _lock_after_disconnect(self, epoch):
+        time.sleep(5)
+        with self.lock:
+            if self.bt is not None or self.connection_epoch != epoch:
+                return
+        try:
+            result = subprocess.run(["loginctl", "lock-session"], capture_output=True,
+                                    text=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            self.log(f"Walk-away lock failed: {error}")
+            return
+        if result.returncode:
+            self.log(f"Walk-away lock failed: {result.stderr.strip()[:200]}")
+
+    def on_phone_hello(self, msg, link=None):
         """The phone's hello carries its transfer fingerprint, port and addresses."""
         if msg.get("fingerprint"):
-            self.phone = {"fingerprint": msg["fingerprint"], "port": int(msg.get("port") or PORT),
-                          "ips": msg.get("ips") or [], "alias": msg.get("phone") or "phone"}
+            alias = msg.get("phone") or "phone"
+            address = getattr(link, "address", None) if link is not None else None
+            if address:
+                alias = f"{alias} ({address[-5:].replace(':', '')})"
+            phone_id = str(msg["fingerprint"])
+            device = {"id": phone_id, "fingerprint": phone_id,
+                      "port": int(msg.get("port") or PORT),
+                      "ips": msg.get("ips") or [], "alias": alias, "link": link}
+            with self.lock:
+                self.bt_links.pop(id(link), None)
+                self.phone_devices[phone_id] = device
+                self.phone = device
+                if link is not None:
+                    link.phone_id = phone_id
+                    link.name = alias
+                    self.bt_links[phone_id] = link
+                    self.bt = link
+            return phone_id
+        return None
 
-    def _bt_send(self, obj):
+    def _bt_send(self, obj, phone=None):
         bt = self.bt
+        if phone:
+            with self.lock:
+                device = self.phone_devices.get(str(phone))
+                if device is None:
+                    device = next((d for d in self.phone_devices.values()
+                                   if d.get("alias") == phone), None)
+                bt = self.bt_links.get(device["id"]) if device else None
         if not bt:
             return False
         try:
@@ -134,44 +248,85 @@ class Bridge:
         except OSError:
             return False
 
-    def on_bt_message(self, msg, phone):
+    def on_bt_message(self, msg, phone, link=None):
         t = msg.get("type")
+        phone_id = getattr(link, "phone_id", None)
         if t == "input":
             self.remote.on_input(msg)
         elif t == "remote":
             self.remote.on_command(msg)
         elif t == "call":
-            self.calls.on_call(msg, phone)
+            self.calls.on_call(msg, phone_id or phone)
         elif t == "p2p_request":
             self.log(f"{phone} asks for Wi-Fi Direct ({msg.get('reason', '?')})")
-            threading.Thread(target=self._offer, daemon=True).start()
+            threading.Thread(target=self._offer, args=(phone_id,), daemon=True).start()
         elif t == "clipboard":
             self._clipboard_from_phone(msg.get("text") or "", phone)
+        elif t == "clipboard_image":
+            self._clipboard_image_from_phone(msg, phone)
         elif t == "p2p_failed":
             self.log(f"Phone couldn't join Wi-Fi Direct: {msg.get('error')}")
+        elif t == "phone_status":
+            with self.lock:
+                self.phone_status[phone_id or phone] = {
+                    "phone": phone,
+                    "battery": msg.get("battery"),
+                    "charging": bool(msg.get("charging")),
+                    "signal": msg.get("signal"),
+                    "at": time.time(),
+                }
 
     # ------------------------------------------------------- public actions --
-    def send_files(self, paths):
+    def send_files(self, paths, phone=None):
         files = [os.path.abspath(p) for p in paths if os.path.isfile(p)]
         if not files:
             raise RuntimeError("No files to send")
-        if not self.phone.get("fingerprint"):
-            raise RuntimeError("Your phone hasn't connected yet. Open PhoneLink on the phone.")
-        threading.Thread(target=self._send_files, args=(files,), name="send-files", daemon=True).start()
-        return len(files)
-
-    def _send_files(self, files):
+        target = self._device(phone)
+        if not target:
+            raise RuntimeError("Connect a phone first")
         with self.lock:
+            if self.sending == 0:
+                self.cancel_requested.clear()
             self.sending += 1
         try:
-            peer = self._reach_phone()
+            threading.Thread(target=self._send_files, args=(files, target), name="send-files",
+                             daemon=True).start()
+        except RuntimeError:
+            with self.lock:
+                self.sending -= 1
+            raise
+        return len(files)
+
+    def _device(self, phone=None):
+        with self.lock:
+            if phone:
+                device = self.phone_devices.get(str(phone))
+                if device:
+                    return device
+                return next((d for d in self.phone_devices.values()
+                             if d.get("alias") == phone), None)
+            if self.selected_phone:
+                device = self.phone_devices.get(self.selected_phone)
+                if device:
+                    return device
+            return self.phone
+
+    def select_phone(self, phone):
+        with self.lock:
+            if phone and str(phone) not in self.phone_devices:
+                raise ValueError("That phone isn't connected")
+            self.selected_phone = str(phone) if phone else None
+
+    def _send_files(self, files, device):
+        try:
+            peer = self._reach_phone(device)
             if not peer:
                 self._notify("Files not sent", "Couldn't reach the phone over Wi-Fi or Wi-Fi Direct.")
                 return
             deadline = time.time() + 90
             while True:
                 try:
-                    sent = self.node.send(peer, files)
+                    sent = self.node.send(peer, files, self.cancel_requested.is_set)
                     break
                 except OSError as e:
                     # the phone is busy with (or asking about) another transfer: wait our turn
@@ -188,10 +343,13 @@ class Bridge:
                 self.sending -= 1
             self._touch()
 
-    def _reach_phone(self):
+    def _reach_phone(self, device=None):
         """The phone's transfer server: on the same Wi-Fi if possible, else over Wi-Fi Direct."""
-        fp = self.phone["fingerprint"]
-        addrs = [f"{ip}:{self.phone['port']}" for ip in self.phone.get("ips", [])]
+        device = device or self.phone
+        if not device:
+            return None
+        fp = device["fingerprint"]
+        addrs = [f"{ip}:{device['port']}" for ip in device.get("ips", [])]
         peer = self.node.find(fp, addrs, timeout=0)
         if peer:
             self.log(f"Phone reachable at {peer.ip} (same network)")
@@ -201,28 +359,47 @@ class Bridge:
         if peer:
             return peer
         # No shared network: Wi-Fi Direct. The phone registers with us once it has joined.
-        self._offer()
+        self._offer(device.get("id"))
         return self.node.find(fp, timeout=FIND_TIMEOUT_S)
 
-    def send_clipboard(self, text):
+    def send_clipboard(self, text, phone=None):
         text = (text or "")[:MAX_CLIPBOARD]
         if not text.strip():
             return False
         rtext, rtime = self.remote_clip
         if text == rtext and time.time() - rtime < 15:
             return False  # it just came from the phone: don't bounce it back
-        bt = self.bt
-        if not bt:
-            return False
-        try:
-            bt.send({"type": "clipboard", "text": text})
-            return True
-        except OSError:
-            return False
+        return self._bt_send({"type": "clipboard", "text": text}, phone)
+
+    def send_clipboard_image(self, image, mime, phone=None):
+        if not isinstance(image, bytes) or not image or len(image) > MAX_CLIPBOARD_IMAGE:
+            raise ValueError(f"Image clipboard is limited to {MAX_CLIPBOARD_IMAGE // 1000} KB")
+        if mime not in ("image/png", "image/jpeg", "image/webp"):
+            raise ValueError("Unsupported clipboard image format")
+        device = self._device(phone)
+        if not device:
+            raise RuntimeError("Connect a phone first")
+        return self._bt_send({"type": "clipboard_image", "mime": mime,
+                              "data": base64.b64encode(image).decode("ascii")}, device["id"])
 
     def status(self):
         return {"ok": True, "phone": self.bt.name if self.bt else None, "wifi_direct": self.p2p_up,
-                "transfer_port": self.node.me.port, "transfers": self.node.busy, "progress": self.progress()}
+                "transfer_port": self.node.me.port, "transfers": self.node.busy, "progress": self.progress(),
+                "phone_status": self.phone_status,
+                "phones": [{"id": d["id"], "name": d["alias"],
+                            "status": self.phone_status.get(d["id"], {})}
+                           for d in self.phone_devices.values()]}
+
+    def ring_phone(self, phone=None):
+        if not self._bt_send({"type": "ring"}, phone):
+            raise RuntimeError("Phone is not connected")
+
+    def cancel_transfer(self):
+        self.cancel_requested.set()
+        incoming = self.node.cancel_incoming()
+        remote = self._bt_send({"type": "transfer_cancel"})
+        if not incoming and not remote and not self.sending:
+            raise RuntimeError("No active transfer")
 
     # ------------------------------------------------------------ progress --
     def progress(self):
@@ -262,10 +439,10 @@ class Bridge:
                 pass
 
     # --------------------------------------------------------- Wi-Fi Direct --
-    def _offer(self):
+    def _offer(self, phone=None):
         """Start Wi-Fi Direct and invite the phone over Bluetooth."""
         with self.lock:
-            bt = self.bt
+            bt = self.bt_links.get(str(phone)) if phone else self.bt
             if not bt or time.time() - self.offered_at < 10:
                 return
             self.offered_at = time.time()
@@ -315,6 +492,73 @@ class Bridge:
         self.log(f"Clipboard from {phone} ({len(text)} characters)")
         self.set_clipboard(text)
 
+    def _clipboard_image_from_phone(self, msg, phone):
+        mime = msg.get("mime")
+        encoded = msg.get("data") or ""
+        if mime not in IMAGE_MIMES or not encoded or len(encoded) > MAX_CLIPBOARD_IMAGE * 4 // 3 + 8:
+            self.log(f"Ignoring invalid image clipboard from {phone}")
+            return
+        try:
+            data = base64.b64decode(encoded, validate=True)
+        except (ValueError, binascii.Error) as error:
+            self.log(f"Ignoring invalid image clipboard from {phone}: {error}")
+            return
+        if not data or len(data) > MAX_CLIPBOARD_IMAGE:
+            self.log(f"Ignoring oversized image clipboard from {phone}")
+            return
+        signature = {"image/png": b"\x89PNG\r\n\x1a\n", "image/jpeg": b"\xff\xd8\xff",
+                     "image/webp": b"RIFF"}
+        if not data.startswith(signature[mime]) or (mime == "image/webp" and data[8:12] != b"WEBP"):
+            self.log(f"Ignoring malformed image clipboard from {phone}")
+            return
+        digest = hashlib.sha256(data).hexdigest()
+        self.remote_image = digest
+        try:
+            self.set_image_clipboard(data, mime)
+        except (OSError, RuntimeError) as error:
+            self.log(f"Couldn't set image clipboard from {phone}: {error}")
+
+    def set_image_clipboard(self, data, mime):
+        if not _clipboard_image_supported():
+            raise RuntimeError("Image clipboard needs wl-copy or xclip")
+        if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
+            result = subprocess.run(["wl-copy", "--type", mime], input=data, capture_output=True, timeout=5)
+        else:
+            result = subprocess.run(["xclip", "-selection", "clipboard", "-t", mime, "-i"],
+                                    input=data, capture_output=True, timeout=5)
+        if result.returncode:
+            raise RuntimeError(result.stderr.decode("utf-8", "replace")[:200] or "clipboard command failed")
+
+    def _watch_image_clipboard(self):
+        if not _clipboard_image_supported():
+            return
+        previous = None
+        while True:
+            time.sleep(2)
+            if not load_settings().get("clipboard_image_sync", True):
+                previous = None
+                continue
+            try:
+                mime, image = _read_clipboard_image()
+            except (OSError, subprocess.SubprocessError, RuntimeError):
+                continue
+            if not image:
+                previous = None
+                continue
+            digest = hashlib.sha256(image).hexdigest()
+            if digest == previous:
+                continue
+            previous = digest
+            if digest == self.remote_image:
+                self.remote_image = None
+                continue
+            if len(image) > MAX_CLIPBOARD_IMAGE:
+                self.log(f"Clipboard image exceeds {MAX_CLIPBOARD_IMAGE // 1000} KB; not syncing it")
+                continue
+            device = self._device()
+            if device and self.send_clipboard_image(image, mime, device["id"]):
+                self.log(f"Image clipboard sent to {device['alias']} ({len(image)} bytes)")
+
     # -------------------------------------------------------- notifications --
     def _notify(self, title, body):
         subprocess.Popen(["notify-send", "--app-name", "PhoneLink", "--icon", "phone", title, body],
@@ -362,11 +606,51 @@ class Bridge:
                     req = json.loads(raw)
                     cmd = req.get("cmd")
                     if cmd == "send_files":
-                        resp = {"ok": True, "queued": self.send_files(req.get("paths") or [])}
+                        resp = {"ok": True, "queued": self.send_files(req.get("paths") or [],
+                                                                        req.get("phone"))}
                     elif cmd == "clipboard":
-                        resp = {"ok": True, "sent": self.send_clipboard(req.get("text") or "")}
+                        resp = {"ok": True, "sent": self.send_clipboard(
+                            req.get("text") or "", req.get("phone"))}
                     elif cmd == "phone_screen":
                         self.remote.request_mirror()
+                        resp = {"ok": True}
+                    elif cmd == "ring":
+                        self.ring_phone(req.get("phone"))
+                        resp = {"ok": True}
+                    elif cmd == "notification_action":
+                        action = req.get("action")
+                        if action not in ("open", "dismiss", "reply"):
+                            raise ValueError("Unsupported notification action")
+                        message = {"type": "notification_action", "key": str(req.get("key") or ""),
+                                   "action": action}
+                        if action == "reply":
+                            message["text"] = str(req.get("text") or "")[:2000]
+                        if not message["key"]:
+                            raise ValueError("Notification is no longer available")
+                        if not self._bt_send(message, req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True}
+                    elif cmd == "open_url":
+                        url = str(req.get("url") or "").strip()
+                        parsed = urllib.parse.urlsplit(url)
+                        if (parsed.scheme not in ("http", "https") or not parsed.netloc
+                                or parsed.username or parsed.password):
+                            raise ValueError("Enter a valid http or https link")
+                        if not self._bt_send({"type": "open_url", "url": url}, req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True}
+                    elif cmd == "phone_media":
+                        action = req.get("action")
+                        if action not in ("play_pause", "next", "previous"):
+                            raise ValueError("Unsupported phone media action")
+                        if not self._bt_send({"type": "phone_media", "action": action}, req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True}
+                    elif cmd == "cancel_transfer":
+                        self.cancel_transfer()
+                        resp = {"ok": True}
+                    elif cmd == "select_phone":
+                        self.select_phone(req.get("phone"))
                         resp = {"ok": True}
                     elif cmd == "status":
                         resp = self.status()

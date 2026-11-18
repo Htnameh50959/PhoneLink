@@ -39,15 +39,16 @@ def main():
     p.add_argument("files", nargs="*")
     p.add_argument("--clipboard", metavar="TEXT")
     p.add_argument("--status", action="store_true")
+    p.add_argument("--phone", metavar="ID", help="send to a specific connected phone")
     p.add_argument("--notify", action="store_true", help="report the result as a desktop notification")
     a = p.parse_args()
 
     if a.status:
         resp = ask({"cmd": "status"})
     elif a.clipboard is not None:
-        resp = ask({"cmd": "clipboard", "text": a.clipboard})
+        resp = ask({"cmd": "clipboard", "text": a.clipboard, "phone": a.phone})
     elif a.files:
-        resp = ask({"cmd": "send_files", "paths": [os.path.abspath(f) for f in a.files]})
+        resp = ask({"cmd": "send_files", "paths": [os.path.abspath(f) for f in a.files], "phone": a.phone})
     else:
         p.print_help()
         return 2

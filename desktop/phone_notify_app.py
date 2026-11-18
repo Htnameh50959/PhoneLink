@@ -18,12 +18,14 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+from notification_policy import load_settings, save_settings
+
 APP_ID = "com.notifybridge.PhoneNotify"
 SERVICE = "phone-notify.service"
 DATA_DIR = os.path.expanduser("~/.local/share/phone-notify")
 LOG_PATH = os.path.join(DATA_DIR, "notifications.jsonl")
 STATE_PATH = os.path.join(DATA_DIR, "state.json")
-MAX_ROWS = 50
+MAX_ROWS = 500
 
 CSS = b"""
 .status-dot { border-radius: 999px; min-width: 12px; min-height: 12px; }
@@ -44,7 +46,7 @@ def read_recent():
         with open(LOG_PATH, "rb") as f:
             f.seek(0, os.SEEK_END)
             size = f.tell()
-            f.seek(max(0, size - 256 * 1024))
+            f.seek(max(0, size - 2 * 1024 * 1024))
             lines = f.read().splitlines()
     except OSError:
         return []
@@ -120,6 +122,60 @@ class Window(Adw.ApplicationWindow):
         group.add(how)
         page.append(group)
 
+        # --- notification rules
+        rules = Adw.PreferencesGroup(
+            title="Notification rules",
+            description="Leave allowed apps empty to receive notifications from every app. "
+                        "Quiet hours use your computer's local time.")
+        settings = load_settings()
+        self.allowed_apps = Adw.EntryRow(title="Allowed app package names")
+        self.allowed_apps.set_text(", ".join(settings.get("allowed_apps") or []))
+        self.allowed_apps.connect("changed", self._save_notification_settings)
+        rules.add(self.allowed_apps)
+
+        self.blocked_keywords = Adw.EntryRow(title="Filter keywords")
+        self.blocked_keywords.set_text(", ".join(settings.get("blocked_keywords") or []))
+        self.blocked_keywords.connect("changed", self._save_notification_settings)
+        rules.add(self.blocked_keywords)
+
+        self.quiet_start = Adw.EntryRow(title="Quiet hours start (HH:MM)")
+        self.quiet_start.set_text(settings.get("quiet_start") or "")
+        self.quiet_start.connect("changed", self._save_notification_settings)
+        rules.add(self.quiet_start)
+
+        self.quiet_end = Adw.EntryRow(title="Quiet hours end (HH:MM)")
+        self.quiet_end.set_text(settings.get("quiet_end") or "")
+        self.quiet_end.connect("changed", self._save_notification_settings)
+        rules.add(self.quiet_end)
+
+        self.canned_replies = Adw.EntryRow(title="Canned replies")
+        self.canned_replies.set_text(", ".join(settings.get("canned_replies") or []))
+        self.canned_replies.connect("changed", self._save_notification_settings)
+        rules.add(self.canned_replies)
+
+        security = Adw.PreferencesGroup(title="Device safety")
+        self.lock_on_disconnect = Adw.SwitchRow(
+            title="Lock this PC when the phone disconnects",
+            subtitle="Bluetooth interruptions can also trigger a lock")
+        self.lock_on_disconnect.set_active(bool(settings.get("lock_on_disconnect")))
+        self.lock_on_disconnect.connect("notify::active", self._save_notification_settings)
+        security.add(self.lock_on_disconnect)
+        self.image_clipboard_sync = Adw.SwitchRow(
+            title="Sync image clipboard",
+            subtitle="Copy supported images between this PC and the selected phone")
+        self.image_clipboard_sync.set_active(bool(settings.get("clipboard_image_sync", True)))
+        self.image_clipboard_sync.connect("notify::active", self._save_notification_settings)
+        security.add(self.image_clipboard_sync)
+
+        mute = Adw.ActionRow(title="Temporary mute", subtitle="Stop desktop notifications for one hour")
+        mute_button = Gtk.Button(label="Mute 1 hour", valign=Gtk.Align.CENTER)
+        mute_button.connect("clicked", self._mute_for_one_hour)
+        mute.add_suffix(mute_button)
+        mute.set_activatable_widget(mute_button)
+        rules.add(mute)
+        page.append(rules)
+        page.append(security)
+
         # --- fast transfers (Wi-Fi Direct)
         files = Adw.PreferencesGroup(
             title="Send to phone",
@@ -136,6 +192,9 @@ class Window(Adw.ApplicationWindow):
         self.xfer.add_prefix(self.xfer_icon)
         self.xfer_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, hexpand=True, width_request=140)
         self.xfer.add_suffix(self.xfer_bar)
+        self.xfer_cancel = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER, css_classes=["flat"])
+        self.xfer_cancel.connect("clicked", self._on_cancel_transfer)
+        self.xfer.add_suffix(self.xfer_cancel)
         files.add(self.xfer)
         files.add(send)
         GLib.timeout_add(600, self._poll_transfer)
@@ -146,11 +205,47 @@ class Window(Adw.ApplicationWindow):
         files.add(folder)
         page.append(files)
 
-        # --- the phone's screen in a window
+        # --- the phone's screen and status
         screen = Adw.PreferencesGroup(
-            title="Phone screen",
-            description="Over your Wi-Fi, or Wi-Fi Direct when there isn't one. Click, scroll and type "
-                        "once “PhoneLink: control from computer” is on in the phone's Accessibility settings.")
+            title="Phone",
+            description="Choose a connected phone to see its status and send it actions.")
+        self.phone_target = Gtk.ComboBoxText()
+        self.phone_target.append("", "Most recently connected")
+        self.phone_target.set_active_id("")
+        self._updating_phone_targets = False
+        self.phone_target.connect("changed", self._on_phone_target_changed)
+        target_row = Adw.ActionRow(title="Connected phones")
+        target_row.add_suffix(self.phone_target)
+        screen.add(target_row)
+        self.phone_status_row = Adw.ActionRow(
+            title="Phone status",
+            subtitle="Battery and signal will appear when the phone reports them")
+        self.phone_status_row.add_prefix(Gtk.Image(icon_name="battery-good-symbolic"))
+        screen.add(self.phone_status_row)
+
+        ring = Adw.ActionRow(title="Find my phone", subtitle="Play a sound on the phone, even if it's silent",
+                             activatable=True)
+        ring.add_prefix(Gtk.Image(icon_name="audio-volume-high-symbolic"))
+        ring.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
+        ring.connect("activated", self._on_ring_phone)
+        screen.add(ring)
+
+        media = Adw.ActionRow(title="Phone music", subtitle="Control the active media session")
+        controls = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
+        for label, action in (("Previous", "previous"), ("Play / Pause", "play_pause"), ("Next", "next")):
+            button = Gtk.Button(label=label, css_classes=["flat"])
+            button.connect("clicked", self._on_phone_media, action)
+            controls.append(button)
+        media.add_suffix(controls)
+        screen.add(media)
+
+        link = Adw.EntryRow(title="Open a link on your phone")
+        self.phone_link = link
+        open_link = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
+        open_link.connect("clicked", self._on_open_phone_link)
+        link.add_suffix(open_link)
+        screen.add(link)
+
         show = Adw.ActionRow(title="Show phone screen", subtitle="Your phone asks before it shares",
                              activatable=True)
         show.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
@@ -165,6 +260,16 @@ class Window(Adw.ApplicationWindow):
                            valign=Gtk.Align.CENTER, css_classes=["flat"])
         clear.connect("clicked", self._on_clear)
         self.recent.set_header_suffix(clear)
+        self.history_search = Adw.EntryRow(title="Search notification history")
+        self.history_search.connect("changed", self._render_history)
+        self.recent.add(self.history_search)
+        self.history_app_filter = Gtk.ComboBoxText()
+        self.history_app_filter.connect("changed", self._render_history)
+        app_filter = Adw.ActionRow(title="Filter by application")
+        app_filter.add_suffix(self.history_app_filter)
+        self.recent.add(app_filter)
+        self._recent_items = []
+        self._updating_app_filter = False
         self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
         self.recent.add(self.list)
         page.append(self.recent)
@@ -224,9 +329,35 @@ class Window(Adw.ApplicationWindow):
         if sig == self._log_sig:
             return
         self._log_sig = sig
+        self._recent_items = read_recent()
+        selected = self.history_app_filter.get_active_id() or ""
+        packages = {}
+        for item in self._recent_items:
+            package = item.get("package") or ""
+            if package:
+                packages[package] = item.get("app") or package
+        self._updating_app_filter = True
+        self.history_app_filter.remove_all()
+        self.history_app_filter.append("", "All apps")
+        for package, label in sorted(packages.items(), key=lambda entry: entry[1].casefold()):
+            self.history_app_filter.append(package, label)
+        self.history_app_filter.set_active_id(selected if selected in packages else "")
+        self._updating_app_filter = False
+        self._render_history()
 
+    def _render_history(self, *_args):
+        if self._updating_app_filter:
+            return
         self.list.remove_all()
-        items = read_recent()
+        items = self._recent_items
+        query = self.history_search.get_text().strip().casefold()
+        app = self.history_app_filter.get_active_id() or ""
+        if app:
+            items = [item for item in items if item.get("package") == app]
+        if query:
+            items = [item for item in items if query in " ".join(
+                str(item.get(field) or "") for field in ("app", "package", "title", "text", "phone")
+            ).casefold()]
         if not items:
             row = Adw.ActionRow(title="Nothing received yet",
                                 subtitle="Tap “Send test” in the phone app to try it")
@@ -237,14 +368,98 @@ class Window(Adw.ApplicationWindow):
             app = n.get("app") or n.get("package") or "Phone"
             title = n.get("title") or app
             text = n.get("text") or ""
+            device = n.get("device") or n.get("phone") or ""
+            details = " · ".join(part for part in (device, app, text) if part)
             row = Adw.ActionRow(title=GLib.markup_escape_text(title),
-                                subtitle=GLib.markup_escape_text(f"{app} · {text}" if text else app),
+                                subtitle=GLib.markup_escape_text(details),
                                 subtitle_lines=2)
             row.add_prefix(Adw.Avatar(size=36, text=app, show_initials=True))
             row.add_suffix(Gtk.Label(label=when(n.get("received")), css_classes=["dim-label", "caption"]))
+            if n.get("key"):
+                actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
+                if n.get("canOpen"):
+                    open_button = Gtk.Button(label="Open", css_classes=["flat"])
+                    open_button.connect("clicked", self._notification_action_clicked, n, "open")
+                    actions.append(open_button)
+                if n.get("canReply"):
+                    reply_button = Gtk.Button(label="Reply", css_classes=["flat"])
+                    reply_button.connect("clicked", self._reply_to_notification, n)
+                    actions.append(reply_button)
+                dismiss_button = Gtk.Button(label="Dismiss", css_classes=["flat"])
+                dismiss_button.connect("clicked", self._notification_action_clicked, n, "dismiss")
+                actions.append(dismiss_button)
+                row.add_suffix(actions)
             self.list.append(row)
 
     # ------------------------------------------------------------ actions --
+    def _save_notification_settings(self, *_args):
+        settings = load_settings()
+        settings["allowed_apps"] = self._split_setting(self.allowed_apps.get_text())
+        settings["blocked_keywords"] = self._split_setting(self.blocked_keywords.get_text())
+        settings["quiet_start"] = self.quiet_start.get_text().strip()
+        settings["quiet_end"] = self.quiet_end.get_text().strip()
+        settings["canned_replies"] = self._split_setting(self.canned_replies.get_text())[:5]
+        settings["lock_on_disconnect"] = self.lock_on_disconnect.get_active()
+        settings["clipboard_image_sync"] = self.image_clipboard_sync.get_active()
+        try:
+            save_settings(settings)
+        except OSError as error:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't save notification settings: {error}"))
+
+    @staticmethod
+    def _split_setting(value):
+        return [item.strip() for item in value.split(",") if item.strip()]
+
+    def _mute_for_one_hour(self, _button):
+        settings = load_settings()
+        settings["mute_until"] = datetime.datetime.now().timestamp() + 3600
+        try:
+            save_settings(settings)
+        except OSError as error:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't mute notifications: {error}"))
+            return
+        self.toasts.add_toast(Adw.Toast(title="Notifications muted for one hour"))
+
+    def _notification_action_clicked(self, _button, notification, action):
+        response = self._send_notification_action(notification, action)
+        if not response.get("ok"):
+            self.toasts.add_toast(Adw.Toast(title=response.get("error") or "Couldn't reach the phone"))
+
+    def _reply_to_notification(self, _button, notification):
+        dialog = Gtk.Dialog(title="Reply", transient_for=self, modal=True)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dialog.add_button("Send", Gtk.ResponseType.ACCEPT)
+        entry = Gtk.Entry(placeholder_text="Write a reply", activates_default=True)
+        dialog.set_default_response(Gtk.ResponseType.ACCEPT)
+        dialog.get_content_area().append(entry)
+
+        def respond(window, result):
+            if result == Gtk.ResponseType.ACCEPT:
+                text = entry.get_text().strip()
+                if text:
+                    response = self._send_notification_action(notification, "reply", text)
+                    message = "Reply sent" if response.get("ok") else response.get("error") or "Couldn't send reply"
+                    self.toasts.add_toast(Adw.Toast(title=message))
+            window.destroy()
+
+        dialog.connect("response", respond)
+        dialog.present()
+
+    @staticmethod
+    def _send_notification_action(notification, action, text=""):
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(3)
+            s.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+                                   "phone-notify.sock"))
+            with s:
+                s.sendall((json.dumps({"cmd": "notification_action", "phone": notification.get("phone_id"),
+                                       "key": notification.get("key"),
+                                       "action": action, "text": text}) + "\n").encode())
+                return json.loads(s.makefile("rb").readline() or b"{}")
+        except (OSError, ValueError):
+            return {"ok": False, "error": "The receiver isn't running"}
+
     def _on_toggle(self, row, _pspec):
         if self._updating:
             return
@@ -260,8 +475,8 @@ class Window(Adw.ApplicationWindow):
         self.refresh()
 
     def _poll_transfer(self):
-        """Show the transfer the receiver is running (asks it over its control socket)."""
-        p = None
+        """Show transfer progress and phone status (from the receiver's control socket)."""
+        resp = None
         try:
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             s.settimeout(0.3)
@@ -269,10 +484,12 @@ class Window(Adw.ApplicationWindow):
                                    "phone-notify.sock"))
             with s:
                 s.sendall(b'{"cmd": "status"}\n')
-                p = json.loads(s.makefile("rb").readline() or b"{}").get("progress")
+                resp = json.loads(s.makefile("rb").readline() or b"{}")
         except (OSError, ValueError):
-            p = None
+            resp = None
+        p = (resp or {}).get("progress")
         self.xfer.set_visible(bool(p))
+        self.xfer_cancel.set_visible(bool(p) and not p.get("finished"))
         if p:
             sending = p["direction"] == "send"
             frac = p["done"] / p["total"] if p["total"] else 0
@@ -291,7 +508,85 @@ class Window(Adw.ApplicationWindow):
                 self.xfer.set_subtitle(f"{int(frac * 100)}% · {p['speed']}{eta}")
                 self.xfer_icon.set_from_icon_name("go-up-symbolic" if sending else "go-down-symbolic")
                 self.xfer_bar.set_fraction(frac)
+        self._update_phone_status((resp or {}).get("phone_status") or {})
+        self._update_phone_targets((resp or {}).get("phones") or [])
         return True
+
+    def _selected_phone(self):
+        return self.phone_target.get_active_id() or None
+
+    def _update_phone_targets(self, phones):
+        selected = self.phone_target.get_active_id() or ""
+        self._updating_phone_targets = True
+        self.phone_target.remove_all()
+        self.phone_target.append("", "Most recently connected")
+        for phone in phones:
+            self.phone_target.append(str(phone.get("id")), str(phone.get("name") or phone.get("id")))
+        if selected and any(str(phone.get("id")) == selected for phone in phones):
+            self.phone_target.set_active_id(selected)
+        else:
+            self.phone_target.set_active_id("")
+        self._updating_phone_targets = False
+        current = next((phone for phone in phones if str(phone.get("id")) == self._selected_phone()), None)
+        if current:
+            self._update_phone_status(current.get("status") or {})
+
+    def _on_phone_target_changed(self, *_args):
+        if self._updating_phone_targets:
+            return
+        response = self._control_request({"cmd": "select_phone", "phone": self._selected_phone()})
+        if not response.get("ok"):
+            self.toasts.add_toast(Adw.Toast(title=response.get("error") or "Couldn't select phone"))
+
+    def _update_phone_status(self, st):
+        batt = st.get("battery")
+        if batt is None:
+            self.phone_status_row.set_subtitle("Battery and signal will appear when the phone reports them")
+            return
+        parts = [f"Battery {int(batt)}%{' (charging)' if st.get('charging') else ''}"]
+        sig = st.get("signal")
+        if sig not in (None, ""):
+            parts.append(f"Signal {sig}")
+        self.phone_status_row.set_subtitle(" · ".join(parts))
+
+    def _on_ring_phone(self, _row):
+        resp = self._control_request({"cmd": "ring", "phone": self._selected_phone()})
+        msg = "Ringing your phone…" if resp.get("ok") else resp.get("error") or "Couldn't ring the phone"
+        self.toasts.add_toast(Adw.Toast(title=msg, timeout=5))
+
+    def _on_phone_media(self, _button, action):
+        response = self._control_request({"cmd": "phone_media", "action": action,
+                                          "phone": self._selected_phone()})
+        message = "Phone media command sent" if response.get("ok") \
+            else response.get("error") or "Couldn't control phone media"
+        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
+
+    def _on_open_phone_link(self, _widget, *_args):
+        url = self.phone_link.get_text().strip()
+        response = self._control_request({"cmd": "open_url", "url": url,
+                                          "phone": self._selected_phone()})
+        message = "Opening link on your phone" if response.get("ok") \
+            else response.get("error") or "Couldn't open link"
+        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
+
+    def _on_cancel_transfer(self, _button):
+        response = self._control_request({"cmd": "cancel_transfer"})
+        message = "Transfer cancelled" if response.get("ok") \
+            else response.get("error") or "Couldn't cancel transfer"
+        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
+
+    @staticmethod
+    def _control_request(request):
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(3)
+            s.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
+                                   "phone-notify.sock"))
+            with s:
+                s.sendall((json.dumps(request) + "\n").encode())
+                return json.loads(s.makefile("rb").readline() or b"{}")
+        except (OSError, ValueError):
+            return {"ok": False, "error": "The receiver isn't running"}
 
     def _on_phone_screen(self, _row):
         """Ask the receiver to ask the phone; the window opens when the phone starts sharing."""
@@ -327,7 +622,11 @@ class Window(Adw.ApplicationWindow):
         if not paths:
             return
         sender = os.path.join(os.path.dirname(os.path.realpath(__file__)), "phone_send.py")
-        r = subprocess.run([sys.executable, sender, *paths], capture_output=True, text=True)
+        phone = self._selected_phone()
+        command = [sys.executable, sender]
+        if phone:
+            command.extend(["--phone", phone])
+        r = subprocess.run(command + paths, capture_output=True, text=True)
         try:
             resp = json.loads(r.stdout)
         except ValueError:
@@ -342,8 +641,9 @@ class Window(Adw.ApplicationWindow):
     def _on_clear(self, _btn):
         try:
             open(LOG_PATH, "w").close()
-        except OSError:
-            pass
+        except OSError as error:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't clear history: {error}"))
+            return
         self._log_sig = None
         self._refresh_list()
         self.toasts.add_toast(Adw.Toast(title="History cleared"))

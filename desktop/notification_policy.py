@@ -1,0 +1,111 @@
+"""Local notification filtering and delivery preferences."""
+
+import datetime
+import copy
+import json
+import logging
+import os
+import tempfile
+
+SETTINGS_PATH = os.path.expanduser("~/.config/phone-notify/settings.json")
+DEFAULTS = {
+    "allowed_apps": [],
+    "blocked_apps": [],
+    "blocked_keywords": [],
+    "quiet_start": "",
+    "quiet_end": "",
+    "mute_until": 0,
+    "lock_on_disconnect": False,
+    "clipboard_image_sync": True,
+    "canned_replies": ["On my way", "I'll call you later", "Thanks!"],
+}
+
+
+def load_settings(path=SETTINGS_PATH):
+    settings = copy.deepcopy(DEFAULTS)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return settings
+    except (OSError, ValueError) as error:
+        logging.warning("Couldn't read PhoneLink notification settings at %s: %s", path, error)
+        return settings
+    if not isinstance(data, dict):
+        logging.warning("Ignoring invalid PhoneLink notification settings at %s", path)
+        return settings
+    for key in DEFAULTS:
+        if key in data:
+            settings[key] = data[key]
+    return settings
+
+
+def save_settings(settings, path=SETTINGS_PATH):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix=".settings-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump({key: settings.get(key, value) for key, value in DEFAULTS.items()},
+                      f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        os.replace(temp_path, path)
+    finally:
+        try:
+            os.unlink(temp_path)
+        except FileNotFoundError:
+            pass
+
+
+def _minutes(value):
+    try:
+        hour, minute = value.split(":", 1)
+        hour, minute = int(hour), int(minute)
+    except (AttributeError, ValueError):
+        return None
+    if not 0 <= hour <= 23 or not 0 <= minute <= 59:
+        return None
+    return hour * 60 + minute
+
+
+def should_forward(note, settings=None, now=None):
+    """Return whether a notification should be shown on the desktop."""
+    settings = load_settings() if settings is None else settings
+    now = now or datetime.datetime.now()
+    try:
+        mute_until = float(settings.get("mute_until") or 0)
+    except (TypeError, ValueError):
+        logging.warning("Ignoring invalid PhoneLink mute expiration")
+        mute_until = 0
+    if now.timestamp() < mute_until:
+        return False
+
+    package = str(note.get("package") or "")
+    allowed = settings.get("allowed_apps") or []
+    if not isinstance(allowed, list):
+        logging.warning("Ignoring invalid PhoneLink allowed-app setting")
+        allowed = []
+    if allowed and package not in allowed:
+        return False
+    blocked = settings.get("blocked_apps") or []
+    if not isinstance(blocked, list):
+        logging.warning("Ignoring invalid PhoneLink blocked-app setting")
+        blocked = []
+    if package in blocked:
+        return False
+
+    body = f"{note.get('title') or ''}\n{note.get('text') or ''}".casefold()
+    keywords = settings.get("blocked_keywords") or []
+    if not isinstance(keywords, list):
+        logging.warning("Ignoring invalid PhoneLink keyword setting")
+        keywords = []
+    if any(str(word).strip().casefold() in body for word in keywords if str(word).strip()):
+        return False
+
+    start = _minutes(settings.get("quiet_start"))
+    end = _minutes(settings.get("quiet_end"))
+    if start is not None and end is not None and start != end:
+        current = now.hour * 60 + now.minute
+        quiet = start <= current < end if start < end else current >= start or current < end
+        if quiet:
+            return False
+    return True

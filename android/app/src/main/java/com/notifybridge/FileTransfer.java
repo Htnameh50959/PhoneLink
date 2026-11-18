@@ -6,6 +6,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 
@@ -14,10 +15,12 @@ import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
@@ -122,6 +125,8 @@ final class FileTransfer {
         String token;
         String sha256; // what the sender says the file hashes to, or null
         FastLink.Transfer transfer;
+        File partial;
+        long size;
         volatile boolean done;
     }
 
@@ -230,6 +235,8 @@ final class FileTransfer {
 
             if (method.equals("GET") && path.equals(API + "/info")) {
                 reply(out, 200, info(false));
+            } else if (method.equals("GET") && path.equals(API + "/offset")) {
+                offset(out, ip, query);
             } else if (method.equals("POST") && path.equals(API + "/register")) {
                 JSONObject body = new JSONObject(readBody(in, length));
                 if (isPartner(body.optString("fingerprint"))) seenPc(ip, body.optInt("port", PORT));
@@ -265,7 +272,12 @@ final class FileTransfer {
             return;
         }
         Session old = session;
-        if (old != null && !old.cancelled && SystemClock.elapsedRealtime() - old.last < 90_000) {
+        boolean oldBusy = false;
+        if (old != null) {
+            for (In pending : old.files.values()) oldBusy |= !pending.done;
+        }
+        if (old != null && !old.cancelled && oldBusy
+                && SystemClock.elapsedRealtime() - old.last < 90_000) {
             reply(out, 409, msg("Busy with another transfer"));
             return;
         }
@@ -277,12 +289,22 @@ final class FileTransfer {
             JSONObject f = files.getJSONObject(id);
             In inFile = new In();
             inFile.token = randomHex(16);
+            inFile.size = f.optLong("size", -1);
+            if (inFile.size < 0) {
+                reply(out, 400, msg("Invalid file size"));
+                return;
+            }
             String sha = f.optString("sha256", "");
             if (sha.matches("[0-9a-fA-F]{64}")) inFile.sha256 = sha.toLowerCase(java.util.Locale.ROOT);
             String name = safeName(f.optString("fileName", "file"));
             String mime = f.optString("fileType", "");
             if (mime.isEmpty()) mime = FastLink.guessMime(name);
             inFile.transfer = FastLink.get(ctx).track(name, mime, f.optLong("size"), false);
+            File dir = new File(ctx.getCacheDir(), "phonelink-transfers");
+            if (!dir.exists() && !dir.mkdirs()) throw new IOException("Couldn't create transfer cache");
+            inFile.partial = new File(dir, s.id + "-" + id + ".part");
+            try (OutputStream ignored = new java.io.FileOutputStream(inFile.partial, false)) {
+            }
             s.files.put(id, inFile);
             tokens.put(id, inFile.token);
         }
@@ -292,6 +314,7 @@ final class FileTransfer {
         String from = info.optString("alias", "Your computer");
         if (!FastLink.get(ctx).askToReceive(from, offered)) {
             if (session == s) session = null;
+            for (In file : s.files.values()) file.partial.delete();
             reply(out, 403, msg("Declined"));
             return;
         }
@@ -320,58 +343,121 @@ final class FileTransfer {
             return;
         }
         FastLink.Transfer t = f.transfer;
-        ContentResolver cr = ctx.getContentResolver();
-        Uri uri = null;
-        t.state = FastLink.Transfer.State.ACTIVE;
-        t.startedAt = SystemClock.elapsedRealtime();
-        boolean ok = false;
-        String error = "transfer failed";
-        MessageDigest sha = f.sha256 != null ? newSha256() : null;
+        long offset;
         try {
-            if (Build.VERSION.SDK_INT < 29) throw new IOException("needs Android 10");
-            ContentValues v = new ContentValues();
-            v.put(MediaStore.MediaColumns.DISPLAY_NAME, t.name);
-            v.put(MediaStore.MediaColumns.MIME_TYPE, t.mime);
-            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/PhoneLink");
-            v.put(MediaStore.MediaColumns.IS_PENDING, 1);
-            uri = cr.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-            if (uri == null) throw new IOException("can't save to Downloads");
-            try (OutputStream file = cr.openOutputStream(uri)) {
-                if (file == null) throw new IOException("can't save to Downloads");
+            offset = Long.parseLong(q.getOrDefault("offset", "0"));
+        } catch (NumberFormatException e) {
+            reply(out, 400, msg("Invalid upload offset"));
+            return;
+        }
+        if (offset < 0 || offset > f.size || length != f.size - offset || f.partial.length() != offset) {
+            reply(out, 409, msg("Upload offset does not match partial file"));
+            return;
+        }
+        t.state = FastLink.Transfer.State.ACTIVE;
+        t.done = offset;
+        t.startedAt = SystemClock.elapsedRealtime();
+        long remaining = length;
+        try {
+            try (RandomAccessFile file = new RandomAccessFile(f.partial, "rw")) {
+                file.seek(offset);
                 byte[] buf = new byte[BUF];
-                long left = length;
-                while (left > 0) {
+                while (remaining > 0) {
                     if (s.cancelled || t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled");
-                    int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                    int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
                     if (n < 0) throw new IOException("connection lost mid-file");
                     file.write(buf, 0, n);
-                    if (sha != null) sha.update(buf, 0, n);
-                    left -= n;
+                    remaining -= n;
                     t.done += n;
                     s.last = SystemClock.elapsedRealtime();
                     FastLink.get(ctx).moved(n);
                 }
             }
-            if (sha != null && !hex(sha.digest()).equals(f.sha256)) {
-                error = "arrived damaged (checksum mismatch)";
-                reply(out, 422, msg("Checksum mismatch"));
-                return; // the half-written file is deleted below
+        } catch (IOException e) {
+            if (s.cancelled || t.state == FastLink.Transfer.State.CANCELED) {
+                f.partial.delete();
+                f.done = true;
+                FastLink.get(ctx).finished(t, false, "cancelled");
+            } else {
+                t.state = FastLink.Transfer.State.WAITING;
             }
-            ContentValues done = new ContentValues();
-            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-            cr.update(uri, done, null, null);
-            t.savedAs = uri;
-            ok = true;
-            reply(out, 200, null);
-        } finally {
-            if (!ok && uri != null) cr.delete(uri, null, null);
-            FastLink.get(ctx).finished(t, ok, ok ? null : error);
-            if (ok) FastLink.get(ctx).received(t);
-            f.done = true;
-            boolean all = true;
-            for (In x : s.files.values()) all &= x.done;
-            if (all && session == s) session = null;
+            throw e;
         }
+        if (f.partial.length() != f.size) {
+            t.state = FastLink.Transfer.State.WAITING;
+            reply(out, 409, msg("Upload ended before all bytes arrived"));
+            return;
+        }
+        if (f.sha256 != null) {
+            MessageDigest sha = newSha256();
+            try (InputStream source = new FileInputStream(f.partial)) {
+                byte[] buf = new byte[BUF];
+                for (int n; (n = source.read(buf)) > 0; ) sha.update(buf, 0, n);
+            }
+            if (!hex(sha.digest()).equals(f.sha256)) {
+                f.partial.delete();
+                t.done = 0;
+                t.state = FastLink.Transfer.State.WAITING;
+                reply(out, 422, msg("Checksum mismatch"));
+                return;
+            }
+        }
+        Uri uri = savePartial(f, t);
+        t.savedAs = uri;
+        t.done = t.size;
+        FastLink.get(ctx).finished(t, true, null);
+        FastLink.get(ctx).received(t);
+        f.done = true;
+        f.partial.delete();
+        reply(out, 200, null);
+    }
+
+    private Uri savePartial(In file, FastLink.Transfer transfer) throws IOException {
+        if (Build.VERSION.SDK_INT < 29) throw new IOException("needs Android 10");
+        ContentResolver resolver = ctx.getContentResolver();
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, transfer.name);
+        values.put(MediaStore.MediaColumns.MIME_TYPE, transfer.mime);
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/PhoneLink");
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+        Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+        if (uri == null) throw new IOException("can't save to Downloads");
+        boolean published = false;
+        try {
+            try (InputStream source = new FileInputStream(file.partial);
+                 OutputStream target = resolver.openOutputStream(uri)) {
+                if (target == null) throw new IOException("can't save to Downloads");
+                byte[] buf = new byte[BUF];
+                for (int n; (n = source.read(buf)) > 0; ) target.write(buf, 0, n);
+            }
+            ContentValues ready = new ContentValues();
+            ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (resolver.update(uri, ready, null, null) <= 0) {
+                throw new IOException("Couldn't publish transferred file");
+            }
+            published = true;
+            return uri;
+        } finally {
+            if (!published) resolver.delete(uri, null, null);
+        }
+    }
+
+    private void offset(OutputStream out, String ip, Map<String, String> q) throws IOException {
+        Session s = session;
+        String sid = q.get("sessionId"), fid = q.get("fileId"), token = q.get("token");
+        In f = s != null && s.id.equals(sid) ? s.files.get(fid) : null;
+        if (s == null || s.cancelled || f == null || !f.token.equals(token) || !s.ip.equals(ip)) {
+            reply(out, 403, msg("Invalid token or IP address"));
+            return;
+        }
+        JSONObject response = new JSONObject();
+        try {
+            response.put("offset", f.done ? f.size : f.partial.length());
+            response.put("done", f.done);
+        } catch (JSONException e) {
+            throw new IOException("Couldn't report transfer progress", e);
+        }
+        reply(out, 200, response);
     }
 
     private void cancelIncoming(String sid) {
@@ -380,6 +466,7 @@ final class FileTransfer {
         s.cancelled = true;
         session = null;
         for (In f : s.files.values()) {
+            f.partial.delete();
             if (!f.transfer.finished()) FastLink.get(ctx).finished(f.transfer, false, "cancelled by the computer");
         }
     }
@@ -390,6 +477,7 @@ final class FileTransfer {
         if (s != null) {
             s.cancelled = true;
             session = null;
+            for (In file : s.files.values()) file.partial.delete();
         }
     }
 
@@ -550,43 +638,93 @@ final class FileTransfer {
             closeQuietly(f.pfd);
             return;
         }
-        HttpURLConnection c = null;
+        IOException lastError = null;
         try {
-            URL url = new URL(pc.base() + "/upload?sessionId=" + sid + "&fileId=" + id + "&token=" + token);
-            c = (HttpURLConnection) url.openConnection();
-            t.connection = c;
-            c.setRequestMethod("POST");
-            c.setDoOutput(true);
-            c.setConnectTimeout(5000);
-            c.setReadTimeout(60_000);
-            c.setFixedLengthStreamingMode(f.size);
-            c.setRequestProperty("Content-Type", "application/octet-stream");
-            t.state = FastLink.Transfer.State.ACTIVE;
-            t.startedAt = SystemClock.elapsedRealtime();
-            byte[] buf = new byte[BUF];
-            try (OutputStream o = c.getOutputStream();
-                 InputStream in = new FileInputStream(f.pfd.getFileDescriptor())) {
-                long left = f.size;
-                while (left > 0) {
-                    if (t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled");
-                    int n = in.read(buf, 0, (int) Math.min(buf.length, left));
-                    if (n < 0) throw new IOException("file ended early");
-                    o.write(buf, 0, n);
-                    left -= n;
-                    t.done += n;
-                    FastLink.get(ctx).moved(n);
+            for (int attempt = 0; attempt < 5; attempt++) {
+                if (t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled");
+                HttpURLConnection c = null;
+                try {
+                    JSONObject state = getUploadOffset(pc, sid, id, token);
+                    if (state.optBoolean("done")) {
+                        FastLink.get(ctx).finished(t, true, null);
+                        return;
+                    }
+                    long offset = state.optLong("offset", -1);
+                    if (offset < 0 || offset > f.size) throw new IOException("computer reported an invalid offset");
+                    URL url = new URL(pc.base() + "/upload?sessionId=" + sid + "&fileId=" + id + "&token=" + token
+                            + "&offset=" + offset);
+                    c = (HttpURLConnection) url.openConnection();
+                    t.connection = c;
+                    c.setRequestMethod("POST");
+                    c.setDoOutput(true);
+                    c.setConnectTimeout(5000);
+                    c.setReadTimeout(60_000);
+                    c.setFixedLengthStreamingMode(f.size - offset);
+                    c.setRequestProperty("Content-Type", "application/octet-stream");
+                    t.state = FastLink.Transfer.State.ACTIVE;
+                    t.startedAt = SystemClock.elapsedRealtime();
+                    t.done = offset;
+                    byte[] buf = new byte[BUF];
+                    try (ParcelFileDescriptor duplicate = ParcelFileDescriptor.dup(f.pfd.getFileDescriptor());
+                         FileInputStream in = new FileInputStream(duplicate.getFileDescriptor());
+                         OutputStream out = c.getOutputStream()) {
+                        in.getChannel().position(offset);
+                        long position = offset;
+                        while (position < f.size) {
+                            if (t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled");
+                            long remaining = f.size - position;
+                            int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
+                            if (n < 0) throw new IOException("file ended early");
+                            out.write(buf, 0, n);
+                            position += n;
+                            t.done += n;
+                            FastLink.get(ctx).moved(n);
+                        }
+                    }
+                    int code = c.getResponseCode();
+                    if (code == 422) throw new IOException("damaged on the way (checksum mismatch)");
+                    if (code >= 300) throw new IOException("the computer answered " + code);
+                    FastLink.get(ctx).finished(t, true, null);
+                    return;
+                } catch (IOException e) {
+                    lastError = e;
+                    if (attempt < 4) {
+                        try {
+                            Thread.sleep(Math.min(1000L << attempt, 8000));
+                        } catch (InterruptedException interrupted) {
+                            Thread.currentThread().interrupt();
+                            throw new IOException("transfer interrupted", interrupted);
+                        }
+                    }
+                } finally {
+                    t.connection = null;
+                    if (c != null) c.disconnect();
                 }
             }
-            int code = c.getResponseCode();
-            if (code == 422) throw new IOException("damaged on the way (checksum mismatch)");
-            if (code >= 300) throw new IOException("the computer answered " + code);
-            FastLink.get(ctx).finished(t, true, null);
+            throw lastError != null ? lastError : new IOException("transfer failed");
         } catch (IOException e) {
             FastLink.get(ctx).finished(t, false, e.getMessage());
         } finally {
-            t.connection = null;
-            if (c != null) c.disconnect();
             closeQuietly(f.pfd);
+        }
+    }
+
+    private JSONObject getUploadOffset(Peer pc, String sid, String id, String token) throws IOException {
+        String query = "sessionId=" + sid + "&fileId=" + id + "&token=" + token;
+        HttpURLConnection connection = null;
+        try {
+            connection = (HttpURLConnection) new URL(pc.base() + "/offset?" + query).openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(5000);
+            int code = connection.getResponseCode();
+            if (code >= 300) throw new IOException("computer answered " + code + " when checking transfer offset");
+            try {
+                return new JSONObject(readAll(connection.getInputStream()));
+            } catch (JSONException e) {
+                throw new IOException("computer returned invalid transfer progress", e);
+            }
+        } finally {
+            if (connection != null) connection.disconnect();
         }
     }
 

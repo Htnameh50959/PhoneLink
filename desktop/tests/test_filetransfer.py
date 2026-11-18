@@ -1,6 +1,8 @@
+import json
 import os
+import threading
 
-from filetransfer import safe_name, unique_path
+from filetransfer import Session, TransferNode, safe_name, unique_path
 
 
 def test_safe_name_strips_directory_traversal():
@@ -34,3 +36,67 @@ def test_unique_path_avoids_existing_file_and_part(tmp_path):
     (tmp_path / "note.txt").write_text("x")
     (tmp_path / "note (1).txt.part").write_text("x")
     assert unique_path(str(tmp_path), "note.txt") == os.path.join(str(tmp_path), "note (2).txt")
+
+
+def test_cancel_incoming_discards_partial_files(tmp_path):
+    final = tmp_path / "incoming.bin"
+    partial = tmp_path / "incoming.bin.part"
+    partial.write_bytes(b"partial")
+    session = Session("session", "phone", {"file": {"path": str(final), "done": False}}, {})
+    node = TransferNode.__new__(TransferNode)
+    node.lock = threading.Lock()
+    node.session = session
+    node.progress = {"finished": False}
+    node.log = lambda _message: None
+
+    assert node.cancel_incoming()
+    assert session.cancelled
+    assert not partial.exists()
+    assert node.progress["finished"] and node.progress["failed"]
+    assert not node.cancel_incoming()
+
+
+def test_upload_offset_only_exposes_valid_partner_session(tmp_path):
+    part = tmp_path / "document.pdf.part"
+    part.write_bytes(b"partial")
+    session = Session("sid", "192.0.2.10", {
+        "fid": {"token": "token", "path": str(tmp_path / "document.pdf"),
+                "size": 20, "done": False}
+    }, {})
+    node = TransferNode.__new__(TransferNode)
+    node.lock = threading.Lock()
+    node.session = session
+
+    class Handler:
+        client_address = ("192.0.2.10", 1234)
+
+        def send_response(self, code):
+            self.code = code
+
+        def send_header(self, *_args):
+            pass
+
+        def end_headers(self):
+            pass
+
+        class Writer:
+            data = b""
+
+            def write(self, data):
+                self.data = data
+
+        wfile = Writer()
+
+    handler = Handler()
+    node._offset(handler, "192.0.2.10", {
+        "sessionId": "sid", "fileId": "fid", "token": "token"
+    })
+
+    assert handler.code == 200
+    assert json.loads(handler.wfile.data) == {"offset": len(b"partial"), "done": False}
+
+    denied = Handler()
+    node._offset(denied, "192.0.2.11", {
+        "sessionId": "sid", "fileId": "fid", "token": "token"
+    })
+    assert denied.code == 403

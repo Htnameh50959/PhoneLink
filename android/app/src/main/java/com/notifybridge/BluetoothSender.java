@@ -295,6 +295,7 @@ final class BluetoothSender {
         try {
             JSONObject hello = new JSONObject();
             hello.put("type", "hello");
+            hello.put("protocol", 1);
             hello.put("phone", Build.MANUFACTURER + " " + Build.MODEL);
             // Who we are for file transfers, and where the computer can reach us.
             FileTransfer ft = FileTransfer.get(ctx);

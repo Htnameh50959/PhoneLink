@@ -16,5 +16,9 @@ public class ClipboardReceiver extends BroadcastReceiver {
         if (Prefs.deviceAddress(context) == null) return;
         String text = intent.getStringExtra("text");
         if (text != null) FastLink.get(context).sendClipboard(text);
+        String image = intent.getStringExtra("image");
+        if (image != null) {
+            FastLink.get(context).sendClipboardImage(intent.getStringExtra("mime"), image);
+        }
     }
 }

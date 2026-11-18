@@ -309,6 +309,8 @@ class TransferNode:
         try:
             if method == "GET" and path == API + "/info":
                 return self._reply(h, 200, self.me.info(net=False))
+            if method == "GET" and path == API + "/offset":
+                return self._offset(h, ip, q)
             if method == "POST" and path == API + "/register":
                 info = self._body_json(h)
                 if info.get("fingerprint") and info["fingerprint"] != self.me.fingerprint:
@@ -358,7 +360,7 @@ class TransferNode:
             return self._reply(h, 204)
         with self.lock:
             s = self.session
-            if s and not s.cancelled and time.time() - s.last < 60 and s.ip != ip:
+            if s and not s.cancelled and time.time() - s.last < 60:
                 return self._reply(h, 409, {"message": "Blocked by another session"})
         sender = info.get("alias") or ip
         total = sum(int(f.get("size") or 0) for f in files.values())
@@ -412,13 +414,29 @@ class TransferNode:
             return self._reply(h, 403, {"message": "Invalid token or IP address"})
         n = int(h.headers.get("Content-Length") or -1)
         part = f["path"] + ".part"
+        try:
+            offset = int(q.get("offset") or 0)
+        except ValueError:
+            self._drain(h)
+            return self._reply(h, 400, {"message": "Invalid upload offset"})
+        if offset < 0 or offset > int(f["size"]):
+            self._drain(h)
+            return self._reply(h, 400, {"message": "Invalid upload offset"})
+        actual = os.path.getsize(part) if os.path.exists(part) else 0
+        if actual != offset or n != int(f["size"]) - offset:
+            self._drain(h)
+            return self._reply(h, 409, {"message": "Upload offset does not match partial file"})
         sha = hashlib.sha256() if f.get("sha256") else None
+        if sha and offset:
+            with open(part, "rb") as prefix:
+                while chunk := prefix.read(CHUNK):
+                    sha.update(chunk)
         started = time.time()
         with self.lock:
             self.busy += 1
         ok = False
         try:
-            with open(part, "wb") as out:
+            with open(part, "ab" if offset else "wb") as out:
                 left = n
                 while left != 0:
                     chunk = h.rfile.read(CHUNK if left < 0 else min(CHUNK, left))
@@ -435,6 +453,8 @@ class TransferNode:
                     s.last = time.time()
                     if s.cancelled:
                         raise OSError("cancelled")
+            if os.path.getsize(part) != int(f["size"]):
+                raise OSError("upload ended before all bytes arrived")
             if sha and sha.hexdigest().lower() != str(f["sha256"]).lower():
                 self.log(f"Transfer: {os.path.basename(f['path'])} arrived damaged (checksum mismatch), discarded")
                 return self._reply(h, 422, {"message": "Checksum mismatch"})
@@ -444,7 +464,8 @@ class TransferNode:
         finally:
             with self.lock:
                 self.busy -= 1
-            if not ok:
+            if not ok and (s.cancelled or not os.path.exists(part)
+                           or os.path.getsize(part) >= int(f["size"])):
                 try:
                     os.unlink(part)
                 except OSError:
@@ -458,8 +479,6 @@ class TransferNode:
         with self.lock:
             f["done"] = True
             finished = all(x["done"] for x in s.files.values())
-            if finished and self.session is s:
-                self.session = None
         if finished:
             self._end()
             paths = [x["path"] for x in s.files.values()]
@@ -483,6 +502,41 @@ class TransferNode:
                                 pass
         self._drain(h)
         self._reply(h, 200)
+
+    def _offset(self, h, ip, q):
+        with self.lock:
+            session = self.session
+            item = session.files.get(q.get("fileId")) if session and session.id == q.get("sessionId") else None
+        if (not session or session.cancelled or not item or item["token"] != q.get("token")
+                or session.ip != ip):
+            return self._reply(h, 403, {"message": "Invalid token or IP address"})
+        if item["done"]:
+            return self._reply(h, 200, {"offset": int(item["size"]), "done": True})
+        part = item["path"] + ".part"
+        offset = os.path.getsize(part) if os.path.exists(part) else 0
+        if offset > int(item["size"]):
+            return self._reply(h, 409, {"message": "Partial file is larger than expected"})
+        return self._reply(h, 200, {"offset": offset, "done": False})
+
+    def cancel_incoming(self):
+        """Stop the active inbound session and discard its unfinished parts."""
+        with self.lock:
+            session = self.session
+            if not session or all(f["done"] for f in session.files.values()):
+                return False
+            session.cancelled = True
+            self.session = None
+            self._end(failed=True)
+            for f in session.files.values():
+                if f["done"]:
+                    continue
+                try:
+                    os.unlink(f["path"] + ".part")
+                except FileNotFoundError:
+                    pass
+                except OSError as error:
+                    self.log(f"Couldn't remove cancelled partial file: {error}")
+            return True
 
     # ------------------------------------------------------------- client --
     def _conn(self, peer, timeout):
@@ -533,32 +587,52 @@ class TransferNode:
 
             def one(fid):
                 f = files[fid]
-                c = self._conn(peer, 30)
-                try:
-                    q = urllib.parse.urlencode({"sessionId": sid, "fileId": fid, "token": tokens[fid]})
-                    c.putrequest("POST", f"{API}/upload?{q}")
-                    c.putheader("Content-Type", "application/octet-stream")
-                    c.putheader("Content-Length", str(f["size"]))
-                    c.endheaders()
-                    with open(f["_path"], "rb") as src:
-                        while True:
-                            if cancelled():
-                                raise OSError("cancelled")
-                            chunk = src.read(CHUNK)
-                            if not chunk:
-                                break
-                            c.send(chunk)
-                            self._moved(len(chunk))
-                            self.on_activity()
-                    r = c.getresponse()
-                    raw = r.read()
-                    if r.status == 422:
-                        raise OSError("damaged on the way (checksum mismatch)")
-                    if r.status >= 300:
-                        raise OSError(f"HTTP {r.status} {raw[:120].decode('utf-8', 'replace')}".strip())
-                    return f["fileName"]
-                finally:
-                    c.close()
+                last_error = None
+                for attempt in range(5):
+                    if cancelled():
+                        raise OSError("cancelled")
+                    try:
+                        state = self._request(
+                            peer, "GET", "/offset",
+                            query={"sessionId": sid, "fileId": fid, "token": tokens[fid]}, timeout=10)
+                        if state.get("done"):
+                            return f["fileName"]
+                        offset = int(state.get("offset") or 0)
+                        if offset < 0 or offset > f["size"]:
+                            raise OSError("phone reported an invalid partial-file offset")
+                        c = self._conn(peer, 30)
+                        try:
+                            q = urllib.parse.urlencode({"sessionId": sid, "fileId": fid, "token": tokens[fid],
+                                                        "offset": offset})
+                            c.putrequest("POST", f"{API}/upload?{q}")
+                            c.putheader("Content-Type", "application/octet-stream")
+                            c.putheader("Content-Length", str(f["size"] - offset))
+                            c.endheaders()
+                            with open(f["_path"], "rb") as src:
+                                src.seek(offset)
+                                while True:
+                                    if cancelled():
+                                        raise OSError("cancelled")
+                                    chunk = src.read(CHUNK)
+                                    if not chunk:
+                                        break
+                                    c.send(chunk)
+                                    self._moved(len(chunk))
+                                    self.on_activity()
+                            r = c.getresponse()
+                            raw = r.read()
+                            if r.status == 422:
+                                raise OSError("damaged on the way (checksum mismatch)")
+                            if r.status >= 300:
+                                raise OSError(f"HTTP {r.status} {raw[:120].decode('utf-8', 'replace')}".strip())
+                            return f["fileName"]
+                        finally:
+                            c.close()
+                    except (OSError, http.client.HTTPException, ValueError) as error:
+                        last_error = error
+                        if attempt < 4:
+                            time.sleep(min(2 ** attempt, 8))
+                raise OSError(f"couldn't resume {f['fileName']}: {last_error}")
 
             sent, errors = [], []
             with ThreadPoolExecutor(PARALLEL) as pool:
