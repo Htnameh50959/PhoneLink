@@ -29,6 +29,6 @@ gtk-update-icon-cache -q -t "$HOME/.local/share/icons/hicolor" 2>/dev/null || tr
 update-desktop-database -q "$APPS" 2>/dev/null || true
 
 systemctl --user daemon-reload
-systemctl --user enable phone-notify.service
-systemctl --user restart phone-notify.service
-echo "Installed. Open “PhoneLink” from the app menu or use its GNOME top-bar menu. The receiver starts at every login."
+systemctl --user enable --now phone-notify.service
+echo "Installed. The PhoneLink receiver is running now and starts at each graphical login."
+echo "After pairing the phone and selecting this computer in the PhoneLink app, it reconnects automatically."
