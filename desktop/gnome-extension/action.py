@@ -44,8 +44,23 @@ def open_link():
     request({"cmd": "open_url", "url": result.stdout.strip()})
 
 
+def status():
+    try:
+        response = request({"cmd": "status"})
+    except (OSError, RuntimeError, ValueError):
+        print("PhoneLink receiver unavailable")
+        return
+    phones = response.get("phones") or []
+    if phones:
+        print("Connected: " + ", ".join(phone.get("name") or "Phone" for phone in phones))
+    else:
+        print("Receiver ready · waiting for phone")
+
+
 def run(action):
-    if action == "open-app":
+    if action == "status":
+        status()
+    elif action == "open-app":
         subprocess.Popen(["gtk-launch", "com.notifybridge.PhoneNotify"])
     elif action == "open-received":
         path = os.path.expanduser("~/Downloads/Phone")
@@ -72,6 +87,8 @@ def run(action):
     elif action.startswith("phone-"):
         action_name = action.removeprefix("phone-").replace("-", "_")
         request({"cmd": "phone_media", "action": action_name})
+    elif action in ("notification-settings", "clipboard-settings", "feature-settings"):
+        subprocess.Popen(["gtk-launch", "com.notifybridge.PhoneNotify"])
     else:
         raise ValueError(f"Unknown PhoneLink action: {action}")
 

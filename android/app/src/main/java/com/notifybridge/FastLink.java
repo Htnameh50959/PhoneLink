@@ -473,6 +473,7 @@ final class FastLink {
             case "pc_hello":
                 rememberComputer(msg);
                 startStatusReporter();
+                if (Prefs.hasLockOnDisconnectSetting(ctx)) syncLockOnDisconnect();
                 break;
             case "p2p_offer":
                 main.post(() -> join(msg));
@@ -547,6 +548,19 @@ final class FastLink {
                 NotificationForwarder.reportAction(ctx, "link", "open_url", false, "No app can open this link");
             }
         });
+    }
+
+    void syncLockOnDisconnect() {
+        JSONObject message = new JSONObject();
+        try {
+            message.put("type", "feature_setting");
+            message.put("name", "lock_on_disconnect");
+            message.put("enabled", Prefs.lockOnDisconnect(ctx));
+        } catch (JSONException e) {
+            android.util.Log.e("PhoneLink", "Couldn't create lock-on-disconnect setting message", e);
+            return;
+        }
+        BluetoothSender.get(ctx).sendNow(message);
     }
 
     private void rememberComputer(JSONObject msg) {

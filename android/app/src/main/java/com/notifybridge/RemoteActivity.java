@@ -74,7 +74,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private ScreenView screen;
     private View screenControls;
     private View touchpadPad, touchpadButtons, touchpadKeyBar, screenKeyBar;
-    private View fullKeyboardButton, computerPowerControls, customCommandsSection;
+    private View fullKeyboardButton, computerPowerControls, computerLinkControl, customCommandsSection;
     private TextView motionPointerButton;
     private final TextView[] motionSensitivityButtons = new TextView[MOTION_SENSITIVITY_LABELS.length];
     private LinearLayout fullBar;
@@ -175,6 +175,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         rc.requestStatus();
         lastStatusAsk = System.currentTimeMillis();
         updateStream();
+        updatePowerFeatures();
         handler.post(tick);
     }
 
@@ -417,7 +418,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             case SCREEN: return Prefs.remoteScreen(this);
             case MEDIA: return Prefs.remoteMedia(this);
             case SLIDES: return Prefs.remoteSlides(this);
-            case POWER: return Prefs.remotePower(this) || Prefs.remoteCommands(this);
+            case POWER: return Prefs.remotePower(this) || Prefs.remoteURL(this) || Prefs.remoteCommands(this);
             default: return false;
         }
     }
@@ -941,6 +942,16 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         col.addView(powerSection);
         computerPowerControls = powerSection;
 
+        LinearLayout linkSection = new LinearLayout(this);
+        linkSection.setOrientation(LinearLayout.VERTICAL);
+        linkSection.addView(section("Open URL on computer"));
+        LinearLayout linkCard = card();
+        powerRow(linkCard, "Open a link", "Enter an http or https link to open on this computer",
+                "open-url", null);
+        linkSection.addView(linkCard);
+        col.addView(linkSection);
+        computerLinkControl = linkSection;
+
         commandList = card();
         customCommandsSection = new LinearLayout(this);
         ((LinearLayout) customCommandsSection).setOrientation(LinearLayout.VERTICAL);
@@ -950,10 +961,21 @@ public class RemoteActivity extends Activity implements SensorEventListener {
                 "Add your own on the computer in ~/.config/phone-notify/commands.json, as a list of "
                         + "{\"name\": …, \"command\": …}. Only commands written there can run."));
         col.addView(customCommandsSection);
-        computerPowerControls.setVisibility(View.VISIBLE);
-        customCommandsSection.setVisibility(Prefs.remoteCommands(this) ? View.VISIBLE : View.GONE);
+        updatePowerFeatures();
         renderCommands(new ArrayList<>());
         return (View) col.getParent();
+    }
+
+    private void updatePowerFeatures() {
+        if (computerPowerControls != null) {
+            computerPowerControls.setVisibility(Prefs.remotePower(this) ? View.VISIBLE : View.GONE);
+        }
+        if (computerLinkControl != null) {
+            computerLinkControl.setVisibility(Prefs.remoteURL(this) ? View.VISIBLE : View.GONE);
+        }
+        if (customCommandsSection != null) {
+            customCommandsSection.setVisibility(Prefs.remoteCommands(this) ? View.VISIBLE : View.GONE);
+        }
     }
 
     /** Returns the row's title and subtitle, for rows whose text follows the computer's state. */
@@ -991,8 +1013,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             return;
         }
         if ("open-url".equals(action)) {
-            rc.command("open-url", null, "value", title);
-            toast(title + "…");
+            showUrlDialog();
         } else {
             rc.command("power", action);
             toast(title + "…");
@@ -1011,7 +1032,11 @@ public class RemoteActivity extends Activity implements SensorEventListener {
                 .setPositiveButton("Open", (d, w) -> {
                     String url = input.getText().toString().trim();
                     if (!url.isEmpty()) {
-                        rc.command("open-url", url);
+                        if (!Prefs.remoteURL(this)) {
+                            toast("Enable “Open links on computer” in the phone app first");
+                            return;
+                        }
+                        rc.command("power", "open-url", "value", url);
                         toast("Opening " + url);
                     }
                 })

@@ -24,7 +24,9 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -39,10 +41,9 @@ public class MainActivity extends Activity {
 
     private View statusHalo, statusDot;
     private TextView statusTitle, statusDetail, statSent, statWaiting;
-    private Button btnConnect;
+    private Button btnConnect, btnAddDevice;
     private LinearLayout steps, recentList;
-    private View restrictedHelp, setupSection, actionSplit;
-    private TextView computerName;
+    private View restrictedHelp, setupSection;
     private Step stepAccess, stepBluetooth, stepComputer, stepWifi;
     private int shownRecentVersion = -1;
     private static final int REQUEST_QR_CAMERA_PERMISSION = 4;
@@ -110,7 +111,7 @@ public class MainActivity extends Activity {
             subtitle.setText(sub);
             badge.setText(done ? "✓" : String.valueOf(number));
             badge.setTextColor(0xFFFFFFFF);
-            badge.setBackground(tile(color(done ? R.color.good : R.color.accent)));
+            badge.setBackground(circle(color(done ? R.color.good : R.color.accent)));
             if (done && doneAction == null) {
                 action.setVisibility(View.GONE);
             } else {
@@ -162,10 +163,21 @@ public class MainActivity extends Activity {
         recentList = findViewById(R.id.recent);
         restrictedHelp = findViewById(R.id.restrictedHelp);
         setupSection = findViewById(R.id.setupSection);
-        actionSplit = findViewById(R.id.actionSplit);
-        computerName = findViewById(R.id.computerName);
-        findViewById(R.id.rowComputer).setOnClickListener(v -> chooseDevice());
-        findViewById(R.id.btnAddDevice).setOnClickListener(v -> chooseDevice());
+        btnAddDevice = findViewById(R.id.btnAddDevice);
+        btnAddDevice.setOnClickListener(v -> chooseDevice());
+
+        setupFeatureSection(R.id.rowNotifications, R.id.bodyNotifications,
+                R.id.chevronNotifications, "open_notifications");
+        setupFeatureSection(R.id.rowClipboard, R.id.bodyClipboard,
+                R.id.chevronClipboard, "open_clipboard");
+        setupFeatureSection(R.id.rowFiles, R.id.bodyFiles,
+                R.id.chevronFiles, "open_files");
+        setupFeatureSection(R.id.rowComputerControls, R.id.bodyComputerControls,
+                R.id.chevronComputerControls, "open_computer_controls");
+        setupFeatureSection(R.id.rowPhoneControls, R.id.bodyPhoneControls,
+                R.id.chevronPhoneControls, "open_phone_controls");
+        setupFeatureSection(R.id.rowHistory, R.id.bodyHistory,
+                R.id.chevronHistory, "open_history");
 
         stepAccess = new Step(1, "Notification access", v -> openNotificationAccess());
         stepBluetooth = new Step(2, "Bluetooth permission", v -> requestBluetoothPermission());
@@ -245,6 +257,29 @@ public class MainActivity extends Activity {
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.fromParts("package", getPackageName(), null))));
 
+        View btnMore = findViewById(R.id.btnMore);
+        btnMore.setOnClickListener(v -> {
+            PopupMenu menu = new PopupMenu(this, v);
+            if (Prefs.deviceAddress(this) == null) {
+                menu.getMenu().add("Choose computer");
+            } else {
+                if (btnConnect.getVisibility() == View.VISIBLE) {
+                    menu.getMenu().add("Connect now");
+                }
+                menu.getMenu().add("Disconnect");
+                menu.getMenu().add("Forget computer");
+            }
+            menu.setOnMenuItemClickListener(item -> {
+                String label = String.valueOf(item.getTitle());
+                if ("Choose computer".equals(label)) return btnAddDevice.performClick();
+                if ("Connect now".equals(label)) return btnConnect.performClick();
+                if ("Disconnect".equals(label)) return findViewById(R.id.btnDisconnect).performClick();
+                if ("Forget computer".equals(label)) return findViewById(R.id.btnForget).performClick();
+                return false;
+            });
+            menu.show();
+        });
+
         Switch enabled = findViewById(R.id.swEnabled);
         enabled.setChecked(Prefs.enabled(this));
         enabled.setOnCheckedChangeListener((b, on) -> {
@@ -306,11 +341,14 @@ public class MainActivity extends Activity {
                 (button, on) -> Prefs.setRemoteSlides(this, on));
         bindFeatureSwitch(R.id.swRemotePower, Prefs.remotePower(this),
                 (button, on) -> Prefs.setRemotePower(this, on));
+        bindFeatureSwitch(R.id.swRemoteURL, Prefs.remoteURL(this),
+                (button, on) -> Prefs.setRemoteURL(this, on));
         bindFeatureSwitch(R.id.swRemoteCommands, Prefs.remoteCommands(this),
                 (button, on) -> Prefs.setRemoteCommands(this, on));
         bindFeatureSwitch(R.id.swLockOnDisconnect, Prefs.lockOnDisconnect(this),
                 (button, on) -> {
                     Prefs.setLockOnDisconnect(this, on);
+                    FastLink.get(this).syncLockOnDisconnect();
                     if (on) {
                         toast("Lock on disconnect enabled - computer will lock when Bluetooth is lost");
                     }
@@ -355,6 +393,39 @@ public class MainActivity extends Activity {
         Switch feature = findViewById(id);
         feature.setChecked(enabled);
         feature.setOnCheckedChangeListener(listener);
+    }
+
+    /** A category header that opens its switches below it, like a dropdown. */
+    private void setupFeatureSection(int headerId, int bodyId, int chevronId, String key) {
+        View header = findViewById(headerId);
+        LinearLayout body = findViewById(bodyId);
+        ImageView chevron = findViewById(chevronId);
+        android.content.SharedPreferences prefs =
+                getSharedPreferences("notify_bridge", MODE_PRIVATE);
+        boolean expanded = prefs.getBoolean(key, false);
+        setSectionExpanded(body, chevron, expanded, false);
+        header.setOnClickListener(v -> {
+            boolean open = body.getVisibility() != View.VISIBLE;
+            prefs.edit().putBoolean(key, open).apply();
+            setSectionExpanded(body, chevron, open, true);
+        });
+    }
+
+    private void setSectionExpanded(LinearLayout body, ImageView chevron,
+                                    boolean expanded, boolean animate) {
+        if (expanded) {
+            body.setVisibility(View.VISIBLE);
+            body.setAlpha(animate ? 0f : 1f);
+            body.animate().alpha(1f).setDuration(animate ? 140 : 0).start();
+        } else {
+            body.animate().cancel();
+            body.setAlpha(1f);
+            body.setVisibility(View.GONE);
+        }
+        chevron.animate()
+                .rotation(expanded ? 90f : 0f)
+                .setDuration(animate ? 160 : 0)
+                .start();
     }
 
     @Override
@@ -430,10 +501,12 @@ public class MainActivity extends Activity {
                         : "Nearby devices, for sending files over Wi-Fi Direct",
                 null, "Allow");
         restrictedHelp.setVisibility(access ? View.GONE : View.VISIBLE);
-        // Setup steps only while something's missing; the computer stays in Options.
+        // Setup steps only while something's missing.
         setupSection.setVisibility(access && bt && addr != null && wifi ? View.GONE : View.VISIBLE);
-        computerName.setText(addr != null ? Prefs.deviceName(this) : "Choose");
-        ((Button) findViewById(R.id.btnAddDevice)).setText(addr == null ? "Add device" : "Switch device");
+        boolean hasDevice = addr != null;
+        btnAddDevice.setText(hasDevice ? "Switch" : "Add device");
+        btnAddDevice.setBackgroundResource(hasDevice ? R.drawable.btn_tonal : R.drawable.btn_primary);
+        btnAddDevice.setTextColor(color(hasDevice ? R.color.on_tonal : R.color.on_accent));
 
         ((TextView) findViewById(R.id.mirrorTitle)).setText(MirrorService.running()
                 ? "Stop showing this screen" : "Show this screen on computer");
@@ -445,8 +518,14 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnSendPhotos).setEnabled(sendFiles);
         findViewById(R.id.btnSendFiles).setEnabled(sendFiles);
         findViewById(R.id.btnTransfers).setEnabled(true);
-        findViewById(R.id.rowRemote).setEnabled(Prefs.remoteControl(this));
-        findViewById(R.id.rowMirror).setEnabled(Prefs.screenSharing(this));
+        boolean remote = Prefs.remoteControl(this);
+        View rowRemote = findViewById(R.id.rowRemote);
+        rowRemote.setEnabled(remote);
+        rowRemote.setAlpha(remote ? 1f : 0.45f);
+        boolean mirror = Prefs.screenSharing(this);
+        View rowMirror = findViewById(R.id.rowMirror);
+        rowMirror.setEnabled(mirror);
+        rowMirror.setAlpha(mirror ? 1f : 0.45f);
         int historyVisibility = Prefs.recentHistory(this) ? View.VISIBLE : View.GONE;
         findViewById(R.id.recentTitle).setVisibility(historyVisibility);
         recentList.setVisibility(historyVisibility);
@@ -502,9 +581,8 @@ public class MainActivity extends Activity {
         GradientDrawable dot = circle(c);
         dot.setStroke(dp(2), color(R.color.card)); // a ring so it sits cleanly on the halo
         statusDot.setBackground(dot);
-        statusHalo.setBackground(circle(color(R.color.tonal)));
+        statusHalo.setBackground(circle((c & 0x00FFFFFF) | 0x24000000));
         btnConnect.setVisibility(showConnect ? View.VISIBLE : View.GONE);
-        actionSplit.setVisibility(showConnect ? View.VISIBLE : View.GONE);
     }
 
     private static String friendly(String error) {

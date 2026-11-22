@@ -56,6 +56,14 @@ def save_settings(settings, path=SETTINGS_PATH):
             pass
 
 
+def set_lock_on_disconnect(enabled):
+    if not isinstance(enabled, bool):
+        raise ValueError("Lock-on-disconnect setting must be a boolean")
+    settings = load_settings()
+    settings["lock_on_disconnect"] = enabled
+    save_settings(settings, SETTINGS_PATH)
+
+
 def _minutes(value):
     try:
         hour, minute = value.split(":", 1)

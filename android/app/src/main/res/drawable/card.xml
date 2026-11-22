@@ -2,5 +2,5 @@
 <!-- A group: one solid rounded block, no outline or gradient. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="@color/card" />
-    <corners android:radius="14dp" />
+    <corners android:radius="16dp" />
 </shape>

@@ -29,13 +29,12 @@ import socket
 import subprocess
 import threading
 import time
-import urllib.parse
-
 from filetransfer import API, TransferNode, local_ips, PORT
 from calls import Calls
-from notification_policy import load_settings
+from notification_policy import load_settings, set_lock_on_disconnect
 from remote import Remote
 from store import load_trusted, save_trusted
+from url_utils import validate_http_url
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
 IDLE_CLOSE_S = 120
@@ -263,7 +262,15 @@ class Bridge:
     def on_bt_message(self, msg, phone, link=None):
         t = msg.get("type")
         phone_id = getattr(link, "phone_id", None)
-        if t == "input":
+        if t == "feature_setting":
+            name = msg.get("name")
+            if name == "lock_on_disconnect":
+                try:
+                    set_lock_on_disconnect(msg.get("enabled"))
+                    self.log(f"Lock PC on disconnect {'enabled' if msg['enabled'] else 'disabled'} by {phone}")
+                except (OSError, ValueError) as error:
+                    self.log(f"Couldn't save lock-on-disconnect setting from {phone}: {error}")
+        elif t == "input":
             self.remote.on_input(msg)
         elif t == "remote":
             self.remote.on_command(msg)
@@ -675,11 +682,7 @@ class Bridge:
                             raise RuntimeError("Phone is not connected")
                         resp = {"ok": True}
                     elif cmd == "open_url":
-                        url = str(req.get("url") or "").strip()
-                        parsed = urllib.parse.urlsplit(url)
-                        if (parsed.scheme not in ("http", "https") or not parsed.netloc
-                                or parsed.username or parsed.password):
-                            raise ValueError("Enter a valid http or https link")
+                        url = validate_http_url(req.get("url"))
                         if not self._bt_send({"type": "open_url", "url": url}, req.get("phone")):
                             raise RuntimeError("Phone is not connected")
                         resp = {"ok": True}

@@ -85,7 +85,7 @@ final class Prefs {
     static boolean remoteCommands(Context c) { return remoteFeature(c, "remote_commands"); }
     static boolean remoteControl(Context c) {
         return remoteTouchpad(c) || remoteKeyboard(c) || remoteScreen(c) || remoteMedia(c)
-                || remoteSlides(c) || remotePower(c) || remoteCommands(c);
+                || remoteSlides(c) || remotePower(c) || remoteCommands(c) || remoteURL(c);
     }
     static void setRemoteTouchpad(Context c, boolean on) { sp(c).edit().putBoolean("remote_touchpad", on).apply(); }
     static void setRemoteKeyboard(Context c, boolean on) { sp(c).edit().putBoolean("remote_keyboard", on).apply(); }
@@ -138,6 +138,7 @@ final class Prefs {
     static void setPhoneStatus(Context c, boolean on) { sp(c).edit().putBoolean("phone_status", on).apply(); }
 
     static boolean lockOnDisconnect(Context c) { return sp(c).getBoolean("lock_on_disconnect", false); }
+    static boolean hasLockOnDisconnectSetting(Context c) { return sp(c).contains("lock_on_disconnect"); }
     static void setLockOnDisconnect(Context c, boolean on) { sp(c).edit().putBoolean("lock_on_disconnect", on).apply(); }
 
     static boolean recentHistory(Context c) { return sp(c).getBoolean("recent_history", true); }

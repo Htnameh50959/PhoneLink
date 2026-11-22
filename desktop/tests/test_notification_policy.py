@@ -1,6 +1,7 @@
 import datetime
 
 import notification_policy as policy
+import pytest
 
 
 def test_settings_are_saved_and_loaded(tmp_path):
@@ -10,6 +11,22 @@ def test_settings_are_saved_and_loaded(tmp_path):
     policy.save_settings(settings, str(path))
 
     assert policy.load_settings(str(path))["allowed_apps"] == ["com.example.chat"]
+
+
+def test_lock_on_disconnect_setting_is_updated_and_persisted(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    monkeypatch.setattr(policy, "SETTINGS_PATH", str(path))
+
+    policy.set_lock_on_disconnect(True)
+
+    assert policy.load_settings(str(path))["lock_on_disconnect"] is True
+    policy.set_lock_on_disconnect(False)
+    assert policy.load_settings(str(path))["lock_on_disconnect"] is False
+
+
+def test_lock_on_disconnect_setting_rejects_non_boolean():
+    with pytest.raises(ValueError, match="must be a boolean"):
+        policy.set_lock_on_disconnect("yes")
 
 
 def test_app_allowlist_and_keyword_filtering():

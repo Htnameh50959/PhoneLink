@@ -38,6 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import gi
 from gi.repository import Gio, GLib
+from url_utils import validate_http_url
 
 try:
     gi.require_version("Gst", "1.0")
@@ -288,7 +289,7 @@ class Remote:
             elif cmd == "brightness":
                 self._brightness(action, msg.get("value"))
             elif cmd == "power":
-                self._power(action)
+                self._power(action, msg.get("value"))
                 if action != "screen_toggle":
                     return
             elif cmd == "run":
@@ -459,7 +460,7 @@ class Remote:
         return {"percent": round(pct), "charging": state in (1, 4)}  # 1 charging, 4 full
 
     # power ---------------------------------------------------------------
-    def _power(self, action):
+    def _power(self, action, value=None):
         self.log(f"Remote control: {action} (from the phone)")
         if action == "screen_off":
             self._display_power(3)  # off; the next touch or key from the phone turns it back on
@@ -478,10 +479,15 @@ class Remote:
         elif action == "bluetooth":
             self._toggle_bluetooth()
         elif action == "open-url":
-            val = msg.get("value")
-            if val:
-                # beware: user could inject shell metacharacters; for a personal tool this is acceptable
-                subprocess.Popen(["sh", "-c", "xdg-open " + val], cwd=os.path.expanduser("~"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            url = validate_http_url(value)
+            subprocess.Popen(
+                ["xdg-open", url],
+                cwd=os.path.expanduser("~"),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
         elif action == "logout":
             self.bus.call_sync("org.gnome.SessionManager", "/org/gnome/SessionManager",
                                "org.gnome.SessionManager", "Logout", _v("(u)", 1), None, 0, 5000, None)
