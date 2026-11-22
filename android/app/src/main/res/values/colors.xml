@@ -26,4 +26,5 @@
     <color name="t_indigo">#5856D6</color>
     <color name="t_teal">#30B0C7</color>
     <color name="t_grey">#8E8E93</color>
+    <color name="t_red">#FF3B30</color>
 </resources>

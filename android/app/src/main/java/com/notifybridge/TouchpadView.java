@@ -39,6 +39,9 @@ final class TouchpadView extends View {
     private StaticLayout hintLayout;
     private int hintWidth = -1;
 
+    /** How far the pointer travels per swipe (1 is the normal speed). */
+    private float speed = 1f;
+
     private float downX, downY, lastX, lastY, lastCx, lastCy, startCx, startCy;
     private long downAt, lastMoveAt, lastTapAt;
     private float lastTapX, lastTapY;
@@ -61,6 +64,10 @@ final class TouchpadView extends View {
         hint.setColor(textColor);
         hint.setTextSize(13.5f * getResources().getDisplayMetrics().scaledDensity);
         setContentDescription("Touchpad");
+    }
+
+    void setSpeed(float s) {
+        speed = Math.max(0.4f, Math.min(2.5f, s));
     }
 
     @Override
@@ -143,8 +150,9 @@ final class TouchpadView extends View {
                 lastY = y;
                 lastMoveAt = now;
                 // gentle acceleration: slow moves are precise, quick ones cross the screen
-                float speed = (float) Math.hypot(dx, dy) / density / dt; // dp per ms
-                float gain = 1.4f * (1f + Math.min(2.2f, Math.max(0f, speed - 0.25f) * 1.6f));
+                float velocity = (float) Math.hypot(dx, dy) / density / dt; // dp per ms
+                float acceleration = 1.4f * (1f + Math.min(2.2f, Math.max(0f, velocity - 0.25f) * 1.6f));
+                float gain = speed * acceleration;
                 rc.move(dx / density * gain, dy / density * gain);
                 return true;
             }

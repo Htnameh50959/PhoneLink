@@ -28,6 +28,7 @@ import android.view.ViewConfiguration;
 final class ScreenView extends View {
 
     private static final long LONG_PRESS_MS = 450;
+    private static final float PINCH_SLOP_DP = 24f;
 
     private final RemoteControl rc;
     private final float density, slop;
@@ -73,7 +74,8 @@ final class ScreenView extends View {
         scaler = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScale(ScaleGestureDetector d) {
-                if (!zooming && !scrolling && Math.abs(d.getCurrentSpan() - spanStart) > 40 * density) {
+                // A pinch wins over a scroll, even if the fingers drifted first.
+                if (!zooming && Math.abs(d.getCurrentSpan() - spanStart) > PINCH_SLOP_DP * density) {
                     zooming = true;
                     if (scrolling) rc.scrollEnd();
                     scrolling = false;
@@ -197,6 +199,14 @@ final class ScreenView extends View {
 
             case MotionEvent.ACTION_POINTER_UP:
                 recenter = true;
+                if (zooming) {
+                    // keep panning the zoomed picture with the finger still down
+                    maxPointers = 1;
+                    moved = true;
+                    int keep = e.getActionIndex() == 0 ? 1 : 0;
+                    lastX = e.getX(keep);
+                    lastY = e.getY(keep);
+                }
                 return true;
 
             case MotionEvent.ACTION_MOVE: {
@@ -217,6 +227,12 @@ final class ScreenView extends View {
                         invalidate();
                         return true;
                     }
+                    if (!zooming && Math.abs(span(e) - spanStart) > PINCH_SLOP_DP * density) {
+                        zooming = true;
+                        if (scrolling) rc.scrollEnd();
+                        scrolling = false;
+                    }
+                    if (zooming) return true; // the pinch detector handles the zoom
                     if (!scrolling && !moved && Math.hypot(cx - startCx, cy - startCy) < slop) return true;
                     if (!scrolling) point(startCx, startCy); // scroll what's under the fingers
                     moved = scrolling = true;

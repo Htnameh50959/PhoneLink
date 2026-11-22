@@ -31,6 +31,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.EditText;
 import android.widget.Toast;
 
 import org.json.JSONObject;
@@ -78,7 +79,6 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private final TextView[] motionSensitivityButtons = new TextView[MOTION_SENSITIVITY_LABELS.length];
     private LinearLayout fullBar;
     private boolean landscape;
-    private final List<TextView> qualityChips = new ArrayList<>();
 
     // media page
     private TextView npApp, npTitle, npArtist, volValue, brightValue;
@@ -405,7 +405,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private void updateStream() {
         if (stream == null) return;
         if (resumed && tab == SCREEN && Prefs.remoteScreen(this)) {
-            stream.start(quality());
+            stream.start(ScreenStream.Quality.HIGH_SPEED);
         } else {
             stream.stop();
         }
@@ -483,6 +483,42 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         TouchpadView pad = new TouchpadView(this, rc, color(R.color.card), color(R.color.text2));
         touchpadPad = pad;
         page.addView(pad, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        // Pointer speed: how far the computer's pointer travels per swipe.
+        float speed = pointerSpeed();
+        pad.setSpeed(speed);
+        LinearLayout speedRow = new LinearLayout(this);
+        speedRow.setOrientation(LinearLayout.HORIZONTAL);
+        speedRow.setGravity(Gravity.CENTER_VERTICAL);
+        speedRow.setPadding(dp(8), 0, dp(4), 0);
+        TextView speedLabel = text(13, R.color.text2, false);
+        speedLabel.setText("Pointer speed");
+        speedRow.addView(speedLabel);
+        SeekBar speedBar = new SeekBar(this);
+        speedBar.setMax(100);
+        speedBar.setProgress(speedProgress(speed));
+        TextView speedValue = text(13, R.color.text2, false);
+        speedValue.setMinWidth(dp(46));
+        speedValue.setGravity(Gravity.END);
+        speedValue.setText(formatSpeed(speed));
+        speedBar.setContentDescription("Pointer speed");
+        speedBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int p, boolean user) {
+                float v = speedFromProgress(p);
+                pad.setSpeed(v);
+                speedValue.setText(formatSpeed(v));
+                if (user) prefs().edit().putFloat("pointer_speed", v).apply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) { }
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                prefs().edit().putFloat("pointer_speed", speedFromProgress(s.getProgress())).apply();
+            }
+        });
+        speedRow.addView(speedBar, new LinearLayout.LayoutParams(0, -2, 1f));
+        speedRow.addView(speedValue);
+        LinearLayout.LayoutParams speedLp = new LinearLayout.LayoutParams(-1, -2);
+        speedLp.topMargin = dp(4);
+        page.addView(speedRow, speedLp);
 
         LinearLayout buttons = new LinearLayout(this);
         buttons.setOrientation(LinearLayout.HORIZONTAL);
@@ -594,17 +630,6 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        for (ScreenStream.Quality q : ScreenStream.Quality.values()) {
-            TextView chip = keyButton(q.label, false);
-            chip.setTag(q);
-            chip.setOnClickListener(v -> {
-                prefs().edit().putString("screen_quality", q.name()).apply();
-                stream.setQuality(q);
-                paintQuality();
-            });
-            qualityChips.add(chip);
-            row.addView(chip);
-        }
         View gap = new View(this);
         row.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
         TextView fit = keyButton("Fit", false);
@@ -617,7 +642,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         controls.addView(row);
         TextView help = text(12.5f, R.color.text2, false);
         help.setText("Tap to click · two-finger tap: right-click · long-press to drag · two fingers scroll, pinch to zoom. "
-                + "Fast keeps the delay lowest, Sharp shows more detail.");
+                + "Streaming at high speed for the lowest delay.");
         help.setPadding(dp(4), dp(6), dp(4), 0);
         controls.addView(help);
         screenKeyBar = keyBar();
@@ -625,25 +650,24 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         screenControls = controls;
         page.addView(controls);
         updateKeyboardFeatures();
-        paintQuality();
         return page;
     }
 
-    private ScreenStream.Quality quality() {
-        try {
-            return ScreenStream.Quality.valueOf(prefs().getString("screen_quality", "BALANCED"));
-        } catch (IllegalArgumentException e) {
-            return ScreenStream.Quality.BALANCED;
-        }
+    private float pointerSpeed() {
+        float s = prefs().getFloat("pointer_speed", 1f);
+        return Math.max(0.4f, Math.min(2.5f, s));
     }
 
-    private void paintQuality() {
-        ScreenStream.Quality q = quality();
-        for (TextView t : qualityChips) {
-            boolean on = t.getTag() == q;
-            t.setBackground(round(color(on ? R.color.accent : R.color.card), 10));
-            t.setTextColor(color(on ? R.color.on_accent : R.color.text));
-        }
+    private static int speedProgress(float speed) {
+        return Math.round((Math.max(0.4f, Math.min(2.5f, speed)) - 0.4f) / 2.1f * 100);
+    }
+
+    private static float speedFromProgress(int progress) {
+        return 0.4f + Math.max(0, Math.min(100, progress)) / 100f * 2.1f;
+    }
+
+    private static String formatSpeed(float speed) {
+        return String.format(java.util.Locale.US, "%.1f×", speed);
     }
 
     private void updateTouchpadFeatures() {
@@ -706,6 +730,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         muteBtn.setContentDescription("Mute");
         muteBtn.setOnClickListener(v -> rc.command("volume", "mute"));
         vol.addView(muteBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        vol.addView(volumeStep("−", "down"));
         volBar = new SeekBar(this);
         volBar.setMax(100);
         volBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -725,6 +750,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             }
         });
         vol.addView(volBar, new LinearLayout.LayoutParams(0, -2, 1f));
+        vol.addView(volumeStep("+", "up"));
         volValue = text(14, R.color.text2, false);
         volValue.setMinWidth(dp(42));
         volValue.setGravity(Gravity.END);
@@ -767,6 +793,19 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         col.addView(bwrap);
         col.addView(footer("Media buttons control whichever app is playing on the computer: the browser, Spotify, VLC…"));
         return (View) col.getParent();
+    }
+
+    private TextView volumeStep(String label, String action) {
+        TextView t = text(20, R.color.accent, true);
+        t.setText(label);
+        t.setGravity(Gravity.CENTER);
+        t.setBackgroundResource(R.drawable.row_bg);
+        t.setContentDescription("up".equals(action) ? "Volume up" : "Volume down");
+        t.setOnClickListener(v -> rc.command("volume", action));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        lp.setMarginEnd(dp(4));
+        t.setLayoutParams(lp);
+        return t;
     }
 
     private TextView seekButton(String label, int seconds) {
@@ -890,6 +929,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         LinearLayout powerSection = new LinearLayout(this);
         powerSection.setOrientation(LinearLayout.VERTICAL);
         powerSection.addView(section("Power"));
+
         LinearLayout power = card();
         screenRow = powerRow(power, "Screen off", "Only the display: music and downloads carry on", "screen_toggle", null);
         powerRow(power, "Lock", "Locks the screen", "lock", null);
@@ -910,7 +950,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
                 "Add your own on the computer in ~/.config/phone-notify/commands.json, as a list of "
                         + "{\"name\": …, \"command\": …}. Only commands written there can run."));
         col.addView(customCommandsSection);
-        computerPowerControls.setVisibility(Prefs.remotePower(this) ? View.VISIBLE : View.GONE);
+        computerPowerControls.setVisibility(View.VISIBLE);
         customCommandsSection.setVisibility(Prefs.remoteCommands(this) ? View.VISIBLE : View.GONE);
         renderCommands(new ArrayList<>());
         return (View) col.getParent();
@@ -950,8 +990,33 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             toast("Not connected to " + Prefs.deviceName(this));
             return;
         }
-        rc.command("power", action);
-        toast(title + "…");
+        if ("open-url".equals(action)) {
+            rc.command("open-url", null, "value", title);
+            toast(title + "…");
+        } else {
+            rc.command("power", action);
+            toast(title + "…");
+        }
+    }
+
+    /** Show a dialog asking the user for a URL, then send open-url command. */
+    private void showUrlDialog() {
+        final EditText input = new EditText(this);
+        input.setHint("https://example.com");
+        input.setSelectAllOnFocus(true);
+        new AlertDialog.Builder(this)
+                .setTitle("Open URL on computer")
+                .setMessage("Enter the URL to open on the computer:")
+                .setView(input)
+                .setPositiveButton("Open", (d, w) -> {
+                    String url = input.getText().toString().trim();
+                    if (!url.isEmpty()) {
+                        rc.command("open-url", url);
+                        toast("Opening " + url);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private void renderCommands(List<String> cmds) {

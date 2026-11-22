@@ -372,6 +372,14 @@
                 </LinearLayout>
                 <Switch android:id="@+id/swRemoteCommands" style="@style/RowSwitch" android:contentDescription="Custom computer commands" />
             </LinearLayout>
+            <LinearLayout style="@style/Row">
+                <ImageView style="@style/RowIcon" android:src="@drawable/ic_lock" android:backgroundTint="@color/t_red" android:importantForAccessibility="no" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Lock PC on disconnect" />
+                    <TextView style="@style/RowSub" android:text="Lock computer when phone Bluetooth is lost" />
+                </LinearLayout>
+                <Switch android:id="@+id/swLockOnDisconnect" style="@style/RowSwitch" android:contentDescription="Lock PC on disconnect" />
+            </LinearLayout>
         </LinearLayout>
         <TextView style="@style/SectionLabel" android:text="Phone controls" />
         <LinearLayout style="@style/Group">

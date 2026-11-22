@@ -308,6 +308,13 @@ public class MainActivity extends Activity {
                 (button, on) -> Prefs.setRemotePower(this, on));
         bindFeatureSwitch(R.id.swRemoteCommands, Prefs.remoteCommands(this),
                 (button, on) -> Prefs.setRemoteCommands(this, on));
+        bindFeatureSwitch(R.id.swLockOnDisconnect, Prefs.lockOnDisconnect(this),
+                (button, on) -> {
+                    Prefs.setLockOnDisconnect(this, on);
+                    if (on) {
+                        toast("Lock on disconnect enabled - computer will lock when Bluetooth is lost");
+                    }
+                });
         bindFeatureSwitch(R.id.swScreenSharing, Prefs.screenSharing(this), (button, on) -> {
             Prefs.setScreenSharing(this, on);
             if (!on) MirrorService.disable(this);

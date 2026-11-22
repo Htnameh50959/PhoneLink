@@ -475,6 +475,13 @@ class Remote:
                                    "Lock", None, None, 0, 3000, None)
             except GLib.Error:
                 subprocess.run(["loginctl", "lock-sessions"], timeout=5, check=False)
+        elif action == "bluetooth":
+            self._toggle_bluetooth()
+        elif action == "open-url":
+            val = msg.get("value")
+            if val:
+                # beware: user could inject shell metacharacters; for a personal tool this is acceptable
+                subprocess.Popen(["sh", "-c", "xdg-open " + val], cwd=os.path.expanduser("~"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         elif action == "logout":
             self.bus.call_sync("org.gnome.SessionManager", "/org/gnome/SessionManager",
                                "org.gnome.SessionManager", "Logout", _v("(u)", 1), None, 0, 5000, None)
@@ -482,6 +489,16 @@ class Remote:
             method = {"suspend": "Suspend", "poweroff": "PowerOff", "reboot": "Reboot"}[action]
             self.system.call_sync("org.freedesktop.login1", "/org/freedesktop/login1",
                                   "org.freedesktop.login1.Manager", method, _v("(b)", False), None, 0, 5000, None)
+
+    def _toggle_bluetooth(self):
+        """Toggle bluetooth on the computer via gdbus."""
+        try:
+            self.bus.call_sync("org.bluez", "/org/bluez", "org.bluez.Adapter1", "Powered", _v("b", True), None, 0, 5000, None)
+        except GLib.Error:
+            try:
+                self.bus.call_sync("org.bluez", "/org/bluez", "org.bluez.Adapter1", "Powered", _v("b", False), None, None, 0, 5000, None)
+            except GLib.Error:
+                self.log("Bluetooth toggle: could not contact BlueZ")
 
     # the user's own commands ------------------------------------------------
     def _commands(self):

@@ -22,17 +22,13 @@ import java.util.ArrayDeque;
  */
 final class ScreenStream {
 
-    /** How the picture is sent: smaller and quicker, or larger and sharper. */
+    /** How the picture is sent: one quick, clear setting. */
     enum Quality {
-        FAST("Fast", 960, 45, 24),
-        BALANCED("Balanced", 1280, 60, 20),
-        SHARP("Sharp", 1920, 75, 12);
+        HIGH_SPEED(1600, 78, 30);
 
-        final String label;
         final int width, jpeg, fps;
 
-        Quality(String label, int width, int jpeg, int fps) {
-            this.label = label;
+        Quality(int width, int jpeg, int fps) {
             this.width = width;
             this.jpeg = jpeg;
             this.fps = fps;
@@ -52,7 +48,7 @@ final class ScreenStream {
     private final Listener listener;
     private volatile boolean running;
     private volatile int generation; // each start gets its own thread; an old one notices and ends
-    private volatile Quality quality = Quality.BALANCED;
+    private volatile Quality quality = Quality.HIGH_SPEED;
     private volatile HttpURLConnection conn;
     private Thread thread;
 
@@ -86,12 +82,6 @@ final class ScreenStream {
         dropConnection();
     }
 
-    /** Switch quality: reconnect with the new settings. */
-    void setQuality(Quality q) {
-        if (q == quality) return;
-        quality = q;
-        dropConnection();
-    }
 
     boolean running() { return running; }
 
@@ -164,7 +154,7 @@ final class ScreenStream {
             }
             DataInputStream in = new DataInputStream(new BufferedInputStream(c.getInputStream(), 256 * 1024));
             BitmapFactory.Options opts = new BitmapFactory.Options();
-            opts.inPreferredConfig = Bitmap.Config.RGB_565;
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888; // full colour: no banding
             while (live(gen) && q == quality) {
                 int len = in.readInt();
                 long sentAt = in.readLong();

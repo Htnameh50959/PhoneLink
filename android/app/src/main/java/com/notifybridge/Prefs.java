@@ -94,6 +94,10 @@ final class Prefs {
     static void setRemoteSlides(Context c, boolean on) { sp(c).edit().putBoolean("remote_slides", on).apply(); }
     static void setRemotePower(Context c, boolean on) { sp(c).edit().putBoolean("remote_power", on).apply(); }
     static void setRemoteCommands(Context c, boolean on) { sp(c).edit().putBoolean("remote_commands", on).apply(); }
+    static boolean remoteBluetooth(Context c) { return remoteFeature(c, "remote_bluetooth"); }
+    static void setRemoteBluetooth(Context c, boolean on) { sp(c).edit().putBoolean("remote_bluetooth", on).apply(); }
+    static boolean remoteURL(Context c) { return remoteFeature(c, "remote_url"); }
+    static void setRemoteURL(Context c, boolean on) { sp(c).edit().putBoolean("remote_url", on).apply(); }
 
     static boolean screenSharing(Context c) { return sp(c).getBoolean("screen_sharing", true); }
     static void setScreenSharing(Context c, boolean on) { sp(c).edit().putBoolean("screen_sharing", on).apply(); }
@@ -130,10 +134,14 @@ final class Prefs {
     static boolean phoneMedia(Context c) { return sp(c).getBoolean("phone_media", true); }
     static void setPhoneMedia(Context c, boolean on) { sp(c).edit().putBoolean("phone_media", on).apply(); }
     static boolean phoneLinks(Context c) { return sp(c).getBoolean("phone_links", true); }
-    static void setPhoneLinks(Context c, boolean on) { sp(c).edit().putBoolean("phone_links", on).apply(); }
-    static boolean phoneStatus(Context c) { return sp(c).getBoolean("phone_status", true); }
+    static void setPhoneLinks(Context c, boolean on) { sp(c).edit().putBoolean("phone_links", on).apply(); }static boolean phoneStatus(Context c) { return sp(c).getBoolean("phone_status", true); }
     static void setPhoneStatus(Context c, boolean on) { sp(c).edit().putBoolean("phone_status", on).apply(); }
+
+    static boolean lockOnDisconnect(Context c) { return sp(c).getBoolean("lock_on_disconnect", false); }
+    static void setLockOnDisconnect(Context c, boolean on) { sp(c).edit().putBoolean("lock_on_disconnect", on).apply(); }
+
     static boolean recentHistory(Context c) { return sp(c).getBoolean("recent_history", true); }
+
     static void setRecentHistory(Context c, boolean on) { sp(c).edit().putBoolean("recent_history", on).apply(); }
 
     static boolean backgroundConnection(Context c) {
