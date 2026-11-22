@@ -56,6 +56,7 @@ class Tray:
         self._item("Control and feature settings…", self._open_app, computer)
 
         self.menu.append(Gtk.SeparatorMenuItem())
+        self._item("Open a link on phone…", self._open_phone_link)
         self._item("Open PhoneLink", self._open_app)
         self._item("Quit receiver", self._quit_receiver)
         self.menu.show_all()

@@ -349,6 +349,20 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(subtitle);
         header.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        if (Prefs.remoteURL(this)) {
+            TextView openUrl = text(13, R.color.on_accent, true);
+            openUrl.setText("URL");
+            openUrl.setGravity(Gravity.CENTER);
+            openUrl.setMinWidth(dp(48));
+            openUrl.setMinimumHeight(dp(48));
+            openUrl.setPadding(dp(10), 0, dp(10), 0);
+            openUrl.setBackground(round(color(R.color.accent), 12));
+            openUrl.setClickable(true);
+            openUrl.setFocusable(true);
+            openUrl.setContentDescription("Open URL on computer");
+            openUrl.setOnClickListener(v -> showUrlDialog());
+            header.addView(openUrl, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        }
         root.addView(header);
     }
 

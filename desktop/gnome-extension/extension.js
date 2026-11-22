@@ -58,6 +58,7 @@ export default class PhoneLinkExtension extends Extension {
             ['Control and feature settings…', 'feature-settings'],
         ]);
         this._indicator.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        this._addItem('Open a link on phone…', 'open-link');
         this._addItem('Open PhoneLink', 'open-app');
         this._menuOpenId = this._indicator.menu.connect('open', () => this._refreshStatus());
         this._refreshStatus();
