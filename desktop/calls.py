@@ -1,5 +1,4 @@
-"""
-Phone calls on the computer, the KDE Connect way.
+"""Phone calls on the computer, the KDE Connect way.
 
 The phone sends {"type": "call", "key", "state": ringing | active | ended,
 "name", "detail", "app", "can_answer", "can_decline"} over Bluetooth for the
@@ -20,7 +19,6 @@ import threading
 from gi.repository import Gio, GLib
 
 NOTIFY = ("org.freedesktop.Notifications", "/org/freedesktop/Notifications", "org.freedesktop.Notifications")
-
 
 class Calls:
     def __init__(self, log, send, remote):
@@ -59,13 +57,12 @@ class Calls:
             if state == "ringing":
                 summary = f"{name} is calling"
                 body = " · ".join(x for x in (detail, app) if x)
-                actions = (["answer", "Answer"] if msg.get("can_answer") else []) + \
-                          (["decline", "Decline"] if msg.get("can_decline") else [])
+                actions = ["answer", "Answer", "decline", "Decline"]
                 urgency = 2  # critical: stays on screen until the call is answered or over
             else:
                 summary = f"On a call with {name}"
                 body = app
-                actions = ["hangup", "Hang up"] if msg.get("can_decline") else []
+                actions = ["hangup", "Hang up"]
                 urgency = 1
             # A fresh notification for every change, never an in-place update: the
             # Custom Island keeps showing an updated one's old text, and holds on to it.
