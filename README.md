@@ -51,7 +51,7 @@ Open **PhoneLink** and go through the steps:
 4. Allow **Fast transfers** (Nearby devices), for sending files over Wi-Fi Direct.
 5. Tap **Send test message**. A pop-up should appear on the PC.
 
-After pairing and selecting the PC once, PhoneLink reconnects automatically while the receiver is running. On the phone, keep notification access enabled; Android may also require allowing PhoneLink to run in the background.
+After pairing and selecting the PC once, PhoneLink requests reconnection after the phone restarts and when Android disconnects its notification service. Keep notification access enabled; some Android versions also require allowing PhoneLink to run in the background or enabling its auto-start setting. Android does not deliver startup broadcasts to an app that has been force-stopped; open PhoneLink once after force-stopping it.
 
 ### 5. Fast transfers: set up Wi-Fi Direct on the PC (once)
 

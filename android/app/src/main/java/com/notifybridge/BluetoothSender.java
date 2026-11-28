@@ -221,6 +221,7 @@ final class BluetoothSender {
         closeSocket();
         state = State.IDLE;
         lastError = null;
+        FastLink.get(ctx).clearConnectedNotification();
     }
 
     /** Close the current session without forgetting or changing the saved computer. */
@@ -229,6 +230,7 @@ final class BluetoothSender {
         closeSocket();
         state = State.OFFLINE;
         lastError = "Disconnected";
+        FastLink.get(ctx).clearConnectedNotification();
     }
 
     // ------------------------------------------------------------- worker --
@@ -286,6 +288,7 @@ final class BluetoothSender {
                 // Computer is probably off or the receiver isn't running. Keep the message and wait.
                 queue.offerFirst(msg);
                 state = State.OFFLINE;
+                FastLink.get(ctx).clearConnectedNotification();
                 pause(RETRY_WHEN_OFFLINE_MS);
             }
         }
@@ -323,6 +326,7 @@ final class BluetoothSender {
     private void fail(Exception e) {
         state = State.OFFLINE;
         lastError = e.getMessage();
+        FastLink.get(ctx).clearConnectedNotification();
     }
 
     private synchronized void write(JSONObject msg) throws IOException {
@@ -413,6 +417,7 @@ final class BluetoothSender {
                     closeSocket();
                     state = State.IDLE;
                     lastError = "Computer disconnected";
+                    FastLink.get(ctx).clearConnectedNotification();
                 }
             }
             wakeUp(); // the keeper reconnects

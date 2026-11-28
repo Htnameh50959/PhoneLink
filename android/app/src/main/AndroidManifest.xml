@@ -20,10 +20,13 @@
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- The phone screen on the computer (MirrorService) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <!-- Keep the link to the computer (and its notification) alive while the app is closed -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- Switch "control from computer" back on when the phone's cleaner turns it off.
          Only after: adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
@@ -127,6 +130,14 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service
+            android:name=".ConnectionService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the Bluetooth link to the paired computer connected" />
+        </service>
+        <service
             android:name=".PhoneControlService"
             android:exported="true"
             android:label="PhoneLink: control from computer"
@@ -140,6 +151,15 @@
         </service>
 
         <receiver android:name=".AnswerReceiver" android:exported="false" />
+
+        <receiver
+            android:name=".PhoneLinkBootReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
 
         <receiver
             android:name=".ClipboardReceiver"

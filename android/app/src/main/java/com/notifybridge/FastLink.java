@@ -63,9 +63,14 @@ final class FastLink {
 
     private static final String CHANNEL = "transfers";
     private static final String REQUESTS = "requests";
+    private static final String CONNECTION_CHANNEL = "connection";
     private static final int REQUEST_ID = 3999;
+    static final int CONNECTION_ID = 4300;
     static final String ACTION_ACCEPT = "com.notifybridge.ACCEPT";
     static final String ACTION_DECLINE = "com.notifybridge.DECLINE";
+    static final String ACTION_KEEP_CONNECTION = "com.notifybridge.KEEP_CONNECTION";
+    static final String ACTION_SEND_FILE = "com.notifybridge.SEND_FILE";
+    static final String ACTION_DISCONNECT = "com.notifybridge.DISCONNECT";
     private static final long ANSWER_WAIT_S = 60;
     private static final int PROGRESS_ID = 4000;
     private static final long JOIN_WAIT_MS = 60_000;
@@ -161,6 +166,8 @@ final class FastLink {
     private volatile long batchStartedAt, lastUi;
     private volatile String lastFromComputer = "";
     private volatile long lastFromComputerAt;
+    private volatile String lastConnectedName = "";
+    private volatile boolean connectedNotificationShown;
     private int notifId = 4100;
 
     private FastLink(Context ctx) {
@@ -474,6 +481,7 @@ final class FastLink {
                 rememberComputer(msg);
                 startStatusReporter();
                 if (Prefs.hasLockOnDisconnectSetting(ctx)) syncLockOnDisconnect();
+                notifyConnected();
                 break;
             case "p2p_offer":
                 main.post(() -> join(msg));
@@ -813,6 +821,103 @@ final class FastLink {
             ch.setDescription("Files going to and from your computer");
             nm.createNotificationChannel(ch);
         }
+    }
+
+    /**
+     * The computer answered our introduction, so both devices are connected:
+     * tell the user, and keep the notification up until the link drops.
+     */
+    private void notifyConnected() {
+        String name = Prefs.deviceName(ctx);
+        if (name.equals(lastConnectedName) && connectedNotificationShown) {
+            return; // already showing this connection
+        }
+        lastConnectedName = name;
+        connectedNotificationShown = true;
+        postConnectionNotification();
+        ConnectionService.start(ctx);
+    }
+
+    /**
+     * Android 14 and newer let the user swipe away even ongoing notifications,
+     * so put the connection notice back if the link is still up.
+     */
+    void restoreConnectedNotification() {
+        if (BluetoothSender.get(ctx).state() != BluetoothSender.State.CONNECTED) {
+            return; // the computer really is gone: let it stay dismissed
+        }
+        connectedNotificationShown = true;
+        if (lastConnectedName.isEmpty()) lastConnectedName = Prefs.deviceName(ctx);
+        postConnectionNotification();
+        if (!ConnectionService.running()) ConnectionService.start(ctx);
+        // Some Android builds drop the first re-post that comes straight out of
+        // the dismissal broadcast, so refresh it once more a moment later.
+        main.postDelayed(this::postConnectionNotification, 1000);
+    }
+
+    private void postConnectionNotification() {
+        if (BluetoothSender.get(ctx).state() != BluetoothSender.State.CONNECTED) return;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        try {
+            nm.notify(CONNECTION_ID, buildConnectionNotification());
+        } catch (SecurityException ignored) {
+        }
+    }
+
+    /** The "Connected" notification, also used as the background service's notice. */
+    Notification buildConnectionNotification() {
+        String name = lastConnectedName.isEmpty() ? Prefs.deviceName(ctx) : lastConnectedName;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm != null && nm.getNotificationChannel(CONNECTION_CHANNEL) == null) {
+            NotificationChannel ch = new NotificationChannel(CONNECTION_CHANNEL, "Connection",
+                    NotificationManager.IMPORTANCE_DEFAULT);
+            ch.setDescription("Shows when the phone and the computer are connected");
+            nm.createNotificationChannel(ch);
+        }
+        Intent open = new Intent(ctx, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Intent pick = new Intent(ctx, MainActivity.class)
+                .putExtra(MainActivity.EXTRA_PICK_FILES, true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return new Notification.Builder(ctx, CONNECTION_CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+                .setContentTitle("Connected to " + name)
+                .setContentText("PhoneLink is connected to your computer.")
+                .setCategory(Notification.CATEGORY_STATUS)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setDeleteIntent(PendingIntent.getBroadcast(ctx, 5,
+                        new Intent(ctx, AnswerReceiver.class).setAction(ACTION_KEEP_CONNECTION),
+                        PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(PendingIntent.getActivity(ctx, 3, open,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .addAction(new Notification.Action.Builder(null, "Send file",
+                        PendingIntent.getActivity(ctx, 6, pick, PendingIntent.FLAG_IMMUTABLE))
+                        .build())
+                .addAction(new Notification.Action.Builder(null, "Disconnect",
+                        connectionAction(ACTION_DISCONNECT, 7)).build())
+                .build();
+    }
+
+    private PendingIntent connectionAction(String action, int requestCode) {
+        Intent i = new Intent(ctx, AnswerReceiver.class).setAction(action);
+        return PendingIntent.getBroadcast(ctx, requestCode, i, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** The connection notification's "Disconnect" button. */
+    void disconnectFromNotification() {
+        BluetoothSender.get(ctx).disconnect();
+    }
+
+    /** The Bluetooth link to the computer is gone: stop showing the connection notification. */
+    void clearConnectedNotification() {
+        ConnectionService.stop(ctx);
+        connectedNotificationShown = false;
+        lastConnectedName = "";
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(CONNECTION_ID);
     }
 
     private void post(int id, Notification.Builder b) {

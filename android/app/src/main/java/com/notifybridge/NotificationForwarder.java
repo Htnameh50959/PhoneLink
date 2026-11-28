@@ -8,6 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.drawable.Drawable;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.content.ComponentName;
 import android.util.Log;
 import android.os.Bundle;
 import android.util.Base64;
@@ -172,6 +173,16 @@ public class NotificationForwarder extends NotificationListenerService {
         if (phoneState != null) {
             unregisterReceiver(phoneState);
             phoneState = null;
+        }
+        requestRebind(this);
+    }
+
+    static void requestRebind(android.content.Context context) {
+        try {
+            NotificationListenerService.requestRebind(
+                    new ComponentName(context, NotificationForwarder.class));
+        } catch (SecurityException e) {
+            Log.w("PhoneLink", "Cannot rebind notification access; check PhoneLink's notification access setting", e);
         }
     }
 

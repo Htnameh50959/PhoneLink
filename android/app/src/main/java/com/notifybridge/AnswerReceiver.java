@@ -4,10 +4,21 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
-/** Accept / Decline on the "wants to send you files" notification. */
+/**
+ * Buttons and dismissal actions on PhoneLink's own notifications: Accept /
+ * Decline for incoming files, and putting the connection notice back if it's
+ * swiped away while the link to the computer is still up.
+ */
 public class AnswerReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
-        FastLink.get(context).answer(FastLink.ACTION_ACCEPT.equals(intent.getAction()));
+        String action = intent.getAction();
+        if (FastLink.ACTION_KEEP_CONNECTION.equals(action)) {
+            FastLink.get(context).restoreConnectedNotification();
+        } else if (FastLink.ACTION_DISCONNECT.equals(action)) {
+            FastLink.get(context).disconnectFromNotification();
+        } else {
+            FastLink.get(context).answer(FastLink.ACTION_ACCEPT.equals(action));
+        }
     }
 }

@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
     private static final int REQUEST_QR_CAMERA_PERMISSION = 4;
     private static final int REQUEST_QR_BLUETOOTH_PERMISSION = 5;
     private static final int REQUEST_QR_SCAN = 9003;
+    /** The connection notification's "Send file" button asks us to open the file picker. */
+    static final String EXTRA_PICK_FILES = "com.notifybridge.PICK_FILES";
     private String pendingBondAddress;
     private boolean waitingForBond;
     private final BroadcastReceiver bondReceiver = new BroadcastReceiver() {
@@ -386,6 +388,22 @@ public class MainActivity extends Activity {
             if (!on) BluetoothSender.get(this).clearRecent();
             refresh();
         });
+        handlePickFilesIntent();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handlePickFilesIntent();
+    }
+
+    /** Came from the connection notification's "Send file" button. */
+    private void handlePickFilesIntent() {
+        Intent intent = getIntent();
+        if (intent == null || !intent.getBooleanExtra(EXTRA_PICK_FILES, false)) return;
+        intent.removeExtra(EXTRA_PICK_FILES);
+        handler.post(() -> pickToSend(false));
     }
 
     private void bindFeatureSwitch(int id, boolean enabled,
@@ -432,6 +450,11 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         PhoneControlService.repair(this);
+        // The app is visible now (allowed to start a foreground service): keep the
+        // link, and the "Connected" notice, alive after the app is closed again.
+        if (BluetoothSender.get(this).state() == BluetoothSender.State.CONNECTED) {
+            ConnectionService.start(this);
+        }
         handler.post(refresher);
     }
 
