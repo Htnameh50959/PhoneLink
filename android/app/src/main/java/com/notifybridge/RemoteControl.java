@@ -19,7 +19,7 @@ import java.util.concurrent.Executors;
  *
  * Everything goes over the Bluetooth link as it happens ("input" for pointer
  * and keys, "remote" for media, volume, power and the rest), on one sending
- * thread so the order holds. Pointer moves and scrolling are merged while the
+ * thread so the order holds. Only the screen picture uses Wi-Fi. Pointer moves and scrolling are merged while the
  * previous one is still going out, so a slow link never builds a backlog.
  */
 final class RemoteControl {
@@ -212,6 +212,23 @@ final class RemoteControl {
         String token = FileTransfer.randomHex(32);
         J j = new J().put2("type", "remote").put2("cmd", "screen").put2("token", token);
         return BluetoothSender.get(ctx).sendLive(j) ? token : null;
+    }
+
+    // --------------------------------------------------------- keep awake --
+
+    private static final long AWAKE_EVERY_MS = 400;
+    private final android.os.Handler awake = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable awakeTick = new Runnable() {
+        @Override public void run() {
+            out.execute(() -> BluetoothSender.get(ctx).sendKeepAwake());
+            awake.postDelayed(this, AWAKE_EVERY_MS);
+        }
+    };
+
+    /** Remote PC is on screen: keep the Bluetooth link awake so clicks and keys go at once. */
+    void keepAwake(boolean on) {
+        awake.removeCallbacks(awakeTick);
+        if (on) awake.post(awakeTick);
     }
 
     // ------------------------------------------------------------ helpers --

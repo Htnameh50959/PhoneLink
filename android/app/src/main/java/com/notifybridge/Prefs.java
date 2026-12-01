@@ -16,8 +16,16 @@ final class Prefs {
     }
 
     static void clearDevice(Context c) {
-        sp(c).edit().remove("addr").remove("name").remove("pc_fp").remove("pc_port").remove("pc_ips").apply();
+        sp(c).edit().remove("addr").remove("name").remove("pc_fp").remove("pc_port")
+                .remove("pc_ips").remove("pair_secret").apply();
     }
+
+    /** The session key from the computer's QR code (null when paired by address only). */
+    static String pairingSecret(Context c) { return sp(c).getString("pair_secret", null); }
+    static void setPairingSecret(Context c, String secret) {
+        sp(c).edit().putString("pair_secret", secret).apply();
+    }
+    static void clearPairingSecret(Context c) { sp(c).edit().remove("pair_secret").apply(); }
 
     static boolean enabled(Context c) { return sp(c).getBoolean("enabled", true); }
 

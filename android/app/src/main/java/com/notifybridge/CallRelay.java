@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
 final class CallRelay {
 
     private static final class Call {
-        String state, name;
+        String state, name, number;
         PendingIntent answer, decline, hangup;
     }
 
@@ -64,7 +64,20 @@ final class CallRelay {
     /** What the permissions dialog asks for when calls are switched on. */
     static String[] permissions() {
         return new String[]{Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG,
-                Manifest.permission.READ_CONTACTS, Manifest.permission.ANSWER_PHONE_CALLS};
+                Manifest.permission.READ_CONTACTS, Manifest.permission.ANSWER_PHONE_CALLS,
+                Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS};
+    }
+
+    /** True when any of {@link #permissions()} is still missing. */
+    static boolean missingPermission(Context c) {
+        for (String p : permissions()) {
+            if (c.checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) return true;
+        }
+        return false;
+    }
+
+    static boolean canSms(Context c) {
+        return c.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED;
     }
 
     static boolean canControlCalls(Context c) {
@@ -127,6 +140,7 @@ final class CallRelay {
                     Call named = new Call();
                     named.state = tel.state;
                     named.name = c.name;
+                    named.number = telNumber;
                     named.answer = c.answer;
                     named.decline = c.decline;
                     named.hangup = c.hangup;
@@ -146,6 +160,7 @@ final class CallRelay {
         if (state == null || !Prefs.calls(ctx)) return;
         telState = state;
         if (number != null && !number.isEmpty()) telNumber = number;
+        if (!TelephonyManager.EXTRA_STATE_RINGING.equals(state)) unsilence(ctx);
         if (TelephonyManager.EXTRA_STATE_IDLE.equals(state)) {
             telNumber = null;
             dialer = null;
@@ -174,6 +189,7 @@ final class CallRelay {
         Call c = new Call();
         c.state = ringing ? "ringing" : "active";
         String num = telNumber;
+        c.number = num;
         String contact = contactName(ctx, num);
         Call d = dialer;
         if (contact != null) {
@@ -207,6 +223,9 @@ final class CallRelay {
             j.put("app", app);
             j.put("can_answer", canAnswer);
             j.put("can_decline", canDecline);
+            j.put("can_silence", "ringing".equals(c.state));
+            j.put("can_reply", "ringing".equals(c.state) && c.number != null && !c.number.isEmpty()
+                    && canSms(ctx));
         } catch (JSONException e) {
             return;
         }
@@ -235,6 +254,7 @@ final class CallRelay {
 
     private static void ended(Context ctx, String key) {
         if (calls.remove(key) == null) return;
+        if (calls.isEmpty()) unsilence(ctx);
         JSONObject j = new JSONObject();
         try {
             j.put("type", "call");
@@ -246,10 +266,34 @@ final class CallRelay {
         send(ctx, j);
     }
 
-    /** Answer, Decline or Hang up pressed on the computer. */
+    /** Answer, Decline, Hang up, Silence or Reply with message pressed on the computer. */
+    static void act(Context ctx, String key, String action, String text) {
+        if (!Prefs.calls(ctx)) return;
+        if ("silence".equals(action)) {
+            silence(ctx);
+            return;
+        }
+        if ("reply".equals(action)) {
+            Call c = calls.get(key);
+            String number = c != null && c.number != null ? c.number : (TEL.equals(key) ? telNumber : null);
+            String message = text == null ? "" : text.trim();
+            act(ctx, key, "decline");
+            if (number == null || number.isEmpty()) {
+                result(ctx, "reply", false, "This call has no number to text");
+            } else if (message.isEmpty()) {
+                result(ctx, "reply", false, "The message is empty");
+            } else {
+                sendSms(ctx, number, message);
+            }
+            return;
+        }
+        act(ctx, key, action);
+    }
+
     @SuppressWarnings({"deprecation", "MissingPermission"})
     static void act(Context ctx, String key, String action) {
         if (!Prefs.calls(ctx)) return;
+        if ("answer".equals(action)) unsilence(ctx);
         Call c = calls.get(key);
         PendingIntent pi = null;
         if (c != null) {
@@ -278,6 +322,161 @@ final class CallRelay {
             }
         } catch (SecurityException ignored) {
         }
+    }
+
+    // ------------------------------------------------------------ silence --
+    private static volatile boolean ringMuted;
+
+    /** Stop the ringing without declining: mute the ring stream until the call stops ringing. */
+    @SuppressWarnings({"deprecation", "MissingPermission"})
+    static void silence(Context ctx) {
+        try {
+            TelecomManager tm = ctx.getSystemService(TelecomManager.class);
+            if (tm != null) tm.silenceRinger();   // only the default dialer may; harmless otherwise
+        } catch (SecurityException ignored) {
+        }
+        android.media.AudioManager am = ctx.getSystemService(android.media.AudioManager.class);
+        if (am == null || ringMuted) return;
+        try {
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_RING, android.media.AudioManager.ADJUST_MUTE, 0);
+            ringMuted = true;
+            result(ctx, "silence", true, "Ringer silenced");
+        } catch (SecurityException e) {
+            result(ctx, "silence", false, "The phone didn't allow muting the ringer");
+        }
+    }
+
+    static void unsilence(Context ctx) {
+        if (!ringMuted) return;
+        ringMuted = false;
+        android.media.AudioManager am = ctx.getSystemService(android.media.AudioManager.class);
+        if (am == null) return;
+        try {
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_RING, android.media.AudioManager.ADJUST_UNMUTE, 0);
+        } catch (SecurityException ignored) {
+        }
+    }
+
+    // ------------------------------------------------------- SMS and dial --
+    @SuppressWarnings("deprecation")
+    private static void sendSms(Context ctx, String number, String text) {
+        if (!canSms(ctx)) {
+            result(ctx, "reply", false, "PhoneLink needs the SMS permission on the phone");
+            return;
+        }
+        try {
+            int sub = android.telephony.SubscriptionManager.getDefaultSmsSubscriptionId();
+            android.telephony.SmsManager sms;
+            if (Build.VERSION.SDK_INT >= 31) {
+                sms = ctx.getSystemService(android.telephony.SmsManager.class);
+                if (sms != null && sub != android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                    sms = sms.createForSubscriptionId(sub);
+                }
+            } else {
+                sms = sub != android.telephony.SubscriptionManager.INVALID_SUBSCRIPTION_ID
+                        ? android.telephony.SmsManager.getSmsManagerForSubscriptionId(sub)
+                        : android.telephony.SmsManager.getDefault();
+            }
+            if (sms == null) throw new IllegalStateException("no SMS service");
+            sms.sendMultipartTextMessage(number, null, sms.divideMessage(text), null, null);
+            result(ctx, "reply", true, "Message sent to " + number);
+        } catch (RuntimeException e) {
+            result(ctx, "reply", false, "Couldn't send the message: " + e.getMessage());
+        }
+    }
+
+    /** "Call this number" from the computer: the phone places the call (speaker / earpiece as usual). */
+    @SuppressWarnings("MissingPermission")
+    static void dial(Context ctx, String number) {
+        String n = number == null ? "" : number.replaceAll("[^0-9+*#,;]", "");
+        if (n.isEmpty()) {
+            result(ctx, "dial", false, "That isn't a phone number");
+            return;
+        }
+        if (ctx.checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+            result(ctx, "dial", false, "PhoneLink needs the Phone calls permission on the phone");
+            return;
+        }
+        TelecomManager tm = ctx.getSystemService(TelecomManager.class);
+        try {
+            if (tm == null) throw new IllegalStateException("no call service");
+            tm.placeCall(android.net.Uri.fromParts("tel", n, null), new Bundle());
+            result(ctx, "dial", true, "Calling " + n);
+        } catch (RuntimeException e) {
+            result(ctx, "dial", false, "Couldn't place the call: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Recent calls for the computer's Calls page, over Bluetooth like everything else:
+     * {"type": "call_log", "calls": [{name, number, kind, at (ms), seconds}]}, newest first.
+     */
+    static void sendLog(Context ctx, int limit) {
+        out.execute(() -> {
+            JSONObject j = new JSONObject();
+            org.json.JSONArray list = new org.json.JSONArray();
+            String error = null;
+            if (ctx.checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+                error = "PhoneLink needs the Call log permission on the phone";
+            } else {
+                String[] cols = {android.provider.CallLog.Calls.CACHED_NAME, android.provider.CallLog.Calls.NUMBER,
+                        android.provider.CallLog.Calls.TYPE, android.provider.CallLog.Calls.DATE,
+                        android.provider.CallLog.Calls.DURATION};
+                try (android.database.Cursor c = ctx.getContentResolver().query(
+                        android.provider.CallLog.Calls.CONTENT_URI, cols, null, null,
+                        android.provider.CallLog.Calls.DATE + " DESC")) {
+                    int n = Math.max(1, Math.min(limit, 100));
+                    while (c != null && c.moveToNext() && list.length() < n) {
+                        JSONObject e = new JSONObject();
+                        String number = c.getString(1);
+                        String name = c.getString(0);
+                        if (name == null || name.isEmpty()) name = contactName(ctx, number);
+                        e.put("name", name == null ? "" : name);
+                        e.put("number", number == null ? "" : number);
+                        e.put("kind", callKind(c.getInt(2)));
+                        e.put("at", c.getLong(3));
+                        e.put("seconds", c.getLong(4));
+                        list.put(e);
+                    }
+                } catch (RuntimeException | JSONException e) {
+                    error = "Couldn't read the call log: " + e.getMessage();
+                }
+            }
+            try {
+                j.put("type", "call_log");
+                j.put("calls", list);
+                if (error != null) j.put("error", error);
+            } catch (JSONException e) {
+                return;
+            }
+            BluetoothSender.get(ctx).sendLive(j);
+        });
+    }
+
+    private static String callKind(int type) {
+        switch (type) {
+            case android.provider.CallLog.Calls.INCOMING_TYPE: return "incoming";
+            case android.provider.CallLog.Calls.OUTGOING_TYPE: return "outgoing";
+            case android.provider.CallLog.Calls.MISSED_TYPE: return "missed";
+            case android.provider.CallLog.Calls.REJECTED_TYPE: return "declined";
+            case android.provider.CallLog.Calls.BLOCKED_TYPE: return "blocked";
+            case android.provider.CallLog.Calls.VOICEMAIL_TYPE: return "voicemail";
+            default: return "other";
+        }
+    }
+
+    /** How a Silence / Reply / Call request went, so the computer can say so. */
+    private static void result(Context ctx, String action, boolean ok, String message) {
+        JSONObject j = new JSONObject();
+        try {
+            j.put("type", "call_result");
+            j.put("action", action);
+            j.put("ok", ok);
+            j.put("message", message);
+        } catch (JSONException e) {
+            return;
+        }
+        out.execute(() -> BluetoothSender.get(ctx).sendLive(j));
     }
 
     static void disable(Context ctx) {

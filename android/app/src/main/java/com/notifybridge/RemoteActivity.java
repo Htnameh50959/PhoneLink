@@ -172,6 +172,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         super.onResume();
         resumed = true;
         BluetoothSender.get(this).connectNow();
+        rc.keepAwake(true);   // no Bluetooth power saving while controlling: no lag
         rc.requestStatus();
         lastStatusAsk = System.currentTimeMillis();
         updateStream();
@@ -185,6 +186,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         resumed = false;
         stopMotionPointer();
         handler.removeCallbacks(tick);
+        rc.keepAwake(false);
         updateStream();
     }
 
@@ -417,10 +419,14 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         updateStream();
     }
 
+    private ScreenStream.Quality screenQuality() {
+        return ScreenStream.Quality.named(prefs().getString("remote_quality", ScreenStream.Quality.VERY_HIGH.name()));
+    }
+
     private void updateStream() {
         if (stream == null) return;
         if (resumed && tab == SCREEN && Prefs.remoteScreen(this)) {
-            stream.start(ScreenStream.Quality.HIGH_SPEED);
+            stream.start(screenQuality());
         } else {
             stream.stop();
         }
@@ -647,6 +653,19 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         row.setGravity(Gravity.CENTER_VERTICAL);
         View gap = new View(this);
         row.addView(gap, new LinearLayout.LayoutParams(0, 1, 1f));
+        TextView quality = keyButton(screenQuality().label, false);
+        quality.setContentDescription("Picture quality: HD (very high) or Fast");
+        quality.setOnClickListener(v -> {
+            ScreenStream.Quality next = screenQuality() == ScreenStream.Quality.VERY_HIGH
+                    ? ScreenStream.Quality.FAST : ScreenStream.Quality.VERY_HIGH;
+            prefs().edit().putString("remote_quality", next.name()).apply();
+            quality.setText(next.label);
+            Toast.makeText(this, next == ScreenStream.Quality.VERY_HIGH
+                    ? "Very high quality: full resolution, sharp text"
+                    : "Fast: smaller picture, smoother on a busy Wi-Fi", Toast.LENGTH_SHORT).show();
+            updateStream();
+        });
+        row.addView(quality);
         TextView fit = keyButton("Fit", false);
         fit.setOnClickListener(v -> screen.resetZoom());
         row.addView(fit);
@@ -657,7 +676,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         controls.addView(row);
         TextView help = text(12.5f, R.color.text2, false);
         help.setText("Tap to click · two-finger tap: right-click · long-press to drag · two fingers scroll, pinch to zoom. "
-                + "Streaming at high speed for the lowest delay.");
+                + "HD: the computer's full resolution; Fast: smoother on a busy Wi-Fi.");
         help.setPadding(dp(4), dp(6), dp(4), 0);
         controls.addView(help);
         screenKeyBar = keyBar();

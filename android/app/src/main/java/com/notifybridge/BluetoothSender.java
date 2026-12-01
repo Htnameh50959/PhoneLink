@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.concurrent.LinkedBlockingDeque;
@@ -33,6 +34,8 @@ final class BluetoothSender {
 
     /** Must match SERVICE_UUID in desktop/phone_notify_receiver.py */
     static final UUID SERVICE_UUID = UUID.fromString("8f3d6a2e-4c1b-4b7e-9a51-2f6c0d9e7b13");
+    /** Session protocol: 2 adds the HMAC-SHA256 key handshake and capabilities. */
+    static final int PROTOCOL = 2;
 
     enum State { IDLE, CONNECTING, CONNECTED, OFFLINE }
 
@@ -76,6 +79,8 @@ final class BluetoothSender {
     private volatile int sentCount;
     private volatile int changeCounter; // bumps whenever the recent list changes
     private volatile boolean reconnectSuppressed;
+    private volatile boolean sessionAuthenticated;
+    private volatile String lastNonce;
 
     private BluetoothSender(Context ctx) {
         this.ctx = ctx;
@@ -123,7 +128,10 @@ final class BluetoothSender {
      */
     boolean sendLive(JSONObject message) {
         if (!deliveryEnabled(message)) return false;
-        if (state != State.CONNECTED) return false;
+        // Ask the socket, not the state flag: the flag can lag behind a link that
+        // works (a reconnect racing the sender's "offline"), and then every call
+        // and remote reply would be dropped while notifications still go through.
+        if (!linkUp()) return false;
         try {
             write(message);
             return true;
@@ -132,6 +140,32 @@ final class BluetoothSender {
             fail(e);
             return false;
         }
+    }
+
+    /**
+     * An empty line: nothing for the computer to do, but it keeps the Bluetooth
+     * link out of power saving ("sniff"), where every message waits up to a few
+     * hundred ms for the radio to wake. Only while Remote PC is on screen.
+     */
+    boolean sendKeepAwake() {
+        if (!linkUp()) return false;
+        try {
+            synchronized (this) {
+                ensureConnected();
+                out.write('\n');
+                out.flush();
+            }
+            return true;
+        } catch (IOException | SecurityException e) {
+            return false;
+        }
+    }
+
+    /** A socket to the chosen computer is open (write() won't have to connect first). */
+    private synchronized boolean linkUp() {
+        String address = Prefs.deviceAddress(ctx);
+        return !reconnectSuppressed && socket != null && socket.isConnected()
+                && address != null && address.equals(connectedAddress);
     }
 
     /** A notification that went over Wi-Fi Direct instead: still count it and list it. */
@@ -287,9 +321,17 @@ final class BluetoothSender {
             } else {
                 // Computer is probably off or the receiver isn't running. Keep the message and wait.
                 queue.offerFirst(msg);
-                state = State.OFFLINE;
-                FastLink.get(ctx).clearConnectedNotification();
-                pause(RETRY_WHEN_OFFLINE_MS);
+                // Another thread (the keeper, a call) may have reconnected while we
+                // waited between attempts: don't mark a working link offline.
+                boolean offline;
+                synchronized (this) {
+                    offline = socket == null;
+                    if (offline) state = State.OFFLINE;
+                }
+                if (offline) {
+                    FastLink.get(ctx).clearConnectedNotification();
+                    pause(RETRY_WHEN_OFFLINE_MS);
+                }
             }
         }
     }
@@ -340,7 +382,10 @@ final class BluetoothSender {
         String address = Prefs.deviceAddress(ctx);
         if (address == null) throw new IOException("No computer chosen");
 
-        if (socket != null && socket.isConnected() && address.equals(connectedAddress)) return;
+        if (socket != null && socket.isConnected() && address.equals(connectedAddress)) {
+            state = State.CONNECTED; // heal a flag that fell behind the live socket
+            return;
+        }
         closeSocket();
 
         if (Build.VERSION.SDK_INT >= 31) {
@@ -378,12 +423,24 @@ final class BluetoothSender {
         lastError = null;
         watchForDisconnect(s);
 
+        sessionAuthenticated = false;
         // Introduce ourselves so the computer can show which phone connected.
         try {
             JSONObject hello = new JSONObject();
             hello.put("type", "hello");
-            hello.put("protocol", 1);
+            hello.put("protocol", PROTOCOL);
+            hello.put("app", "2.0");
+            hello.put("android", Build.VERSION.RELEASE);
             hello.put("phone", Build.MANUFACTURER + " " + Build.MODEL);
+            hello.put("auth", true);
+            org.json.JSONArray capabilities = new org.json.JSONArray();
+            for (String capability : new String[]{"notifications", "clipboard_text",
+                    "clipboard_image", "files", "ring", "media", "links", "screen",
+                    "remote", "calls", "status", "auth", "ping", "mirror_quality", "rotate",
+                    "phone_api", "notes", "camera", "extension", "collab"}) {
+                capabilities.put(capability);
+            }
+            hello.put("capabilities", capabilities);
             // Who we are for file transfers, and where the computer can reach us.
             FileTransfer ft = FileTransfer.get(ctx);
             ft.start();
@@ -433,6 +490,99 @@ final class BluetoothSender {
         socket = null;
         out = null;
         connectedAddress = null;
+        sessionAuthenticated = false;
+        lastNonce = null;
         if (state == State.CONNECTED) state = State.IDLE;
+    }
+
+    // --------------------------------------------------------- session key --
+    /**
+     * Answer the computer's challenge with HMAC-SHA256 over the pairing secret,
+     * bound to the computer's Bluetooth address (so it cannot be replayed for
+     * another computer) and to the challenge nonce.
+     */
+    void answerChallenge(JSONObject challenge) {
+        String secret = Prefs.pairingSecret(ctx);
+        String nonce = challenge.optString("nonce");
+        if (secret == null || secret.length() != 64) {
+            suppressReconnect("This computer requires a session key: pair again with its QR code");
+            return;
+        }
+        if (nonce.isEmpty()) {
+            suppressReconnect("The computer sent an empty authentication challenge");
+            return;
+        }
+        String address = Prefs.deviceAddress(ctx);
+        String mac = hmacHex(secret, "phonelink-auth-v1|" + nonce + "|"
+                + (address == null ? "" : address.toUpperCase(Locale.US)));
+        if (mac == null) {
+            suppressReconnect("The saved session key is damaged: pair again");
+            return;
+        }
+        try {
+            JSONObject reply = new JSONObject();
+            reply.put("type", "auth_response");
+            reply.put("v", 1);
+            reply.put("nonce", nonce);
+            reply.put("mac", mac);
+            lastNonce = nonce;
+            sendNow(reply);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** The computer proved it holds the same key, so both sides are authenticated. */
+    void acceptSession(JSONObject message) {
+        String secret = Prefs.pairingSecret(ctx);
+        String nonce = lastNonce;
+        String expected = secret == null || nonce == null ? null
+                : hmacHex(secret, "phonelink-auth-v1-pc|" + nonce);
+        if (expected == null || !expected.equalsIgnoreCase(message.optString("mac"))) {
+            suppressReconnect("The computer could not prove the session key");
+            return;
+        }
+        sessionAuthenticated = true;
+        lastError = null;
+    }
+
+    boolean authenticated() {
+        return sessionAuthenticated;
+    }
+
+    /** Stop retrying until the user connects or pairs again, and say why. */
+    void suppressReconnect(String why) {
+        reconnectSuppressed = true;
+        lastError = why;
+        state = State.OFFLINE;
+        FastLink.get(ctx).sessionFailed(why);
+    }
+
+    /** The computer asked us to drop the link and come back (a real reconnect test). */
+    synchronized void reconnectNow() {
+        sessionAuthenticated = false;
+        reconnectSuppressed = false;
+        closeSocket();
+        state = State.IDLE;
+        FastLink.get(ctx).clearConnectedNotification();
+        wakeUp();
+        connectNow();
+    }
+
+    private static String hmacHex(String secretHex, String message) {
+        try {
+            if (secretHex == null || secretHex.length() != 64) return null;
+            byte[] key = new byte[32];
+            for (int i = 0; i < key.length; i++) {
+                key[i] = (byte) Integer.parseInt(secretHex.substring(i * 2, i * 2 + 2), 16);
+            }
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(key, "HmacSHA256"));
+            byte[] digest = mac.doFinal(message.getBytes(StandardCharsets.UTF_8));
+            StringBuilder text = new StringBuilder(digest.length * 2);
+            for (byte value : digest) text.append(String.format(Locale.US, "%02x", value));
+            return text.toString();
+        } catch (Exception error) {
+            return null;
+        }
     }
 }

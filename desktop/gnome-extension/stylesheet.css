@@ -1,0 +1,93 @@
+/* PhoneLink top-bar quick panel. Translucent colours, so it suits light and dark shells. */
+
+.pl-panel-label { margin-left: 4px; font-feature-settings: "tnum"; }
+
+.pl-menu { min-width: 360px; }
+
+/* our rows hold widgets, not a label: no hover highlight, tighter padding */
+.pl-item, .pl-item:hover, .pl-item:focus, .pl-item:active {
+    background-color: transparent;
+    padding: 4px 10px;
+}
+
+/* phone card */
+.pl-card {
+    spacing: 12px;
+    padding: 12px;
+    border-radius: 16px;
+    background-color: rgba(127, 127, 127, 0.12);
+}
+.pl-card-icon-box {
+    width: 40px; height: 40px;
+    border-radius: 999px;
+    background-gradient-direction: vertical;
+    background-gradient-start: #6c8bff;
+    background-gradient-end: #415fff;
+}
+.pl-card-icon { icon-size: 20px; color: #ffffff; }
+.pl-card-title { font-weight: bold; font-size: 1.05em; }
+.pl-card-subtitle { font-size: 0.85em; color: rgba(127, 127, 127, 1); }
+
+.pl-pill {
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-weight: bold;
+    color: #ffffff;
+    background-color: #415fff;
+}
+.pl-pill:hover, .pl-pill:focus { background-color: #5873ff; }
+
+/* incoming / ongoing call */
+.pl-call {
+    spacing: 10px;
+    padding: 10px 12px;
+    border-radius: 16px;
+    background-color: rgba(23, 163, 90, 0.16);
+}
+.pl-call-title { font-weight: bold; }
+.pl-call-buttons { spacing: 8px; }
+.pl-call-button {
+    width: 38px; height: 38px;
+    border-radius: 999px;
+    color: #ffffff;
+}
+.pl-call-answer { background-color: #17a35a; }
+.pl-call-answer:hover, .pl-call-answer:focus { background-color: #1bb866; }
+.pl-call-decline { background-color: #e5484d; }
+.pl-call-decline:hover, .pl-call-decline:focus { background-color: #f05a5f; }
+.pl-call-soft { background-color: rgba(127, 127, 127, 0.35); }
+.pl-call-soft:hover, .pl-call-soft:focus { background-color: rgba(127, 127, 127, 0.5); }
+
+/* quick tiles */
+.pl-grid { spacing: 6px; }
+.pl-grid-row { spacing: 6px; }
+.pl-tile {
+    width: 78px;
+    padding: 10px 2px 8px;
+    border-radius: 14px;
+    background-color: rgba(127, 127, 127, 0.10);
+}
+.pl-tile:hover, .pl-tile:focus { background-color: rgba(127, 127, 127, 0.22); }
+.pl-tile-icon {
+    width: 34px; height: 34px;
+    border-radius: 999px;
+    background-color: rgba(65, 95, 255, 0.18);
+    color: #6c8bff;
+}
+.pl-tile-label { font-size: 0.8em; margin-top: 6px; }
+.pl-tile:checked { background-color: rgba(65, 95, 255, 0.28); }
+.pl-tile:checked .pl-tile-icon { background-color: #415fff; color: #ffffff; }
+
+/* phone media */
+.pl-media {
+    spacing: 6px;
+    padding: 6px 6px 6px 12px;
+    border-radius: 14px;
+    background-color: rgba(127, 127, 127, 0.10);
+}
+.pl-media-label { font-size: 0.9em; }
+.pl-round-button {
+    width: 32px; height: 32px;
+    border-radius: 999px;
+}
+.pl-round-button:hover, .pl-round-button:focus { background-color: rgba(127, 127, 127, 0.25); }

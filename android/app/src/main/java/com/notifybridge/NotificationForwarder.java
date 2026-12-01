@@ -75,7 +75,10 @@ public class NotificationForwarder extends NotificationListenerService {
                 && "shade_copies".equals(n.getChannelId())) return;
         // Calls get their own message (Answer / Decline on the computer), never a plain notification.
         if (CallRelay.isCall(n)) {
-            if (Prefs.calls(this)) CallRelay.posted(this, sbn, appLabel(sbn, n.extras));
+            // Our own "wants to send you files" prompt uses the call category to ring; it isn't a call.
+            if (Prefs.calls(this) && !getPackageName().equals(sbn.getPackageName())) {
+                CallRelay.posted(this, sbn, appLabel(sbn, n.extras));
+            }
             return;
         }
         if (!Prefs.enabled(this)) return;

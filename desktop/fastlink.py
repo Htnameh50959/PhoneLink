@@ -27,18 +27,30 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 from filetransfer import API, TransferNode, local_ips, PORT
 from calls import Calls
 from notification_policy import load_settings, set_lock_on_disconnect
 from remote import Remote
+import clipboard_filter
+import hub
+import quality
+import session as sessions
 from store import load_trusted, save_trusted
 from url_utils import validate_http_url
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
 IDLE_CLOSE_S = 120
 FIND_TIMEOUT_S = 45
+# After Wi-Fi Direct fails to start, don't make every send wait for it again.
+P2P_RETRY_AFTER_S = 600
+# What to do when the phone and this computer share no network (shown on both sides).
+OFF_NETWORK = ("The phone isn't on this computer's Wi-Fi. Turn on the phone's hotspot, "
+               "connect this computer to it, then try again.")
+OFF_NETWORK_PHONE = ("Not on the same Wi-Fi as the computer. Turn on your hotspot, "
+                     "connect the computer to it, then try again.")
 MAX_CLIPBOARD = 100_000
 MAX_CLIPBOARD_IMAGE = 1_000_000
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
@@ -57,15 +69,18 @@ def _clipboard_image_supported():
 
 
 def _read_clipboard_image():
-    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
-        types = subprocess.run(["wl-paste", "--list-types"], capture_output=True,
-                               check=True, timeout=3).stdout.decode("ascii", "ignore").splitlines()
-        read = lambda mime: ["wl-paste", "--type", mime]
-    elif os.environ.get("DISPLAY") and shutil.which("xclip"):
+    # Prefer xclip: on GNOME Wayland every wl-paste call maps a hidden window to
+    # grab focus, which flashes a "wl-clipboard" icon in the dock on each poll.
+    # Mutter mirrors the Wayland clipboard to XWayland, so xclip sees the same data.
+    if os.environ.get("DISPLAY") and shutil.which("xclip"):
         types = subprocess.run(["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"],
                                capture_output=True, check=True, timeout=3).stdout.decode(
                                    "ascii", "ignore").splitlines()
         read = lambda mime: ["xclip", "-selection", "clipboard", "-t", mime, "-o"]
+    elif os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+        types = subprocess.run(["wl-paste", "--list-types"], capture_output=True,
+                               check=True, timeout=3).stdout.decode("ascii", "ignore").splitlines()
+        read = lambda mime: ["wl-paste", "--type", mime]
     else:
         raise RuntimeError("Image clipboard needs wl-paste or xclip")
     mime = next((candidate for candidate in IMAGE_MIMES if candidate in types), None)
@@ -125,10 +140,14 @@ class BtLink:
 
 
 class Bridge:
-    def __init__(self, show_note, set_clipboard, log):
+    def __init__(self, show_note, set_clipboard, log, record_event=None):
         self.show_note = show_note
         self.set_clipboard = set_clipboard
         self.log = log
+        self.record_event = record_event or (lambda *_a, **_k: None)
+        self.discovery_status = {}      # mDNS advertisement, filled by the receiver
+        self.ledger = None              # session.ReconnectLedger, set by the receiver
+        self.sync = None                # sync_engine.SyncWorker, set by the receiver
         self.lock = threading.RLock()
         self.bt = None
         self.bt_links = {}
@@ -138,6 +157,7 @@ class Bridge:
         self.phone = {}                    # the phone's transfer identity: fingerprint, port, ips, alias
         self.p2p_up = False
         self.offered_at = 0.0
+        self.p2p_failed_at = 0.0   # when Wi-Fi Direct last failed to start
         self.last_activity = time.time()
         self.sending = 0
         self.cancel_requested = threading.Event()
@@ -150,18 +170,22 @@ class Bridge:
                                  on_activity=self._touch)
         self.node.start()
         self.remote = Remote(log=log, send=self._bt_send, touch=self._touch, set_clipboard=set_clipboard)
+        self.remote.name_for = self._alias_for
         self.node.routes[("GET", API + "/screen")] = self.remote.serve_screen
         self.node.routes[("POST", API + "/mirror")] = self.remote.serve_mirror
+        self.node.routes[("POST", API + "/camera")] = self.remote.serve_camera
         self.calls = Calls(log=log, send=self._bt_send, remote=self.remote)
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._report_progress, name="progress", daemon=True).start()
         threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
+        threading.Thread(target=self._ping_loop, name="link-ping", daemon=True).start()
 
     def _touch(self):
         self.last_activity = time.time()
 
     # ------------------------------------------------------------ bluetooth --
     def bt_attached(self, link):
+        link.monitor = quality.LinkMonitor()
         with self.lock:
             self.connection_epoch += 1
             self.bt = link
@@ -169,8 +193,10 @@ class Bridge:
         self.remote.phone_name = link.name
         # Tell the phone who we are and where to find us for file transfers.
         try:
-            link.send({"type": "pc_hello", "protocol": 1, "fingerprint": self.node.me.fingerprint, "port": self.node.me.port,
-                       "alias": self.node.me.alias, "ips": local_ips()})
+            link.send({"type": "pc_hello", "protocol": sessions.PROTOCOL_VERSION,
+                       "auth": "hmac-sha256", "fingerprint": self.node.me.fingerprint,
+                       "port": self.node.me.port, "alias": self.node.me.alias,
+                       "ips": local_ips()})
         except OSError:
             pass
 
@@ -219,8 +245,61 @@ class Bridge:
         if result.returncode:
             self.log(f"Walk-away lock failed: {result.stderr.strip()[:200]}")
 
+    # ------------------------------------------------------ link quality --
+    def note_rx(self, link):
+        """Any line from the phone proves the link is alive (called per message)."""
+        monitor = getattr(link, "monitor", None)
+        if monitor is not None:
+            monitor.received()
+
+    def _ping_loop(self):
+        """Measure each phone's round trip. Phones whose app has no "ping"
+        capability are left alone and reported as not measured."""
+        while True:
+            time.sleep(quality.PING_INTERVAL_S)
+            with self.lock:
+                links = [d.get("link") for d in self.phone_devices.values() if d.get("link")]
+            for link in links:
+                monitor = getattr(link, "monitor", None)
+                if monitor is None or not monitor.supports_ping_capability:
+                    continue
+                try:
+                    link.send(monitor.next_ping())
+                except OSError:
+                    pass
+
+    def _alias_for(self, phone):
+        with self.lock:
+            device = self.phone_devices.get(str(phone or ""))
+            return device.get("alias") if device else None
+
+    def _link_report(self, link, address):
+        monitor = getattr(link, "monitor", None)
+        if monitor is None:
+            return {}
+        snapshot = monitor.snapshot()
+        drops = 0
+        if self.ledger is not None and address:
+            try:
+                drops = quality.drops_since(self.ledger.events(limit=200, address=address),
+                                            address, time.time() - 3600)
+            except (OSError, ValueError):
+                drops = 0
+        snapshot["drops_last_hour"] = drops
+        snapshot["quality"] = quality.score(snapshot, drops)
+        return snapshot
+
     def on_phone_hello(self, msg, link=None):
-        """The phone's hello carries its transfer fingerprint, port and addresses."""
+        """The phone's hello carries its identity, capabilities and transfer details."""
+        hello = sessions.describe_hello(msg)
+        if link is not None:
+            link.hello = hello
+            monitor = getattr(link, "monitor", None)
+            if monitor is not None:
+                capable = "ping" in (hello.get("capabilities") or [])
+                monitor.supports_ping_capability = capable
+                if not capable:
+                    monitor.supports_ping = False
         if msg.get("fingerprint"):
             alias = msg.get("phone") or "phone"
             address = getattr(link, "address", None) if link is not None else None
@@ -229,7 +308,8 @@ class Bridge:
             phone_id = str(msg["fingerprint"])
             device = {"id": phone_id, "fingerprint": phone_id,
                       "port": int(msg.get("port") or PORT),
-                      "ips": msg.get("ips") or [], "alias": alias, "link": link}
+                      "ips": msg.get("ips") or [], "alias": alias, "link": link,
+                      "address": address, "hello": hello}
             with self.lock:
                 self.bt_links.pop(id(link), None)
                 self.phone_devices[phone_id] = device
@@ -273,9 +353,29 @@ class Bridge:
         elif t == "input":
             self.remote.on_input(msg)
         elif t == "remote":
-            self.remote.on_command(msg)
+            self.remote.on_command(msg, phone_id)
+        elif t == "api_key":
+            with self.lock:
+                device = self.phone_devices.get(phone_id or "")
+                if device is not None:
+                    device["api"] = {"key": str(msg.get("key") or ""),
+                                     "port": int(msg.get("port") or PORT),
+                                     "ips": msg.get("ips") or [], "at": time.time()}
+                    waiter = device.pop("api_waiter", None)
+                else:
+                    waiter = None
+            if waiter is not None:
+                waiter.set()
+        elif t == "pong":
+            monitor = getattr(link, "monitor", None)
+            if monitor is not None:
+                monitor.pong(msg)
         elif t == "call":
             self.calls.on_call(msg, phone_id or phone)
+        elif t == "call_result":
+            self.calls.on_result(msg, phone_id or phone)
+        elif t == "call_log":
+            self.calls.on_log(msg, phone_id or phone)
         elif t == "p2p_request":
             self.log(f"{phone} asks for Wi-Fi Direct ({msg.get('reason', '?')})")
             threading.Thread(target=self._offer, args=(phone_id,), daemon=True).start()
@@ -355,6 +455,104 @@ class Bridge:
             link.disconnect()
         return True
 
+    def reconnect_phone(self, phone=None):
+        """Ask the phone to drop and re-establish the link, so a real reconnect is
+        exercised instead of assumed."""
+        device = self._device(phone)
+        if not device:
+            raise RuntimeError("Connect a phone first")
+        link = device.get("link")
+        if not link:
+            raise RuntimeError("No Bluetooth link to that phone")
+        if not self._bt_send({"type": "session_reconnect"}, phone):
+            raise RuntimeError("Phone is not connected")
+        self.record_event(getattr(link, "address", None), device.get("alias"),
+                          "reconnect_requested", "asked the phone to reconnect")
+        threading.Timer(0.6, link.disconnect).start()
+        return True
+
+    # ------------------------------------------------ infinite collaboration --
+    def collab_status(self):
+        proc = getattr(self, "collab_proc", None)
+        running = proc is not None and proc.poll() is None
+        return {"running": running, "phone": getattr(self, "collab_phone", None) if running else None}
+
+    def collab_enter(self, phone=None, entry_y=None):
+        """Mouse and keyboard to the phone (collab_window.py); a second call ends it."""
+        proc = getattr(self, "collab_proc", None)
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            return {"stopped": True}
+        device = self._device(phone)
+        if not device:
+            raise RuntimeError("Connect a phone first")
+        side = (load_settings().get("collab") or {}).get("side", "right")
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "collab_window.py")
+        command = [sys.executable, script, device.get("alias") or "Phone", side]
+        if entry_y is not None:
+            command.append(str(float(entry_y)))
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, start_new_session=True)
+        self.collab_proc, self.collab_phone = proc, device["id"]
+        self._bt_send({"type": "collab_start"}, device["id"])
+        self.log(f"Mouse and keyboard now control {device.get('alias')}")
+
+        def relay():
+            for line in proc.stdout:
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(event, dict) or not isinstance(event.get("e"), str):
+                    continue
+                if event["e"] == "exit":
+                    break
+                if event["e"] == "files":
+                    try:
+                        self.send_files([p for p in event.get("paths") or [] if isinstance(p, str)],
+                                        device["id"])
+                    except RuntimeError as error:
+                        self.log(f"Shared mouse: couldn't send files: {error}")
+                    continue
+                self._bt_send({**event, "type": "phone_input"}, device["id"])
+            if proc.poll() is None:
+                proc.terminate()
+            self._bt_send({"type": "phone_input", "e": "cursor_hide"}, device["id"])
+            self._bt_send({"type": "collab_stop"}, device["id"])
+            self.log("Mouse and keyboard are back on the computer")
+
+        threading.Thread(target=relay, name="collab", daemon=True).start()
+        return {"started": True}
+
+    def phone_api(self, phone=None, refresh=False, timeout=6):
+        """Where and how to reach the phone's own data API (PhoneApi.java).
+
+        The key comes from the phone over the authenticated Bluetooth link; the
+        address is the phone's transfer server, on the same Wi-Fi or over Wi-Fi
+        Direct (which this may start)."""
+        device = self._device(phone)
+        if not device:
+            raise RuntimeError("Connect a phone first")
+        api = device.get("api")
+        if refresh or not api or not api.get("key"):
+            waiter = threading.Event()
+            with self.lock:
+                device["api_waiter"] = waiter
+            if not self._bt_send({"type": "api_key_request"}, device["id"]):
+                raise RuntimeError("Phone is not connected")
+            if not waiter.wait(timeout):
+                raise RuntimeError("The phone app did not answer; update PhoneLink on the phone")
+            api = device.get("api") or {}
+        peer = device.get("api_peer")
+        if refresh or not peer or time.time() - peer[2] > 120:
+            found = self._reach_phone(device)
+            if not found:
+                raise RuntimeError(OFF_NETWORK)
+            peer = (found.ip, found.port, time.time())
+            device["api_peer"] = peer
+        self._touch()
+        return {"base": f"http://{peer[0]}:{peer[1]}{API}/phone/", "key": api["key"],
+                "phone": device["id"]}
+
     def select_phone(self, phone):
         with self.lock:
             if phone and str(phone) not in self.phone_devices:
@@ -365,7 +563,7 @@ class Bridge:
         try:
             peer = self._reach_phone(device)
             if not peer:
-                self._notify("Files not sent", "Couldn't reach the phone over Wi-Fi or Wi-Fi Direct.")
+                self._notify("Files not sent", OFF_NETWORK)
                 return
             deadline = time.time() + 90
             while True:
@@ -403,7 +601,9 @@ class Bridge:
         if peer:
             return peer
         # No shared network: Wi-Fi Direct. The phone registers with us once it has joined.
-        self._offer(device.get("id"))
+        # If it can't start, give up now instead of waiting the full search time.
+        if not self._offer(device.get("id")):
+            return None
         return self.node.find(fp, timeout=FIND_TIMEOUT_S)
 
     def send_clipboard(self, text, phone=None):
@@ -414,6 +614,35 @@ class Bridge:
         if text == rtext and time.time() - rtime < 15:
             return False  # it just came from the phone: don't bounce it back
         return self._bt_send({"type": "clipboard", "text": text}, phone)
+
+    def clipboard_from_pc(self, text):
+        """The desktop clipboard changed (reported by the GNOME extension).
+
+        Sent to every connected phone only when automatic sync is on, and never
+        when it looks like a secret and the filter is on."""
+        text = str(text or "")[:MAX_CLIPBOARD]
+        if not text.strip():
+            return {"sent": False, "reason": "empty"}
+        settings = load_settings()
+        if not settings.get("clipboard_auto_sync"):
+            return {"sent": False, "reason": "automatic sync is off"}
+        last, at = self.remote_clip
+        if text == last and time.time() - at < 30:
+            return {"sent": False, "reason": "it came from the phone"}
+        if settings.get("clipboard_filter_sensitive", True):
+            reason = clipboard_filter.sensitive_reason(text)
+            if reason:
+                self.log(f"Not syncing the clipboard: it looks like {reason}")
+                return {"sent": False, "reason": f"looks like {reason}"}
+        with self.lock:
+            phones = [d["id"] for d in self.phone_devices.values()]
+        sent = sum(1 for phone in phones if self._bt_send({"type": "clipboard", "text": text}, phone))
+        if sent:
+            try:
+                hub.record_clipboard(text, "PC")
+            except Exception as error:  # noqa: BLE001
+                self.log(f"Clipboard history: {error}")
+        return {"sent": bool(sent), "phones": sent}
 
     def send_clipboard_image(self, image, mime, phone=None):
         if not isinstance(image, bytes) or not image or len(image) > MAX_CLIPBOARD_IMAGE:
@@ -427,12 +656,35 @@ class Bridge:
                               "data": base64.b64encode(image).decode("ascii")}, device["id"])
 
     def status(self):
+        phones = []
+        with self.lock:
+            devices = list(self.phone_devices.values())
+        mirrors = self.remote.mirror_status()
+        cameras = self.remote.cameras.status()
+        for device in devices:
+            hello = device.get("hello") or {}
+            link = device.get("link")
+            address = device.get("address") or getattr(link, "address", None)
+            phones.append({
+                "link": self._link_report(link, address),
+                "mirror": mirrors.get(device["id"]),
+                "camera": cameras.get(device["id"]),
+                "id": device["id"], "name": device["alias"],
+                "status": self.phone_status.get(device["id"], {}),
+                "address": device.get("address") or getattr(link, "address", None),
+                "session": {"mode": getattr(link, "auth_mode", "address"),
+                            "address": device.get("address") or getattr(link, "address", None),
+                            "app": hello.get("app"), "protocol": hello.get("protocol"),
+                            "android": hello.get("android"),
+                            "capabilities": hello.get("capabilities") or []},
+                "capabilities": hello.get("capabilities") or [],
+            })
         return {"ok": True, "phone": self.bt.name if self.bt else None, "wifi_direct": self.p2p_up,
                 "transfer_port": self.node.me.port, "transfers": self.node.busy, "progress": self.progress(),
-                "phone_status": self.phone_status,
-                "phones": [{"id": d["id"], "name": d["alias"],
-                            "status": self.phone_status.get(d["id"], {})}
-                           for d in self.phone_devices.values()]}
+                "phone_status": self.phone_status, "phones": phones,
+                "mirrors": mirrors, "cameras": cameras, "extension": self.remote.extension_status(),
+                "collab": self.collab_status(), "remote": self.remote.remote_status(),
+                "mdns": self.discovery_status}
 
     def ring_phone(self, phone=None):
         if not self._bt_send({"type": "ring"}, phone):
@@ -488,18 +740,31 @@ class Bridge:
 
     # --------------------------------------------------------- Wi-Fi Direct --
     def _offer(self, phone=None):
-        """Start Wi-Fi Direct and invite the phone over Bluetooth."""
+        """Start Wi-Fi Direct and invite the phone over Bluetooth.
+
+        False when it can't start (or failed recently): the phone is then told
+        right away, with the hotspot advice, instead of waiting for an invitation.
+        """
         with self.lock:
             bt = self.bt_links.get(str(phone)) if phone else self.bt
-            if not bt or time.time() - self.offered_at < 10:
-                return
-            self.offered_at = time.time()
+            if not bt:
+                return False
+            if time.time() - self.offered_at < 10:
+                return True  # an offer is already on its way
+            recently_failed = time.time() - self.p2p_failed_at < P2P_RETRY_AFTER_S
+            if not recently_failed:
+                self.offered_at = time.time()
+        if recently_failed:
+            self.log("Wi-Fi Direct failed recently; not retrying yet")
+            self._p2p_unavailable(bt)
+            return False
         try:
             info = helper("up")
         except (RuntimeError, OSError, ValueError) as e:
             self.log(f"Wi-Fi Direct: {e}")
-            self._notify("Couldn't start Wi-Fi Direct", str(e))
-            return
+            self.p2p_failed_at = time.time()
+            self._p2p_unavailable(bt)
+            return False
         self.p2p_up = True
         self._touch()
         self.node.join_all()  # discovery on the new link too
@@ -510,6 +775,15 @@ class Bridge:
             self.log(f"Invited the phone to Wi-Fi Direct '{info['ssid']}'")
         except OSError as e:
             self.log(f"Couldn't send the invitation: {e}")
+            return False
+        return True
+
+    def _p2p_unavailable(self, bt):
+        """Tell the phone not to wait for Wi-Fi Direct, and what to do instead."""
+        try:
+            bt.send({"type": "p2p_unavailable", "reason": OFF_NETWORK_PHONE})
+        except OSError:
+            pass
 
     def _idle_watch(self):
         while True:
@@ -539,6 +813,10 @@ class Bridge:
         self.remote_clip = (text, time.time())
         self.log(f"Clipboard from {phone} ({len(text)} characters)")
         self.set_clipboard(text)
+        try:
+            hub.record_clipboard(text, f"Phone · {phone}")
+        except Exception as error:  # noqa: BLE001 - history must never break the sync
+            self.log(f"Clipboard history: {error}")
 
     def _clipboard_image_from_phone(self, msg, phone):
         mime = msg.get("mime")
@@ -569,11 +847,11 @@ class Bridge:
     def set_image_clipboard(self, data, mime):
         if not _clipboard_image_supported():
             raise RuntimeError("Image clipboard needs wl-copy or xclip")
-        if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy"):
-            result = subprocess.run(["wl-copy", "--type", mime], input=data, capture_output=True, timeout=5)
-        else:
+        if os.environ.get("DISPLAY") and shutil.which("xclip"):
             result = subprocess.run(["xclip", "-selection", "clipboard", "-t", mime, "-i"],
                                     input=data, capture_output=True, timeout=5)
+        else:
+            result = subprocess.run(["wl-copy", "--type", mime], input=data, capture_output=True, timeout=5)
         if result.returncode:
             raise RuntimeError(result.stderr.decode("utf-8", "replace")[:200] or "clipboard command failed")
 
@@ -660,7 +938,85 @@ class Bridge:
                         resp = {"ok": True, "sent": self.send_clipboard(
                             req.get("text") or "", req.get("phone"))}
                     elif cmd == "phone_screen":
-                        self.remote.request_mirror()
+                        quality = req.get("quality") or load_settings().get("mirror")
+                        self.remote.request_mirror(req.get("phone"), quality)
+                        resp = {"ok": True}
+                    elif cmd == "mirror_config":
+                        from remote import mirror_quality
+                        config = mirror_quality(req.get("quality") or {})
+                        if not config:
+                            raise ValueError("No quality given")
+                        if not self._bt_send({"type": "mirror_config", **config}, req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True, "sent": config}
+                    elif cmd == "phone_api":
+                        resp = {"ok": True, **self.phone_api(req.get("phone"), bool(req.get("refresh")))}
+                    elif cmd == "request_permission":
+                        name = str(req.get("name") or "")
+                        if name not in ("files", "media", "calendar", "camera", "rotate"):
+                            raise ValueError("Unknown permission")
+                        if not self._bt_send({"type": "request_permission", "name": name},
+                                             req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True}
+                    elif cmd == "clipboard_pc":
+                        resp = {"ok": True, **self.clipboard_from_pc(req.get("text"))}
+                    elif cmd == "camera_start":
+                        config = dict(load_settings().get("camera") or {})
+                        config.update({k: req[k] for k in ("facing", "width", "height", "fps")
+                                       if k in req})
+                        self.remote.request_camera(req.get("phone"), {
+                            k: config[k] for k in ("facing", "width", "height", "fps") if k in config})
+                        resp = {"ok": True}
+                    elif cmd == "camera_stop":
+                        self.remote.stop_camera(req.get("phone"))
+                        resp = {"ok": True}
+                    elif cmd == "camera_config":
+                        config = {k: req[k] for k in ("facing", "width", "height", "fps") if k in req}
+                        if not self._bt_send({"type": "camera_config", **config}, req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True}
+                    elif cmd == "open_note":
+                        if not self._bt_send({"type": "open_note", "id": str(req.get("id") or "")},
+                                             req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True}
+                    elif cmd == "sync_now":
+                        what = str(req.get("what") or "notes")
+                        if what not in ("notes", "photos"):
+                            raise ValueError("Unknown sync")
+                        worker = getattr(self, "sync", None)
+                        if worker is None:
+                            raise RuntimeError("Background sync is not running")
+                        worker.request(what)
+                        resp = {"ok": True}
+                    elif cmd == "extension_start":
+                        config = dict(load_settings().get("extension") or {})
+                        config.update({k: req[k] for k in ("width", "height", "fps", "portrait")
+                                       if k in req})
+                        self.remote.start_extension(req.get("phone"), config)
+                        resp = {"ok": True}
+                    elif cmd == "extension_stop":
+                        resp = {"ok": True, "stopped": self.remote.stop_extension(req.get("phone"))}
+                    elif cmd == "collab_enter":
+                        resp = {"ok": True, **self.collab_enter(req.get("phone"), req.get("y"))}
+                    elif cmd == "collab_stop":
+                        proc = getattr(self, "collab_proc", None)
+                        if proc is not None and proc.poll() is None:
+                            proc.terminate()
+                        resp = {"ok": True}
+                    elif cmd == "remote_end":
+                        self.remote.end_session()
+                        resp = {"ok": True}
+                    elif cmd == "keepalive":
+                        self._touch()
+                        resp = {"ok": True}
+                    elif cmd == "rotate":
+                        if not self._bt_send({"type": "rotate"}, req.get("phone")):
+                            raise RuntimeError("Phone is not connected")
+                        resp = {"ok": True}
+                    elif cmd == "stop_mirror":
+                        self.remote.stop_mirror(req.get("phone"))
                         resp = {"ok": True}
                     elif cmd == "ring":
                         self.ring_phone(req.get("phone"))
@@ -693,11 +1049,26 @@ class Bridge:
                         if not self._bt_send({"type": "phone_media", "action": action}, req.get("phone")):
                             raise RuntimeError("Phone is not connected")
                         resp = {"ok": True}
+                    elif cmd == "call_action":
+                        self.calls.act(req.get("phone"), str(req.get("key") or ""), req.get("action"),
+                                       req.get("text") or "")
+                        resp = {"ok": True}
+                    elif cmd == "call_dial":
+                        resp = {"ok": True, "number": self.calls.dial(req.get("number"), req.get("phone"))}
+                    elif cmd == "calls":
+                        resp = {"ok": True, "calls": self.calls.snapshot()}
+                    elif cmd == "call_log":
+                        if req.get("refresh"):
+                            self.calls.request_log(req.get("phone"))
+                        resp = {"ok": True, **self.calls.call_log(req.get("phone"))}
                     elif cmd == "cancel_transfer":
                         self.cancel_transfer()
                         resp = {"ok": True}
                     elif cmd == "select_phone":
                         self.select_phone(req.get("phone"))
+                        resp = {"ok": True}
+                    elif cmd == "reconnect_phone":
+                        self.reconnect_phone(req.get("phone"))
                         resp = {"ok": True}
                     elif cmd == "disconnect_phone":
                         if not self.disconnect_phone(req.get("phone")):

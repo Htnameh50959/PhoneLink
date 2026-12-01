@@ -22,16 +22,28 @@ import java.util.ArrayDeque;
  */
 final class ScreenStream {
 
-    /** How the picture is sent: one quick, clear setting. */
+    /** How the picture is sent. */
     enum Quality {
-        HIGH_SPEED(1600, 78, 30);
+        /** The computer's full resolution (width 0 = native), JPEG 92, full colour (4:4:4): sharp text. */
+        VERY_HIGH(0, 92, 30, true, "HD"),
+        /** Smaller frames for a busy or distant Wi-Fi: smoother, a little softer. */
+        FAST(1280, 72, 30, false, "Fast");
 
         final int width, jpeg, fps;
+        final boolean fullColour;
+        final String label;
 
-        Quality(int width, int jpeg, int fps) {
+        Quality(int width, int jpeg, int fps, boolean fullColour, String label) {
             this.width = width;
             this.jpeg = jpeg;
             this.fps = fps;
+            this.fullColour = fullColour;
+            this.label = label;
+        }
+
+        static Quality named(String name) {
+            for (Quality q : values()) if (q.name().equals(name)) return q;
+            return VERY_HIGH;
         }
     }
 
@@ -48,7 +60,11 @@ final class ScreenStream {
     private final Listener listener;
     private volatile boolean running;
     private volatile int generation; // each start gets its own thread; an old one notices and ends
-    private volatile Quality quality = Quality.HIGH_SPEED;
+    private volatile Quality quality = Quality.VERY_HIGH;
+    private volatile String extraQuery = "";   // e.g. a virtual monitor for Screen Extension
+
+    /** Extra request parameters (already URL-encoded), sent with the next connection. */
+    void setExtraQuery(String q) { extraQuery = q == null ? "" : q; }
     private volatile HttpURLConnection conn;
     private Thread thread;
 
@@ -134,7 +150,8 @@ final class ScreenStream {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(peer.base() + "/screen?token=" + token + "&w=" + q.width
-                    + "&q=" + q.jpeg + "&fps=" + q.fps).openConnection();
+                    + "&q=" + q.jpeg + "&fps=" + q.fps + (q.fullColour ? "&chroma=444" : "")
+                    + extraQuery).openConnection();
             c.setConnectTimeout(4000);
             c.setReadTimeout(8000);
             c.setUseCaches(false);
@@ -142,9 +159,12 @@ final class ScreenStream {
             if (!live(gen)) return;
             int code = c.getResponseCode();
             if (code != 200) {
-                listener.onState(code == 403 ? "The computer didn't accept the request. Retrying…"
+                // The computer says why (privacy mode, screen viewing off…): show that.
+                String why = errorMessage(c);
+                listener.onState(why != null ? why
+                        : code == 403 ? "The computer didn't accept the request. Retrying…"
                         : "The computer can't share its screen (" + code + ")");
-                pause(gen, 3000);
+                pause(gen, why != null ? 5000 : 3000);
                 return;
             }
             listener.onState(null);
@@ -196,6 +216,21 @@ final class ScreenStream {
             for (long[] w : window) bytes += w[1];
             fps = window.size();
             mbit = bytes * 8 / 1e6;
+        }
+    }
+
+    /** The "message" of the computer's JSON error reply, or null. */
+    private static String errorMessage(HttpURLConnection c) {
+        try (java.io.InputStream err = c.getErrorStream()) {
+            if (err == null) return null;
+            byte[] buf = new byte[4096];
+            int n, total = 0;
+            while (total < buf.length && (n = err.read(buf, total, buf.length - total)) > 0) total += n;
+            String m = new org.json.JSONObject(new String(buf, 0, total, java.nio.charset.StandardCharsets.UTF_8))
+                    .optString("message", "");
+            return m.isEmpty() ? null : m;
+        } catch (IOException | org.json.JSONException e) {
+            return null;
         }
     }
 

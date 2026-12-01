@@ -5,6 +5,7 @@ import copy
 import json
 import logging
 import os
+import re
 import tempfile
 
 SETTINGS_PATH = os.path.expanduser("~/.config/phone-notify/settings.json")
@@ -18,7 +19,51 @@ DEFAULTS = {
     "lock_on_disconnect": False,
     "clipboard_image_sync": True,
     "canned_replies": ["On my way", "I'll call you later", "Thanks!"],
+    # Desktop popups: "full", "hide_text" (title only) or "app_only".
+    "notification_privacy": "full",
+    # Screen mirroring defaults for new sessions (Phase 5).
+    "mirror": {"preset": "balanced", "max_short": 1080, "fps": 60, "bitrate": 8000000,
+               "adaptive": True},
+    # Super Clipboard (Phase 7): send the PC clipboard to the phone automatically.
+    "clipboard_auto_sync": False,
+    "clipboard_filter_sensitive": True,
+    # Webcam (Phase 8).
+    "camera": {"facing": "back", "width": 1280, "height": 720, "fps": 30, "rotate": 0,
+               "mirror": False},
+    # Sync (Phase 9).
+    "notes_sync": True,
+    "photo_backup": {"enabled": False, "videos": False, "folder": "~/Pictures/PhoneLink Backup"},
+    "calendar_reminders": True,
+    # Screen extension and shared mouse (Phase 10).
+    "extension": {"width": 0, "height": 0, "fps": 30, "portrait": False},
+    "collab": {"side": "right", "edge": False},
+    # Remote PC (Part 11): what the phone may do here.
+    "remote": {"pointer": True, "keyboard": True, "screen": True, "media": True, "power": True,
+               "commands": True, "privacy": False, "timeout_s": 180, "confirm_power": False},
+    # File transfer (Phase 6).
+    "duplicates": "rename",
+    # Caller-ID apps (Truecaller…) post "Call from Mom" as a plain notification
+    # while the phone rings; PhoneLink's own call notification already says it,
+    # with Answer / Decline, so the duplicate is hidden. Missed-call notes still show.
+    "hide_caller_id": True,
+    # A ringing call opens the call window (Answer / Decline / Silence / Reply).
+    "call_window": True,
 }
+
+CALLER_ID_PACKAGES = {"com.truecaller", "com.eyecon.global", "com.callapp.contacts", "com.webascender.callerid",
+                      "com.hiya.star", "app.showcaller", "com.syncme.syncmeapp"}
+_LIVE_CALL = re.compile(r"^(incoming (voice |video )?call|call from|calling)\b|identified by truecaller")
+
+
+def is_caller_id(note):
+    """A caller-ID app's "Call from …" alert for a call that is ringing right now."""
+    if str(note.get("package") or "") not in CALLER_ID_PACKAGES:
+        return False
+    title = str(note.get("title") or "").strip().casefold()
+    text = str(note.get("text") or "").strip().casefold()
+    if title.startswith("missed"):
+        return False
+    return bool(_LIVE_CALL.search(title) or _LIVE_CALL.search(text))
 
 
 def load_settings(path=SETTINGS_PATH):
@@ -99,6 +144,8 @@ def should_forward(note, settings=None, now=None):
         logging.warning("Ignoring invalid PhoneLink blocked-app setting")
         blocked = []
     if package in blocked:
+        return False
+    if settings.get("hide_caller_id", True) and is_caller_id(note):
         return False
 
     body = f"{note.get('title') or ''}\n{note.get('text') or ''}".casefold()

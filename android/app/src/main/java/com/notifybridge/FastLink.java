@@ -159,6 +159,9 @@ final class FastLink {
     private final Object joinedLock = new Object();
     private volatile FileTransfer.Peer joinedPc;
     private volatile String joinError;
+    /** No shared network and no Wi-Fi Direct: the phone's hotspot is the way to connect. */
+    private static final String OFF_NETWORK = "Not on the same Wi-Fi as the computer. "
+            + "Turn on your hotspot, connect the computer to it, then try again.";
     private Ringtone ringing;
     private Runnable stopRing;
     private volatile boolean statusReporterRunning;
@@ -467,7 +470,7 @@ final class FastLink {
             }
         }
         if (joinedPc == null && joinError == null && wanted.getAsBoolean()) {
-            joinError = Prefs.deviceName(ctx) + " didn't start Wi-Fi Direct";
+            joinError = OFF_NETWORK;
         }
         return joinedPc;
     }
@@ -483,12 +486,32 @@ final class FastLink {
                 if (Prefs.hasLockOnDisconnectSetting(ctx)) syncLockOnDisconnect();
                 notifyConnected();
                 break;
+            case "auth_challenge":
+                BluetoothSender.get(ctx).answerChallenge(msg);
+                break;
+            case "auth_ok":
+                BluetoothSender.get(ctx).acceptSession(msg);
+                break;
+            case "auth_failed":
+                BluetoothSender.get(ctx).suppressReconnect(
+                        msg.optString("reason", "The computer rejected the session key"));
+                break;
+            case "session_reconnect":
+                main.post(() -> BluetoothSender.get(ctx).reconnectNow());
+                break;
             case "p2p_offer":
                 main.post(() -> join(msg));
                 break;
             case "p2p_close":
                 joinedPc = null;
                 leaveGroup();
+                break;
+            case "p2p_unavailable":
+                // The computer can't start Wi-Fi Direct: stop waiting and say what to do.
+                synchronized (joinedLock) {
+                    joinError = msg.optString("reason", OFF_NETWORK);
+                    joinedLock.notifyAll();
+                }
                 break;
             case "clipboard":
                 if (Prefs.clipboardText(ctx)) setClipboard(msg.optString("text"));
@@ -499,7 +522,13 @@ final class FastLink {
                 }
                 break;
             case "call_action":
-                CallRelay.act(ctx, msg.optString("key"), msg.optString("action"));
+                CallRelay.act(ctx, msg.optString("key"), msg.optString("action"), msg.optString("text"));
+                break;
+            case "call_log_request":
+                if (Prefs.calls(ctx)) CallRelay.sendLog(ctx, msg.optInt("limit", 50));
+                break;
+            case "call_dial":
+                if (Prefs.calls(ctx)) CallRelay.dial(ctx, msg.optString("number"));
                 break;
             case "notification_action":
                 NotificationForwarder.handleRemoteAction(ctx, msg);
@@ -517,7 +546,49 @@ final class FastLink {
                 RemoteControl.get(ctx).onStatus(msg);
                 break;
             case "mirror_request":   // "Phone screen" on the computer
+                MirrorService.configure(msg.optJSONObject("quality"));
                 main.post(() -> MirrorService.ask(ctx));
+                break;
+            case "mirror_config":    // new quality while sharing
+                MirrorService.configure(msg);
+                break;
+            case "mirror_keyframe":
+                MirrorService.requestSyncFrame();
+                break;
+            case "rotate":
+                main.post(this::rotate);
+                break;
+            case "api_key_request": // the computer's File EasyShare / Gallery / Calendar / Notes
+                replyApiKey();
+                break;
+            case "request_permission":
+                main.post(() -> AccessActivity.ask(ctx, msg.optString("name")));
+                break;
+            case "open_note":
+                main.post(() -> ctx.startActivity(new android.content.Intent(ctx, NotesActivity.class)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        .putExtra(NotesActivity.EXTRA_NOTE, msg.optString("id"))));
+                break;
+            case "camera_start":
+                main.post(() -> CameraService.ask(ctx, msg));
+                break;
+            case "camera_config":
+                CameraService.configure(msg);
+                break;
+            case "camera_stop":
+                main.post(() -> CameraService.stop(ctx));
+                break;
+            case "extension_start":
+                main.post(() -> ExtensionActivity.ask(ctx, msg));
+                break;
+            case "extension_stop":
+                ExtensionActivity.close();
+                break;
+            case "collab_start":
+                PhoneControlService.setCollab(true);
+                break;
+            case "collab_stop":
+                PhoneControlService.setCollab(false);
                 break;
             case "mirror_stop":
                 main.post(() -> ctx.stopService(new android.content.Intent(ctx, MirrorService.class)));
@@ -525,12 +596,55 @@ final class FastLink {
             case "phone_input":
                 PhoneControlService.handle(msg);
                 break;
+            case "ping":             // link-quality probe: answer at once, never queue
+                try {
+                    JSONObject pong = new JSONObject();
+                    pong.put("type", "pong");
+                    pong.put("seq", msg.optLong("seq"));
+                    BluetoothSender.get(ctx).sendLive(pong);
+                } catch (JSONException ignored) {
+                }
+                break;
             case "ring":
                 if (Prefs.phoneRing(ctx)) main.post(this::ringPhone);
                 break;
             case "ring_stop":
                 if (Prefs.phoneRing(ctx)) main.post(this::stopRinging);
                 break;
+        }
+    }
+
+    /** Hand the computer the key for the phone's own data (only over this authenticated link). */
+    private void replyApiKey() {
+        try {
+            FileTransfer ft = FileTransfer.get(ctx);
+            ft.start();
+            JSONObject j = new JSONObject();
+            j.put("type", "api_key");
+            j.put("key", PhoneApi.key());
+            j.put("port", ft.port());
+            j.put("ips", new JSONArray(FileTransfer.localIps()));
+            BluetoothSender.get(ctx).sendNow(j);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** Turn the screen a quarter (the mirror window's Rotate); needs "Modify system settings". */
+    private void rotate() {
+        if (android.os.Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.System.canWrite(ctx)) {
+            AccessActivity.ask(ctx, "rotate");
+            return;
+        }
+        android.view.Display d = ctx.getSystemService(android.hardware.display.DisplayManager.class)
+                .getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        int next = (d.getRotation() + 1) % 4;
+        try {
+            android.provider.Settings.System.putInt(ctx.getContentResolver(),
+                    android.provider.Settings.System.ACCELEROMETER_ROTATION, 0);
+            android.provider.Settings.System.putInt(ctx.getContentResolver(),
+                    android.provider.Settings.System.USER_ROTATION, next);
+        } catch (SecurityException e) {
+            AccessActivity.ask(ctx, "rotate");
         }
     }
 
@@ -863,6 +977,13 @@ final class FastLink {
             nm.notify(CONNECTION_ID, buildConnectionNotification());
         } catch (SecurityException ignored) {
         }
+    }
+
+    /** The session-key handshake failed: say so instead of retrying silently. */
+    void sessionFailed(String why) {
+        android.util.Log.w("PhoneLink", "Session rejected: " + why);
+        main.post(() -> android.widget.Toast.makeText(
+                ctx, "PhoneLink: " + why, android.widget.Toast.LENGTH_LONG).show());
     }
 
     /** The "Connected" notification, also used as the background service's notice. */

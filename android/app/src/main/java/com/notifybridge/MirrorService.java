@@ -52,6 +52,14 @@ import java.nio.charset.StandardCharsets;
  *   kind 1  H.264 parameter sets (Annex B)
  *   kind 2  one H.264 frame (Annex B)
  *   kind 3  keep-alive, no payload
+ *   kind 4  JSON {"capture": wall-clock ms when the next frame was captured}, about
+ *           once a second, so the computer can estimate latency (clock-based)
+ *
+ * Quality comes from the computer ("mirror_request" / "mirror_config"): a preset
+ * (smooth, balanced, sharp) or custom short side, frame rate and bitrate. A
+ * change while sharing restarts the encoder at the new settings. With adaptive
+ * bitrate on, a link that can't keep up (frames take long to write) lowers the
+ * encoder's bitrate live, and it climbs back when the link is quick again.
  * Clicks and keys from the computer come back over Bluetooth to
  * {@link PhoneControlService}. Closing the window on the computer ends it.
  */
@@ -62,8 +70,48 @@ public final class MirrorService extends Service {
     private static final String CHANNEL = "mirror", ASK_CHANNEL = "mirror_ask";
     private static final int NOTE_ID = 7301, ASK_ID = 7302;
     private static final String TAG = "PhoneLinkMirror";
+    /** Shrinks after the encoder refuses a size (configure fails), so the next try is smaller. */
+    private static volatile float sizeFactor = 1f;
     private static final int MAX_LONG_SIDE = 2400;  // full resolution if the encoder can (most stop at 1920)
-    private static final int BITRATE = 16_000_000;
+
+    // What the computer asked for (volatile: set from the Bluetooth thread).
+    private static volatile String preset = "balanced";
+    private static volatile int maxShort = 1080;     // 0 = as large as the encoder takes
+    private static volatile int targetFps = 60;
+    private static volatile int targetBitrate = 8_000_000;
+    private static volatile boolean adaptive = true;
+    private static volatile boolean reconfigure;
+    private static volatile boolean syncFrame;
+
+    /** Apply quality settings from the computer; restarts the encoder if sharing. */
+    static void configure(JSONObject m) {
+        if (m == null) return;
+        String p = m.optString("preset", "");
+        boolean custom = m.has("max_short") || m.has("fps") || m.has("bitrate");
+        if (p.isEmpty() && !custom) {        // only the adaptive switch changed
+            if (m.has("adaptive")) adaptive = m.optBoolean("adaptive", true);
+            return;
+        }
+        switch (p) {
+            case "smooth":
+                maxShort = 720; targetFps = 60; targetBitrate = 4_000_000; break;
+            case "balanced":
+                maxShort = 1080; targetFps = 60; targetBitrate = 8_000_000; break;
+            case "sharp":
+                maxShort = 0; targetFps = 60; targetBitrate = 16_000_000; break;
+            default:
+                p = "custom";
+        }
+        if (m.has("max_short")) maxShort = Math.max(0, Math.min(2160, m.optInt("max_short", maxShort)));
+        if (m.has("fps")) targetFps = Math.max(10, Math.min(60, m.optInt("fps", targetFps)));
+        if (m.has("bitrate")) targetBitrate = Math.max(500_000, Math.min(40_000_000, m.optInt("bitrate", targetBitrate)));
+        if (m.has("adaptive")) adaptive = m.optBoolean("adaptive", true);
+        preset = custom ? "custom" : p;
+        reconfigure = true;
+    }
+
+    /** The computer wants a keyframe now (it is starting a recording, say). */
+    static void requestSyncFrame() { syncFrame = true; }
 
     private static volatile MirrorService instance;
 
@@ -110,7 +158,10 @@ public final class MirrorService extends Service {
             return START_NOT_STICKY;
         }
         projection.registerCallback(new MediaProjection.Callback() {
-            @Override public void onStop() { main.post(MirrorService.this::stopSelf); }
+            @Override public void onStop() {
+                stopped = true;   // at once: the encoder loop mustn't touch the released display
+                main.post(MirrorService.this::stopSelf);
+            }
 
         }, main);
         instance = this;
@@ -212,10 +263,15 @@ public final class MirrorService extends Service {
         Point size = pictureSize(caps);
         int w = size.x, h = size.y;
         Log.i(TAG, "encoding " + w + "x" + h + " with " + codec.getName());
+        reconfigure = false;
+        int fps = targetFps;
+        int bitrate = caps.getBitrateRange().clamp(targetBitrate);
+        int currentBitrate = bitrate;
         MediaFormat f = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h);
         f.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface);
-        f.setInteger(MediaFormat.KEY_BIT_RATE, caps.getBitrateRange().clamp(BITRATE));
-        f.setInteger(MediaFormat.KEY_FRAME_RATE, 60);
+        f.setInteger(MediaFormat.KEY_BIT_RATE, bitrate);
+        f.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+        if (fps < 60) f.setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER, fps);
         f.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1);
         f.setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 100_000); // a still screen keeps updating
         if (Build.VERSION.SDK_INT >= 29) f.setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1);
@@ -224,7 +280,13 @@ public final class MirrorService extends Service {
         if (Build.VERSION.SDK_INT >= 30) f.setInteger(MediaFormat.KEY_LOW_LATENCY, 1);
         Surface input = null;
         try {
-            codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            try {
+                codec.configure(f, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                Log.w(TAG, "encoder refused " + w + "x" + h + ": " + e + "; trying smaller");
+                sizeFactor *= 0.85f;
+                return;   // the finally releases the codec; stream() calls encode() again
+            }
             input = codec.createInputSurface();
             codec.start();
             int dpi = getResources().getDisplayMetrics().densityDpi;
@@ -235,21 +297,41 @@ public final class MirrorService extends Service {
                 display.resize(w, h, dpi);
                 display.setSurface(input);
             }
-            JSONObject info = new JSONObject();
-            try {
-                info.put("w", w).put("h", h).put("control",
-                        PhoneControlService.enabled() && Prefs.controlWanted(this));
-            } catch (JSONException ignored) {
-            }
-            packet(out, 0, info.toString().getBytes(StandardCharsets.UTF_8), 0, -1);
+            packet(out, 0, info(w, h, fps, bitrate), 0, -1);
             MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
-            long lastSent = SystemClock.elapsedRealtime(), sizeCheck = lastSent;
+            long lastSent = SystemClock.elapsedRealtime(), sizeCheck = lastSent, timingAt = 0;
+            long adaptAt = lastSent, writeNanos = 0;
+            int writes = 0;
             byte[] buf = new byte[256 * 1024];
             while (!stopped) {
                 long now = SystemClock.elapsedRealtime();
                 if (now - sizeCheck > 300) {   // turned sideways: start again at the new size
                     sizeCheck = now;
                     if (!pictureSize(caps).equals(size)) break;
+                }
+                if (reconfigure) break;        // new quality from the computer
+                if (syncFrame && Build.VERSION.SDK_INT >= 19) {
+                    syncFrame = false;
+                    android.os.Bundle b = new android.os.Bundle();
+                    b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+                    codec.setParameters(b);
+                }
+                if (adaptive && now - adaptAt > 2000 && writes > 0) {
+                    // Average time to hand one frame to the socket: a backed-up link blocks here.
+                    double avgMs = writeNanos / 1e6 / writes;
+                    int next = currentBitrate;
+                    if (avgMs > 30) next = Math.max(1_000_000, (int) (currentBitrate * 0.7));
+                    else if (avgMs < 4) next = Math.min(bitrate, (int) (currentBitrate * 1.15));
+                    if (next != currentBitrate) {
+                        currentBitrate = next;
+                        android.os.Bundle b = new android.os.Bundle();
+                        b.putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, currentBitrate);
+                        codec.setParameters(b);
+                        packet(out, 0, info(w, h, fps, currentBitrate), 0, -1);
+                    }
+                    adaptAt = now;
+                    writeNanos = 0;
+                    writes = 0;
                 }
                 int i = codec.dequeueOutputBuffer(bi, 100_000);
                 if (i < 0) {
@@ -265,7 +347,20 @@ public final class MirrorService extends Service {
                     bb.position(bi.offset);
                     bb.get(buf, 0, bi.size);
                     int kind = (bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0 ? 1 : 2;
+                    if (kind == 2 && now - timingAt > 1000) {
+                        // Surface timestamps are System.nanoTime(): turn the frame's into wall-clock time.
+                        long captureWall = System.currentTimeMillis()
+                                - (System.nanoTime() / 1000 - bi.presentationTimeUs) / 1000;
+                        byte[] t = ("{\"capture\":" + captureWall + "}").getBytes(StandardCharsets.UTF_8);
+                        packet(out, 4, t, 0, t.length);
+                        timingAt = now;
+                    }
+                    long t0 = System.nanoTime();
                     packet(out, kind, buf, 0, bi.size);
+                    if (kind == 2) {
+                        writeNanos += System.nanoTime() - t0;
+                        writes++;
+                    }
                     lastSent = SystemClock.elapsedRealtime();
                 }
                 codec.releaseOutputBuffer(i, false);
@@ -279,6 +374,18 @@ public final class MirrorService extends Service {
             codec.release();
             if (input != null) input.release();
         }
+    }
+
+    private byte[] info(int w, int h, int fps, int bitrate) {
+        JSONObject info = new JSONObject();
+        try {
+            info.put("w", w).put("h", h).put("control",
+                    PhoneControlService.enabled() && Prefs.controlWanted(this));
+            info.put("fps", fps).put("bitrate", bitrate).put("preset", preset)
+                    .put("max_short", maxShort).put("adaptive", adaptive);
+        } catch (JSONException ignored) {
+        }
+        return info.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     private static void packet(DataOutputStream out, int kind, byte[] b, int off, int len) throws IOException {
@@ -298,12 +405,37 @@ public final class MirrorService extends Service {
         DisplayMetrics m = new DisplayMetrics();
         d.getRealMetrics(m);
         int w = m.widthPixels, h = m.heightPixels;
-        float scale = Math.min(1f, MAX_LONG_SIDE / (float) Math.max(w, h));
+        float scale = Math.min(1f, MAX_LONG_SIDE / (float) Math.max(w, h)) * sizeFactor;
+        int wantShort = maxShort;
+        if (wantShort > 0) scale = Math.min(scale, wantShort / (float) Math.min(w, h));
+        int fps = targetFps;
+        // Check the encoder's hard limits (size, blocks per second), not areSizeAndRateSupported:
+        // that also uses the vendor's "measured" speeds, which on this phone list 1080p at
+        // 13-44 fps, so asking for 60 fps shrank the picture to 480x1056.
         for (int i = 0; i < 40; i++, scale *= 0.95f) {
             int sw = align(w * scale), sh = align(h * scale);
-            if (caps.isSizeSupported(sw, sh) && caps.areSizeAndRateSupported(sw, sh, 60)) return new Point(sw, sh);
+            if (fits(caps, sw, sh, fps)) return new Point(sw, sh);
         }
         return new Point(align(w * 0.5f), align(h * 0.5f));
+    }
+
+    private static boolean fits(MediaCodecInfo.VideoCapabilities caps, int w, int h, int fps) {
+        boolean size = caps.isSizeSupported(w, h) || caps.isSizeSupported(h, w);  // most encoders take portrait too
+        if (!size) return false;
+        long blocks = (long) ((w + 15) / 16) * ((h + 15) / 16);
+        return blocks * fps <= maxBlocksPerSecond(caps);
+    }
+
+    /** The encoder's blocks-per-second ceiling (1920x1088 at 60 fps = 489600 on this phone). */
+    private static long maxBlocksPerSecond(MediaCodecInfo.VideoCapabilities caps) {
+        try {
+            // The largest 16x16-block rate the encoder takes at its biggest size.
+            int bw = caps.getSupportedWidths().getUpper(), bh = caps.getSupportedHeightsFor(bw).getUpper();
+            double fps = caps.getSupportedFrameRatesFor(bw, bh).getUpper();
+            return (long) (((bw + 15) / 16) * ((bh + 15) / 16) * fps);
+        } catch (IllegalArgumentException e) {
+            return 1920L / 16 * (1088 / 16) * 30;
+        }
     }
 
     private static int align(float v) {

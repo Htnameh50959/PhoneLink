@@ -121,7 +121,11 @@ final class ScreenView extends View {
             canvas.drawBitmap(b, matrix, paint);
         }
         drawn = true;
-        String top = message != null ? message : stats;
+        if (message != null) {
+            drawMessage(canvas, message);
+            return;
+        }
+        String top = stats;
         if (top != null) {
             float w = label.measureText(top);
             float pad = 10 * density, h = 26 * density;
@@ -131,6 +135,27 @@ final class ScreenView extends View {
             canvas.drawRoundRect(tmp, h / 2, h / 2, pill);
             canvas.drawText(top, x + pad, y + h / 2 - (label.descent() + label.ascent()) / 2, label);
         }
+    }
+
+    /** A message in the middle, wrapped to the view's width (long ones used to run off both edges). */
+    private void drawMessage(Canvas canvas, String text) {
+        float pad = 14 * density;
+        int max = (int) Math.max(1, Math.min(getWidth() - 48 * density, 520 * density) - 2 * pad);
+        android.text.TextPaint tp = new android.text.TextPaint(label);
+        android.text.StaticLayout layout = android.text.StaticLayout.Builder
+                .obtain(text, 0, text.length(), tp, max)
+                .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER)
+                .build();
+        float w = 0;
+        for (int i = 0; i < layout.getLineCount(); i++) w = Math.max(w, layout.getLineWidth(i));
+        float h = layout.getHeight();
+        float x = (getWidth() - w) / 2f - pad, y = (getHeight() - h) / 2f - pad;
+        tmp.set(x, y, x + w + 2 * pad, y + h + 2 * pad);
+        canvas.drawRoundRect(tmp, 16 * density, 16 * density, pill);
+        canvas.save();
+        canvas.translate((getWidth() - max) / 2f, y + pad);
+        layout.draw(canvas);
+        canvas.restore();
     }
 
     /** Fit the picture in the view, then apply the zoom and pan (kept inside the picture). */

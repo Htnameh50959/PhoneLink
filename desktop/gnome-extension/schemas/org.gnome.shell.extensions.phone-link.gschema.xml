@@ -10,5 +10,10 @@
       <summary>PhoneLink top bar icon position</summary>
       <description>The top bar area where the PhoneLink icon is displayed.</description>
     </key>
+    <key name="collab-shortcut" type="as">
+      <default><![CDATA[['<Super><Alt>p']]]></default>
+      <summary>Move the mouse and keyboard to the phone</summary>
+      <description>Starts Infinite Collaboration: the computer's mouse and keyboard control the phone.</description>
+    </key>
   </schema>
 </schemalist>

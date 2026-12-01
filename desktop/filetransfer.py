@@ -33,6 +33,13 @@ import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+
+class _Server(ThreadingHTTPServer):
+    # The default backlog of 5 is too small: the phone probes /info, streams the
+    # screen, sends input and transfers files at once, and a connection left
+    # waiting in a full queue times out on the phone as "can't reach the computer".
+    request_queue_size = 64
+
 PORT = 53318
 MCAST_GROUP = "224.0.0.168"
 VERSION = "1.0"
@@ -190,7 +197,7 @@ class TransferNode:
 
         for port in (PORT, PORT + 1, PORT + 2):
             try:
-                self.http = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+                self.http = _Server(("0.0.0.0", port), Handler)
                 self.http.daemon_threads = True
                 self.me.port = port
                 break

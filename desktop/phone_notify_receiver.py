@@ -20,15 +20,18 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 import dbus
 import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
+import discovery
 from fastlink import Bridge, BtLink
 from notification_policy import load_settings, should_forward
 from notification_popups import NotificationPopups
+import session as session_layer
 from store import load_trusted, save_trusted
 
 # Must match BluetoothSender.SERVICE_UUID in the Android app.
@@ -48,6 +51,8 @@ bridge = None   # fast link, clipboard and the desktop apps' control socket (fas
 popups = None
 otp_lock = threading.Lock()
 otp_generation = 0
+session_ledger = session_layer.ReconnectLedger(os.path.join(DATA_DIR, "session-history.json"))
+advertiser = None  # LAN discovery record, published while the receiver runs
 
 
 def write_state(running=True):
@@ -59,6 +64,20 @@ def write_state(running=True):
             json.dump({"running": running, "phones": sorted(set(connected.values())),
                        "updated": datetime.datetime.now().isoformat()}, f)
         os.replace(tmp, STATE_PATH)
+
+
+def mark_verified(address):
+    """The phone proved the pairing secret: drop the pending flag for this record."""
+    if not address:
+        return
+    phones = load_trusted(TRUST_PATH)
+    entry = phones.get(address.upper())
+    if not isinstance(entry, dict):
+        return
+    entry.pop("pending", None)
+    entry["verified"] = datetime.datetime.now().isoformat(timespec="seconds")
+    phones[address.upper()] = entry
+    save_trusted(TRUST_PATH, phones)
 
 
 def log(msg):
@@ -118,6 +137,14 @@ def show(note, phone):
                                ensure_ascii=False) + "\n")
 
     if not args.no_popup:
+        privacy = settings.get("notification_privacy", "full")
+        if privacy in ("hide_text", "app_only"):
+            # What shows on screen; the history above keeps the full text.
+            note = {**note, "text": "New notification" if privacy == "hide_text" else ""}
+            if privacy == "app_only":
+                note["title"] = app
+                note["text"] = "New notification"
+            title, text = note["title"] or app, note["text"]
         if not popups or not popups.show(note, phone, app_icon(note)):
             heading = app if title == app else f"{app} · {title}"
             try:
@@ -206,7 +233,7 @@ def set_desktop_clipboard(text):
         subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
 
 
-def handle_connection(fd, device_name, device_addr=None):
+def handle_connection(fd, device_name, device_addr=None, secret=None):
     phone = device_name
     conn_id = object()
     connected[conn_id] = phone
@@ -216,27 +243,82 @@ def handle_connection(fd, device_name, device_addr=None):
     else:
         log(f"Connected: {device_name}")
     link = None
+    phone_id = None
+    reason = ""
+    warned = False
+    auth = None
+    verified = True
+    if secret:
+        try:
+            auth = session_layer.Authenticator(secret, device_addr)
+        except ValueError as problem:
+            log(f"Pairing record for {device_addr or device_name} is unusable: {problem}")
+        else:
+            verified = False  # nothing but hello passes until the phone proves the key
     try:
         os.set_blocking(fd, True)  # BlueZ hands over a non-blocking socket
         sock = socket.socket(fileno=fd)
         link = BtLink(sock, phone)
         link.address = device_addr
+        link.auth_mode = "address"
         bridge.bt_attached(link)  # the computer can now talk back (invitations, clipboard)
+        session_ledger.record(device_addr, phone, "connected",
+                              "session key expected" if auth else "address trust")
+        if auth:
+            try:
+                link.send(auth.challenge())
+                log(f"Asked {device_name} for its session key")
+            except OSError as error:
+                log(f"Could not ask {device_name} for its session key: {error}")
         with sock, sock.makefile("rb") as stream:
             for raw in stream:
+                if not raw.strip():
+                    bridge.note_rx(link)   # the phone keeping the link awake (Remote PC open)
+                    continue
                 try:
                     msg = json.loads(raw.decode("utf-8", "replace"))
                 except json.JSONDecodeError:
                     log(f"Ignoring bad line: {raw[:80]!r}")
                     continue
                 t = msg.get("type")
+                bridge.note_rx(link)
+                if t == "auth_response":
+                    if auth is None:
+                        log(f"Ignoring an unsolicited authentication response from {phone}")
+                        continue
+                    ok, problem = auth.verify(msg)
+                    if not ok:
+                        session_ledger.record(device_addr, phone, "auth_failed", problem)
+                        log(f"Rejected {phone}: {problem}")
+                        reason = problem
+                        try:
+                            link.send(auth.reject(problem))
+                        except OSError:
+                            pass
+                        break
+                    verified = True
+                    link.auth_mode = "session"
+                    session_ledger.record(device_addr, phone, "auth_ok", "HMAC-SHA256")
+                    mark_verified(device_addr)
+                    try:
+                        link.send(auth.accept())
+                    except OSError:
+                        pass
+                    log(f"Session key verified with {phone}")
+                    continue
                 if t == "hello":
                     phone_id = bridge.on_phone_hello(msg, link)  # transfer identity and route
                     phone = link.name
                     connected[conn_id] = phone
                     write_state()
                     log(f"Phone says hello: {phone}")
-                elif t == "notification":
+                    continue
+                if not verified:
+                    if not warned:
+                        warned = True
+                        log(f"Holding messages from {phone} until it proves the session key")
+                    continue
+                if t == "notification":
                     msg["device"] = phone
                     msg["phone_id"] = phone_id or phone
                     show(msg, phone_id or phone)
@@ -247,13 +329,16 @@ def handle_connection(fd, device_name, device_addr=None):
                         log(f"Couldn't {msg.get('action', 'act on')} notification: {msg.get('error', 'unknown error')}")
                 else:
                     bridge.on_bt_message(msg, phone, link)
-    except OSError as e:
-        log(f"Connection error ({device_name}): {e}")
-    if link:
-        bridge.bt_detached(link)
-    connected.pop(conn_id, None)
-    write_state()
-    log(f"Disconnected: {device_name}")
+    except OSError as error:
+        reason = str(error)
+        log(f"Connection error ({device_name}): {error}")
+    finally:
+        if link:
+            bridge.bt_detached(link)
+        connected.pop(conn_id, None)
+        write_state()
+        session_ledger.record(device_addr, phone, "disconnected", reason)
+        log(f"Disconnected: {device_name}")
 
 
 class Profile(dbus.service.Object):
@@ -290,25 +375,60 @@ class Profile(dbus.service.Object):
         name = self.device_name(device)
         addr = self.device_address(device)
         phones = load_trusted(TRUST_PATH)
+        secret = None
         if phones:
-            if not addr or addr.upper() not in {a.upper() for a in phones}:
-                log(f"Rejected untrusted device {name} ({addr}); trust it with --trust or --qr-scan")
-                try:
-                    os.close(fd.take())
-                except Exception:
-                    pass
+            entry = next((value for key, value in phones.items()
+                          if addr and key.upper() == addr.upper()), None)
+            if not addr or entry is None:
+                log(f"Rejected untrusted device {name} ({addr}); pair it with a code from the desktop app")
+                session_ledger.record(addr, name, "rejected", "not a trusted phone")
+                self._drop(fd)
                 return
+            entry = entry if isinstance(entry, dict) else {}
+            problem = session_layer.entry_problem(entry)
+            if problem:
+                log(f"Rejected {name} ({addr}): {problem}")
+                session_ledger.record(addr, name, "rejected", problem)
+                self._drop(fd)
+                return
+            secret = entry.get("secret")
         else:
             # First trusted device: pin it automatically so future unknown devices are rejected.
             if addr:
                 phones[addr.upper()] = {"added": datetime.datetime.now().isoformat(), "name": name}
                 save_trusted(TRUST_PATH, phones)
                 log(f"Trusted first device {name} ({addr}) — future unknown devices will be rejected")
-        threading.Thread(target=handle_connection, args=(fd.take(), name, addr), daemon=True).start()
+        threading.Thread(target=handle_connection, args=(fd.take(), name, addr, secret),
+                         daemon=True).start()
+
+    @staticmethod
+    def _drop(fd):
+        try:
+            os.close(fd.take())
+        except Exception:
+            pass
 
     @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
     def RequestDisconnection(self, device):
         log(f"Disconnect requested: {device}")
+
+
+def new_pairing_code(name):
+    """Create a code for this computer and remember its pending secret."""
+    info, error = discovery.adapter_state()
+    address = info.get("address")
+    if not address:
+        print(f"Cannot create a pairing code: {error or 'no Bluetooth adapter'}")
+        return None
+    try:
+        code = session_layer.PairingCode(address, name, ttl=session_layer.DEFAULT_TTL)
+    except ValueError as problem:
+        print(f"Cannot create a pairing code: {problem}")
+        return None
+    phones = load_trusted(TRUST_PATH)
+    phones[code.address] = code.entry()
+    save_trusted(TRUST_PATH, phones)
+    return code
 
 
 def main():
@@ -326,7 +446,9 @@ def main():
     p.add_argument("--qr-scan", metavar="QR_CODE",
                    help="scan a QR code containing BTPAIR|address|name to trust the device")
     p.add_argument("--qr-generate", action="store_true",
-                   help="generate a QR code image with this computer's Bluetooth address for the phone to scan")
+                   help="generate a pairing QR code image (with a session key) for the phone to scan")
+    p.add_argument("--pair-code", nargs="?", const="PhoneLink-PC", metavar="NAME",
+                   help="print a pairing code (and trust it) without opening an image")
     args = p.parse_args()
 
     # Handle trust/forget/list-trusted/qr-scan/qr-generate and exit
@@ -348,65 +470,88 @@ def main():
             print("No trusted phones")
         else:
             for addr, info in phones.items():
+                info = info if isinstance(info, dict) else {}
                 name = info.get("name", addr)
-                print(f"  {addr}  {name}  (added {info.get('added', '?')})")
+                mode = session_layer.trust_mode(info)
+                state = "session key" if mode == "session" else "address only"
+                if info.get("pending"):
+                    state = "pairing pending"
+                print(f"  {addr}  {name}  ({state}, added {info.get('added', '?')})")
         return
     if args.qr_scan:
-        parts = args.qr_scan.split('|')
-        if len(parts) >= 2 and parts[0] == 'BTPAIR':
-            address = parts[1]
-            name = parts[2] if len(parts) > 2 else address
-            phones = load_trusted(TRUST_PATH)
-            phones[address.upper()] = {"added": datetime.datetime.now().isoformat(), "name": name}
-            save_trusted(TRUST_PATH, phones)
-            print(f"Trusted via QR code: {address} ({name})")
-        else:
-            print(f"Invalid QR code format: {args.qr_scan}")
+        code = session_layer.parse_code(args.qr_scan)
+        if code is None:
+            print(f"Invalid pairing code: {args.qr_scan}")
+            sys.exit(1)
+        if code["error"] or code["expired"]:
+            print(f"Cannot use that code: {code['error'] or 'it has expired'}")
+            sys.exit(1)
+        phones = load_trusted(TRUST_PATH)
+        phones[code["address"]] = session_layer.entry_from_code(code)
+        save_trusted(TRUST_PATH, phones)
+        mode = "session key" if code["secret"] else "address only"
+        print(f"Trusted via pairing code: {code['address']} ({code['name']}, {mode})")
         return
-    if args.qr_generate:
-        import socket
-        # Get this computer's Bluetooth address
-        bt_addr = None
-        try:
-            result = subprocess.run(['bluetoothctl', 'show'], capture_output=True, text=True, timeout=5)
-            for line in result.stdout.splitlines():
-                if 'Controller' in line:
-                    bt_addr = line.split()[1]
-                    break
-        except Exception:
-            pass
-        if not bt_addr:
-            bt_addr = socket.gethostname()
-        qr_content = f"BTPAIR|{bt_addr}|PhoneLink-PC"
-        try:
-            import qrcode
-            img = qrcode.make(qr_content)
-            path = "/tmp/phonelink_qr.png"
-            img.save(path)
-            print(f"QR code saved to {path}")
-            print(f"Content: {qr_content}")
-            print("Scan this QR code with your phone's camera, or use:")
-            print(f"  python3 phone_notify_receiver.py --qr-scan \"{qr_content}\"")
-            # Try to display it
+    if args.qr_generate or args.pair_code:
+        code = new_pairing_code(args.pair_code or os.uname().nodename)
+        if code is None:
+            sys.exit(1)
+        print(f"Pairing code (valid for {code.ttl // 60} min): {code.payload()}")
+        print(f"This computer ({code.address}) is trusted for one connection attempt; "
+              "scan or type the code on the phone.")
+        if args.qr_generate:
             try:
-                import subprocess as sp
-                sp.run(['xdg-open', path], timeout=5)
-            except Exception:
-                pass
-        except ImportError:
-            print(f"qrcode library not available. Content: {qr_content}")
-            print(f"On your phone, run: --qr-scan \"{qr_content}\"")
+                import qrcode
+            except ImportError:
+                print("python3-qrcode is not installed; the text code above still works.")
+            else:
+                os.makedirs(DATA_DIR, exist_ok=True)
+                path = os.path.join(DATA_DIR, f"pairing-{code.secret[:8]}.png")
+                qrcode.make(code.payload()).save(path)
+                print(f"QR image: {path}")
+                try:
+                    subprocess.run(["xdg-open", path], timeout=5, check=False)
+                except (OSError, subprocess.TimeoutExpired):
+                    pass
         return
 
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
-    global bridge
-    bridge = Bridge(show_note=show, set_clipboard=set_desktop_clipboard, log=log)
+    global bridge, advertiser
+    bridge = Bridge(show_note=show, set_clipboard=set_desktop_clipboard, log=log,
+                    record_event=session_ledger.record)
     global popups
     try:
         popups = NotificationPopups(bridge._bt_send, log, load_settings)
     except dbus.DBusException as e:
         log(f"Desktop notification service unavailable: {e.get_dbus_message()}")
     log(f"Desktop apps talk to the receiver on {bridge.serve_control()}")
+
+    # Publish _phonelink._tcp so the phone can find this computer by name on the
+    # local network. Bluetooth remains the transport; this only saves typing an
+    # address. When Avahi is unavailable the receiver says so and keeps working.
+    info, adapter_error = discovery.adapter_state()
+    advertiser = discovery.Advertiser(
+        os.uname().nodename, bridge.node.me.port, info.get("address") or "",
+        session_layer.PROTOCOL_VERSION)
+    if advertiser.start():
+        log(f"Advertising {discovery.SERVICE_TYPE} as “{advertiser.name}” on port {bridge.node.me.port}")
+    else:
+        log(f"LAN discovery is off: {advertiser.error or adapter_error}")
+    bridge.discovery_status = advertiser.status()
+    bridge.ledger = session_ledger
+    try:
+        import sync_engine
+        bridge.sync = sync_engine.SyncWorker(bridge, log, os.path.join(DATA_DIR, "workspaces.sqlite3"),
+                                             load_settings)
+    except Exception as error:  # noqa: BLE001 - sync is optional; the receiver must start
+        log(f"Background sync is off: {error}")
+
+    def watch_discovery():
+        while True:
+            time.sleep(20)
+            bridge.discovery_status = advertiser.status()
+
+    threading.Thread(target=watch_discovery, name="mdns-watch", daemon=True).start()
 
     bus = dbus.SystemBus()
     profile = Profile(bus, PROFILE_PATH)
@@ -444,6 +589,8 @@ def main():
         except Exception as e:  # noqa: BLE001 (stopping anyway)
             log(f"Remote control shutdown: {e}")
         connected.clear()
+        if advertiser is not None:
+            advertiser.stop()
         write_state(running=False)
         log("Stopped")
 

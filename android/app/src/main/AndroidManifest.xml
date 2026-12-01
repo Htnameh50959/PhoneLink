@@ -9,6 +9,22 @@
     <uses-permission android:name="android.permission.BLUETOOTH_SCAN"
         android:usesPermissionFlags="neverForLocation" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The phone as a webcam (CameraService) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <!-- File EasyShare: the computer browses shared storage (Computer access) -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
+    <!-- Gallery and photo backup -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <!-- Calendar on the computer -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- Rotate from the mirror window ("Modify system settings", granted by the user) -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <!-- Wi-Fi Direct for fast file transfers -->
@@ -34,6 +50,12 @@
 
     <!-- Answer / decline phone calls from the computer (when the dialer's notification has no buttons) -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- Call a number from the computer -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <!-- "Reply with message" to a caller from the computer -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Silence: mute the ringer while a call rings, unmute when it stops -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Calls on the computer: when the phone rings (phone state), who's calling (number, contacts) -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
@@ -149,6 +171,31 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/phone_control" />
         </service>
+
+        <!-- Webcam for the computer -->
+        <activity
+            android:name=".CameraActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.notifybridge.camera"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <service
+            android:name=".CameraService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+
+        <!-- The phone as a second monitor -->
+        <activity
+            android:name=".ExtensionActivity"
+            android:exported="false"
+            android:label="Second screen"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
+        <!-- Notes synced with the computer, and what the computer may access -->
+        <activity android:name=".NotesActivity" android:exported="false" android:label="Notes" />
+        <activity android:name=".AccessActivity" android:exported="false" android:label="Computer access" />
 
         <receiver android:name=".AnswerReceiver" android:exported="false" />
 

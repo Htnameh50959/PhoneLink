@@ -1,6 +1,6 @@
 [project]
 name = "phonelink-desktop"
-version = "1.0.0"
+version = "2.0.0.dev0"
 description = "PhoneLink desktop receiver: phone notifications, files and remote control over Bluetooth"
 requires-python = ">=3.10"
 license = { text = "GPL-2.0-or-later" }

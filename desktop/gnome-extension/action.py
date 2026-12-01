@@ -44,6 +44,27 @@ def open_link():
     request({"cmd": "open_url", "url": result.stdout.strip()})
 
 
+DESKTOP_FILE = os.path.expanduser("~/.local/share/applications/com.notifybridge.PhoneNotify.desktop")
+
+
+def open_page(page):
+    """Open the suite on one page (or switch the open window to it)."""
+    command = None
+    try:
+        with open(DESKTOP_FILE, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("Exec="):
+                    command = [part for part in line[5:].split() if not part.startswith("%")]
+                    break
+    except OSError:
+        pass
+    if not command:
+        subprocess.Popen(["gtk-launch", "com.notifybridge.PhoneNotify"])
+        return
+    subprocess.Popen(command + ["--page", page], start_new_session=True,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def status():
     try:
         response = request({"cmd": "status"})
@@ -76,6 +97,12 @@ def run(action):
         settings = load_settings()
         settings["mute_until"] = datetime.datetime.now().timestamp() + 3600
         save_settings(settings)
+    elif action == "unmute":
+        settings = load_settings()
+        settings["mute_until"] = 0
+        save_settings(settings)
+    elif action.startswith("page:"):
+        open_page(action.removeprefix("page:") or "home")
     elif action == "ring":
         request({"cmd": "ring"})
     elif action == "stop-ring":
@@ -88,7 +115,8 @@ def run(action):
         action_name = action.removeprefix("phone-").replace("-", "_")
         request({"cmd": "phone_media", "action": action_name})
     elif action in ("notification-settings", "clipboard-settings", "feature-settings"):
-        subprocess.Popen(["gtk-launch", "com.notifybridge.PhoneNotify"])
+        open_page({"notification-settings": "notifications", "clipboard-settings": "clipboard",
+                   "feature-settings": "settings"}[action])
     else:
         raise ValueError(f"Unknown PhoneLink action: {action}")
 

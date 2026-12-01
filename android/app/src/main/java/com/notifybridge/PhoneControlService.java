@@ -35,6 +35,66 @@ public final class PhoneControlService extends AccessibilityService {
     private static volatile PhoneControlService instance;
     private final Handler main = new Handler(Looper.getMainLooper());
 
+    // Infinite Collaboration: the computer's mouse and keyboard drive the phone
+    // without mirroring; a small cursor shows where the pointer is.
+    private static volatile boolean collab;
+    private android.view.View cursor;
+
+    static void setCollab(boolean on) {
+        collab = on;
+        PhoneControlService s = instance;
+        if (s != null) s.main.post(() -> {
+            if (!on) s.hideCursor();
+        });
+    }
+
+    static boolean collabActive() { return collab; }
+
+    private void moveCursor(double nx, double ny) {
+        android.view.WindowManager wm = getSystemService(android.view.WindowManager.class);
+        if (wm == null) return;
+        Point sz = screen();
+        int size = Math.round(22 * getResources().getDisplayMetrics().density);
+        android.view.WindowManager.LayoutParams lp;
+        if (cursor == null) {
+            cursor = new android.view.View(this) {
+                private final android.graphics.Paint fill = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+                @Override protected void onDraw(android.graphics.Canvas c) {
+                    float r = getWidth() / 2f;
+                    fill.setColor(0xFFFFFFFF);
+                    c.drawCircle(r, r, r - 1, fill);
+                    fill.setColor(0xFF3563D6);
+                    c.drawCircle(r, r, r * 0.62f, fill);
+                }
+            };
+            lp = new android.view.WindowManager.LayoutParams(size, size,
+                    android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    android.graphics.PixelFormat.TRANSLUCENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
+            lp.x = (int) (clamp((float) nx) * sz.x) - size / 2;
+            lp.y = (int) (clamp((float) ny) * sz.y) - size / 2;
+            wm.addView(cursor, lp);
+            return;
+        }
+        lp = (android.view.WindowManager.LayoutParams) cursor.getLayoutParams();
+        lp.x = (int) (clamp((float) nx) * sz.x) - size / 2;
+        lp.y = (int) (clamp((float) ny) * sz.y) - size / 2;
+        wm.updateViewLayout(cursor, lp);
+    }
+
+    private void hideCursor() {
+        if (cursor == null) return;
+        android.view.WindowManager wm = getSystemService(android.view.WindowManager.class);
+        try {
+            if (wm != null) wm.removeView(cursor);
+        } catch (RuntimeException ignored) {
+        }
+        cursor = null;
+    }
+
     /** Turned on in Accessibility settings (and running). */
     static boolean enabled() { return instance != null; }
 
@@ -86,6 +146,7 @@ public final class PhoneControlService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        hideCursor();
         instance = null;
         super.onDestroy();
     }
@@ -99,9 +160,9 @@ public final class PhoneControlService extends AccessibilityService {
     /** A message from the computer (Bluetooth thread). */
     static void handle(JSONObject msg) {
         PhoneControlService s = instance;
-        if (s == null || !Prefs.controlWanted(s) || !MirrorService.running()) return;
+        if (s == null || !Prefs.controlWanted(s) || !(MirrorService.running() || collab)) return;
         s.main.post(() -> {
-            if (!Prefs.controlWanted(s) || !MirrorService.running()) return;
+            if (!Prefs.controlWanted(s) || !(MirrorService.running() || collab)) return;
             try {
                 s.act(msg);
             } catch (RuntimeException ignored) {
@@ -112,6 +173,12 @@ public final class PhoneControlService extends AccessibilityService {
 
     private void act(JSONObject m) {
         switch (m.optString("e")) {
+            case "cursor":
+                if (collab) moveCursor(m.optDouble("x", 0.5), m.optDouble("y", 0.5));
+                break;
+            case "cursor_hide":
+                hideCursor();
+                break;
             case "stroke":
                 stroke(m.optJSONArray("pts"));
                 break;

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""PhoneLink — window for the Bluetooth phone-notification receiver.
+"""PhoneLink — the desktop suite window.
 
-Shows whether your phone is connected, lets you turn the background receiver
-on/off (it also starts at login), and lists recently received notifications.
+One shell for every module: a persistent sidebar, a live home dashboard, and a
+workspace page per capability. Every value shown comes from the running
+receiver, the local state files or the local database; anything the phone cannot
+report yet is labelled as unknown rather than filled with sample data.
 """
 
 import datetime
-import json
 import os
 import socket
 import subprocess
@@ -16,792 +17,1044 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
-from notification_policy import load_settings, save_settings
+import hub  # noqa: E402
+import session as session_layer  # noqa: E402
+from device_window import DeviceWindow, send_files_dialog  # noqa: E402
+import theme  # noqa: E402
+from workspaces import (  # noqa: E402
+    confirm, connect_db, make_workspace, preference, set_preference,
+)
 
 APP_ID = "com.notifybridge.PhoneNotify"
 SERVICE = "phone-notify.service"
-DATA_DIR = os.path.expanduser("~/.local/share/phone-notify")
-LOG_PATH = os.path.join(DATA_DIR, "notifications.jsonl")
-STATE_PATH = os.path.join(DATA_DIR, "state.json")
-MAX_ROWS = 500
+RAIL_WIDE = 88
+RAIL_NARROW = 66
+COMPACT_BELOW = 1360    # px; narrower windows reflow multi-column pages
+ASSET_ICON = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                          "data", "com.notifybridge.PhoneNotify.svg")
 
-CSS = b"""
-.status-card {
-    padding: 18px;
-    border-radius: 18px;
-    border: 1px solid alpha(@window_fg_color, 0.08);
-}
-.status-icon {
-    background: alpha(@accent_bg_color, 0.14);
-    border-radius: 16px;
-    padding: 10px;
-}
-.status-dot { border-radius: 999px; min-width: 10px; min-height: 10px; }
-.dot-good { background: @success_color; }
-.dot-wait { background: @warning_color; }
-.dot-off  { background: alpha(@window_fg_color, 0.35); }
-"""
+# Every module: id, name, icon, colour, one-line caption. Grouped for the
+# "All features" page; the rail and the home grid pick from it.
+FEATURE_GROUPS = (
+    ("Connect", (
+        ("mirror", "Screen Mirroring", "phone-symbolic", "blue", "Your phone screen, live"),
+        ("files", "File EasyShare", "folder-symbolic", "orange", "Browse and send files"),
+        ("clipboard", "Super Clipboard", "edit-paste-symbolic", "teal", "Copy here, paste there"),
+        ("devices", "Cross-Screen Collaboration", "bluetooth-active-symbolic", "indigo",
+         "Devices and pairing"),
+        ("extension", "Screen Extension", "video-display-symbolic", "cyan",
+         "A second screen"),
+        ("handoff", "Task Handoff", "mail-send-symbolic", "purple", "Continue on the other device"),
+        ("infinite", "Infinite Collaboration", "network-workgroup-symbolic", "blue",
+         "Arrange your devices"),
+    )),
+    ("Create", (
+        ("notes", "Notes", "accessories-text-editor-symbolic", "amber", "Write anywhere"),
+        ("gallery", "Gallery", "emblem-photos-symbolic", "green", "Photos from your phone"),
+        ("camera", "Camera", "camera-photo-symbolic", "red", "Phone as a webcam"),
+        ("calendar", "Calendar", "x-office-calendar-symbolic", "orange", "Your schedule"),
+    )),
+    ("Control", (
+        ("calls", "Calls", "call-start-symbolic", "green", "Answer, reply or dial"),
+        ("notifications", "Notifications", "preferences-system-notifications-symbolic", "pink",
+         "Alerts and calls"),
+        ("remote", "Remote PC", "input-mouse-symbolic", "teal", "Drive this computer"),
+        ("media", "Media", "audio-x-generic-symbolic", "purple", "Playback and volume"),
+        ("assistant", "AI Assistant", "applications-engineering-symbolic", "indigo",
+         "Search your stuff"),
+        ("settings", "Settings", "emblem-system-symbolic", "cyan", "Preferences and privacy"),
+    )),
+)
+FEATURES = {item[0]: item for _group, items in FEATURE_GROUPS for item in items}
+
+# The slim rail: the everyday features, then "All features"; Settings sits at the bottom.
+RAIL = (
+    ("home", "Home", "go-home-symbolic"),
+    ("mirror", "Mirror", "phone-symbolic"),
+    ("files", "Files", "folder-symbolic"),
+    ("clipboard", "Clipboard", "edit-paste-symbolic"),
+    ("notifications", "Alerts", "preferences-system-notifications-symbolic"),
+    ("notes", "Notes", "accessories-text-editor-symbolic"),
+    ("gallery", "Gallery", "emblem-photos-symbolic"),
+    ("apps", "All", "view-app-grid-symbolic"),
+)
+
+# The feature grid on Home.
+HOME_TILES = ("mirror", "files", "clipboard", "notifications",
+              "calls", "camera", "notes", "gallery")
 
 
-def systemctl(*args):
-    return subprocess.run(["systemctl", "--user", *args], capture_output=True, text=True)
+def greeting():
+    hour = datetime.datetime.now().hour
+    if hour < 12:
+        return "Good morning"
+    if hour < 18:
+        return "Good afternoon"
+    return "Good evening"
 
 
-def read_recent():
-    """Last MAX_ROWS notifications, newest first (reads only the end of the file)."""
-    try:
-        with open(LOG_PATH, "rb") as f:
-            f.seek(0, os.SEEK_END)
-            size = f.tell()
-            f.seek(max(0, size - 2 * 1024 * 1024))
-            lines = f.read().splitlines()
-    except OSError:
-        return []
-    items = []
-    for raw in reversed(lines):
-        try:
-            items.append(json.loads(raw))
-        except ValueError:
-            continue
-        if len(items) >= MAX_ROWS:
-            break
-    return items
-
-
-def when(iso):
-    try:
-        t = datetime.datetime.fromisoformat(iso)
-    except (TypeError, ValueError):
-        return ""
-    now = datetime.datetime.now()
-    secs = (now - t).total_seconds()
-    if secs < 60:
-        return "now"
-    if secs < 3600:
-        return f"{int(secs // 60)} min"
-    if t.date() == now.date():
-        return t.strftime("%H:%M")
-    if (now.date() - t.date()).days == 1:
-        return "Yesterday"
-    return t.strftime("%d %b")
+def brand_image(pixel=30):
+    if os.path.exists(ASSET_ICON):
+        image = Gtk.Image.new_from_file(ASSET_ICON)
+        image.set_pixel_size(pixel)
+        return image
+    return Gtk.Image(icon_name=APP_ID, pixel_size=pixel)
 
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="PhoneLink")
-        self.set_default_size(460, 760)
-        self._log_sig = None
-        self._updating = False
+        self.add_css_class("pl-root")
+        self.set_default_size(1440, 900)
+        self.set_size_request(1100, 700)
 
-        view = Adw.ToolbarView()
-        header = Adw.HeaderBar()
-        header.set_title_widget(
-            Adw.WindowTitle(title="PhoneLink", subtitle="Phone notifications"))
+        self.database = connect_db()
+        self.compact = False
+        self.device_windows = {}    # device key -> DeviceWindow
+        self.pages = {}
+        self.current = "home"
+        self.collapsed = preference(self.database, "sidebar_collapsed", "0") == "1"
+        self._phone_signature = None
+        self._updating_phone = False
+        self._syncing_nav = False
+        self._activity_signature = object()  # never equal: first refresh always builds
+        self._activity = []
+        self._restore_geometry()
+
+        self.toasts = Adw.ToastOverlay()
+        view = Adw.ToolbarView(top_bar_style=Adw.ToolbarStyle.FLAT)
+        header = Adw.HeaderBar(css_classes=["pl-headerbar"])
+
+        brand = Gtk.Box(spacing=10, margin_start=10, valign=Gtk.Align.CENTER)
+        brand.append(brand_image(28))
+        brand.append(Gtk.Label(label="PhoneLink", css_classes=["pl-brand-name"]))
+        header.pack_start(brand)
+        # The page name is in the window title (taskbar, screen readers), not centred
+        # in the bar: the canvas stays clean, as in Office Kit.
+        self.title_widget = Adw.WindowTitle(title="PhoneLink", subtitle="Home")
+        header.set_title_widget(Gtk.Box())
+
+        self.notification_button = theme.button(
+            icon_name="preferences-system-notifications-symbolic", css="flat circular",
+            tooltip="Notifications", on_click=lambda _b: self.navigate("notifications"))
+        header.pack_end(self.notification_button)
+
+        chip = Gtk.Box(spacing=6, css_classes=["pl-header-chip"], valign=Gtk.Align.CENTER)
+        self.status_pill = theme.pill("Connecting…", "off")
+        chip.append(self.status_pill)
+        self.phone_selector = Gtk.ComboBoxText(tooltip_text="Active phone")
+        self.phone_selector.set_size_request(180, -1)
+        self.phone_selector.connect("changed", self._phone_selected)
+        chip.append(self.phone_selector)
+        header.pack_end(chip)
+
         view.add_top_bar(header)
 
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20,
-                       margin_top=18, margin_bottom=28, margin_start=18, margin_end=18)
+        root = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        root.append(self._build_sidebar())
 
-        # --- status: the one thing worth looking at first
-        status = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14,
-                         css_classes=["card", "status-card"])
-        status_icon = Gtk.Image(icon_name=APP_ID, pixel_size=40,
-                                valign=Gtk.Align.CENTER, css_classes=["status-icon"])
-        status.append(status_icon)
-
-        status_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3,
-                              hexpand=True, valign=Gtk.Align.CENTER)
-        self.title = Gtk.Label(css_classes=["title-2"], xalign=0, wrap=True)
-        status_text.append(self.title)
-        status_line = Gtk.Box(spacing=7, valign=Gtk.Align.CENTER)
-        self.dot = Gtk.Box(css_classes=["status-dot"], valign=Gtk.Align.CENTER)
-        self.subtitle = Gtk.Label(css_classes=["dim-label", "caption"],
-                                  xalign=0, wrap=True)
-        status_line.append(self.dot)
-        status_line.append(self.subtitle)
-        status_text.append(status_line)
-        status.append(status_text)
-
-        receive = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3,
-                          valign=Gtk.Align.CENTER)
-        self.switch = Gtk.Switch(valign=Gtk.Align.CENTER, halign=Gtk.Align.CENTER,
-                                 tooltip_text="Receive phone notifications")
-        self.switch.connect("notify::active", self._on_toggle)
-        receive.append(self.switch)
-        receive.append(Gtk.Label(label="Receive", css_classes=["caption", "dim-label"]))
-        status.append(receive)
-        page.append(status)
-
-        # --- your phone: pair once, then manage the current session
-        phone_group = Adw.PreferencesGroup(
-            title="Your phone",
-            description="Pair once; PhoneLink connects when your phone has something to send.")
-        pairing = Adw.ActionRow(
-            title="Pair with QR code",
-            subtitle="Show this computer's code in the PhoneLink phone app")
-        pairing.add_prefix(Gtk.Image(icon_name="qrscanner-symbolic"))
-        pairing_button = Gtk.Button(label="Show QR", valign=Gtk.Align.CENTER)
-        pairing_button.connect("clicked", self._show_pairing_qr)
-        pairing.add_suffix(pairing_button)
-        pairing.set_activatable_widget(pairing_button)
-        phone_group.add(pairing)
-
-        device_actions = Adw.ActionRow(
-            title="Connected phone",
-            subtitle="Disconnect this session or remove it from trusted devices")
-        disconnect_button = Gtk.Button(label="Disconnect", valign=Gtk.Align.CENTER,
-                                       css_classes=["flat"])
-        disconnect_button.connect("clicked", self._disconnect_phone)
-        forget_button = Gtk.Button(label="Forget", valign=Gtk.Align.CENTER,
-                                   css_classes=["destructive-action"])
-        forget_button.connect("clicked", self._forget_phone)
-        actions = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
-        actions.append(disconnect_button)
-        actions.append(forget_button)
-        device_actions.add_suffix(actions)
-        phone_group.add(device_actions)
-
-        self.phone_target = Gtk.ComboBoxText()
-        self.phone_target.append("", "Most recently connected")
-        self.phone_target.set_active_id("")
-        self._updating_phone_targets = False
-        self.phone_target.connect("changed", self._on_phone_target_changed)
-        target_row = Adw.ActionRow(title="Select phone")
-        target_row.add_suffix(self.phone_target)
-        phone_group.add(target_row)
-
-        self.phone_status_row = Adw.ActionRow(
-            title="Phone status",
-            subtitle="Battery and signal will appear when the phone reports them")
-        self.phone_status_row.add_prefix(Gtk.Image(icon_name="battery-good-symbolic"))
-        phone_group.add(self.phone_status_row)
-        page.append(phone_group)
-
-        # --- actions sent to the selected phone
-        phone_controls = Adw.PreferencesGroup(
-            title="Phone controls",
-            description="Ring your phone, control its media, share its screen, or open a link.")
-        ring = Adw.ActionRow(title="Ring phone", subtitle="Play a sound even when the phone is silent",
-                             activatable=True)
-        ring.add_prefix(Gtk.Image(icon_name="audio-volume-high-symbolic"))
-        ring.connect("activated", self._on_ring_phone)
-        ring_stop = Gtk.Button(label="Stop", valign=Gtk.Align.CENTER, css_classes=["flat"])
-        ring_stop.connect("clicked", self._on_stop_ringing)
-        ring.add_suffix(ring_stop)
-        phone_controls.add(ring)
-
-        media = Adw.ActionRow(title="Phone media", subtitle="Control the active media session")
-        media_buttons = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
-        for icon_name, action, tooltip in (
-                ("media-skip-backward-symbolic", "previous", "Previous"),
-                ("media-playback-start-symbolic", "play_pause", "Play / Pause"),
-                ("media-skip-forward-symbolic", "next", "Next")):
-            button = Gtk.Button(icon_name=icon_name, tooltip_text=tooltip,
-                                valign=Gtk.Align.CENTER, css_classes=["flat"])
-            button.connect("clicked", self._on_phone_media, action)
-            media_buttons.append(button)
-        media.add_suffix(media_buttons)
-        phone_controls.add(media)
-
-        show_phone_screen = Adw.ActionRow(
-            title="Show phone screen",
-            subtitle="Your phone asks for approval before sharing",
-            activatable=True)
-        show_phone_screen.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
-        show_phone_screen.connect("activated", self._on_phone_screen)
-        phone_controls.add(show_phone_screen)
-
-        phone_link = Adw.EntryRow(title="Open a link on your phone")
-        self.phone_link = phone_link
-        open_phone_link = Gtk.Button(label="Open", valign=Gtk.Align.CENTER)
-        open_phone_link.connect("clicked", self._on_open_phone_link)
-        phone_link.add_suffix(open_phone_link)
-        phone_controls.add(phone_link)
-        page.append(phone_controls)
-
-        # --- notification rules and device safety
-        rules = Adw.PreferencesGroup(
-            title="Notification settings",
-            description="Optional filters and quiet hours; existing settings remain in effect.")
-        mute = Adw.ActionRow(title="Temporary mute",
-                             subtitle="Pause desktop notifications for one hour")
-        mute_button = Gtk.Button(label="Mute 1 hour", valign=Gtk.Align.CENTER)
-        mute_button.connect("clicked", self._mute_for_one_hour)
-        mute.add_suffix(mute_button)
-        rules.add(mute)
-
-        settings = load_settings()
-        filters = Adw.ExpanderRow(
-            title="Filters & quiet hours",
-            subtitle="Allowed apps, keywords, quiet hours, and canned replies")
-        self.allowed_apps = Adw.EntryRow(title="Allowed app package names")
-        self.allowed_apps.set_text(", ".join(settings.get("allowed_apps") or []))
-        self.allowed_apps.connect("changed", self._save_notification_settings)
-        filters.add_row(self.allowed_apps)
-        self.blocked_keywords = Adw.EntryRow(title="Filter keywords")
-        self.blocked_keywords.set_text(", ".join(settings.get("blocked_keywords") or []))
-        self.blocked_keywords.connect("changed", self._save_notification_settings)
-        filters.add_row(self.blocked_keywords)
-        self.quiet_start = Adw.EntryRow(title="Quiet hours start (HH:MM)")
-        self.quiet_start.set_text(settings.get("quiet_start") or "")
-        self.quiet_start.connect("changed", self._save_notification_settings)
-        filters.add_row(self.quiet_start)
-        self.quiet_end = Adw.EntryRow(title="Quiet hours end (HH:MM)")
-        self.quiet_end.set_text(settings.get("quiet_end") or "")
-        self.quiet_end.connect("changed", self._save_notification_settings)
-        filters.add_row(self.quiet_end)
-        self.canned_replies = Adw.EntryRow(title="Canned replies")
-        self.canned_replies.set_text(", ".join(settings.get("canned_replies") or []))
-        self.canned_replies.connect("changed", self._save_notification_settings)
-        filters.add_row(self.canned_replies)
-        rules.add(filters)
-
-        safety = Adw.ExpanderRow(
-            title="Privacy & safety",
-            subtitle="Disconnect locking and image clipboard sync")
-        self.lock_on_disconnect = Adw.SwitchRow(
-            title="Lock this PC when the phone disconnects",
-            subtitle="Bluetooth interruptions can also trigger a lock")
-        self.lock_on_disconnect.set_active(bool(settings.get("lock_on_disconnect")))
-        self.lock_on_disconnect.connect("notify::active", self._save_notification_settings)
-        safety.add_row(self.lock_on_disconnect)
-        self.image_clipboard_sync = Adw.SwitchRow(
-            title="Sync image clipboard",
-            subtitle="Copy supported images between this PC and the selected phone")
-        self.image_clipboard_sync.set_active(bool(settings.get("clipboard_image_sync", True)))
-        self.image_clipboard_sync.connect("notify::active", self._save_notification_settings)
-        safety.add_row(self.image_clipboard_sync)
-        rules.add(safety)
-        page.append(rules)
-
-        # --- files over Wi-Fi Direct
-        files = Adw.PreferencesGroup(
-            title="Files",
-            description="Over Wi-Fi Direct; no shared network needed.")
-        self.xfer = Adw.ActionRow(title="Transfer", visible=False)
-        self.xfer_icon = Gtk.Image(icon_name="go-up-symbolic")
-        self.xfer.add_prefix(self.xfer_icon)
-        self.xfer_bar = Gtk.ProgressBar(valign=Gtk.Align.CENTER, hexpand=True,
-                                        width_request=140)
-        self.xfer.add_suffix(self.xfer_bar)
-        self.xfer_cancel = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER,
-                                      css_classes=["flat"])
-        self.xfer_cancel.connect("clicked", self._on_cancel_transfer)
-        self.xfer.add_suffix(self.xfer_cancel)
-        files.add(self.xfer)
-        GLib.timeout_add(600, self._poll_transfer)
-
-        send = Adw.ActionRow(title="Send files to phone",
-                             subtitle="They arrive in Download/PhoneLink",
-                             activatable=True)
-        send.add_prefix(Gtk.Image(icon_name="document-send-symbolic"))
-        send.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-        send.connect("activated", self._on_send_files)
-        files.add(send)
-
-        folder = Adw.ActionRow(title="Received files", subtitle="~/Downloads/Phone",
-                               activatable=True)
-        folder.add_prefix(Gtk.Image(icon_name="folder-download-symbolic"))
-        folder.add_suffix(Gtk.Image(icon_name="go-next-symbolic"))
-        folder.connect("activated", self._open_received)
-        files.add(folder)
-        page.append(files)
-
-        # --- recent notifications
-        self.recent = Adw.PreferencesGroup(title="Recent notifications")
-        header_actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
-        self.history_app_filter = Gtk.ComboBoxText(valign=Gtk.Align.CENTER,
-                                                   tooltip_text="Filter by app")
-        self.history_app_filter.connect("changed", self._render_history)
-        header_actions.append(self.history_app_filter)
-        clear = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Clear history",
-                           valign=Gtk.Align.CENTER, css_classes=["flat"])
-        clear.connect("clicked", self._on_clear)
-        header_actions.append(clear)
-        self.recent.set_header_suffix(header_actions)
-
-        self.history_search = Adw.EntryRow(title="Search notification history")
-        self.history_search.connect("changed", self._render_history)
-        self.recent.add(self.history_search)
-        self._recent_items = []
-        self._updating_app_filter = False
-        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                css_classes=["boxed-list"])
-        self.recent.add(self.list)
-        page.append(self.recent)
-
-        clamp = Adw.Clamp(maximum_size=560, child=page)
-        scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, child=clamp)
-        view.set_content(scroll)
-
-        self.toasts = Adw.ToastOverlay(child=view)
+        # Not homogeneous: otherwise the widest page's minimum width applies to
+        # every page and narrow windows clip the content.
+        self.stack = Gtk.Stack(
+            hexpand=True, vexpand=True, hhomogeneous=False, vhomogeneous=False,
+            transition_type=Gtk.StackTransitionType.CROSSFADE,
+            transition_duration=170,
+            css_classes=["pl-content"],
+        )
+        root.append(self.stack)
+        view.set_content(root)
+        self.toasts.set_child(view)
         self.set_content(self.toasts)
 
+        home = self._build_home()
+        wrapper = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                     vexpand=True, hexpand=True)
+        wrapper.set_child(Adw.Clamp(maximum_size=1320, tightening_threshold=1200, child=home))
+        self.stack.add_named(wrapper, "home")
+
+        self.add_action(Gio.SimpleAction.new("home", None))
+        self.add_action(Gio.SimpleAction.new("settings", None))
+        self.add_action(Gio.SimpleAction.new("notifications", None))
+        self.add_action(Gio.SimpleAction.new("files", None))
+        self.add_action(Gio.SimpleAction.new("mirror", None))
+        self.add_action(Gio.SimpleAction.new("pair", None))
+        self.add_action(Gio.SimpleAction.new("toggle-sidebar", None))
+        self.add_action(Gio.SimpleAction.new("quit", None))
+        for name, handler in (
+            ("home", lambda *_: self.navigate("home")),
+            ("settings", lambda *_: self.navigate("settings")),
+            ("notifications", lambda *_: self.navigate("notifications")),
+            ("files", lambda *_: self.navigate("files")),
+            ("mirror", lambda *_: self.start_mirroring()),
+            ("pair", lambda *_: self.show_pairing()),
+            ("toggle-sidebar", lambda *_: self.toggle_sidebar()),
+            ("quit", lambda *_: self.close()),
+        ):
+            self.lookup_action(name).connect("activate", handler)
+
+        breakpoint = Adw.Breakpoint.new(
+            Adw.BreakpointCondition.parse(f"max-width: {COMPACT_BELOW}px"))
+        breakpoint.connect("apply", lambda _b: self._set_compact(True))
+        breakpoint.connect("unapply", lambda _b: self._set_compact(False))
+        self.add_breakpoint(breakpoint)
+
+        self.connect("close-request", self._on_close)
+        self._apply_collapsed()
+        self._navigate_buttons("home")
         self.refresh()
         GLib.timeout_add_seconds(2, self._tick)
 
-    # ------------------------------------------------------------ updates --
+    # ------------------------------------------------------------------- rail
+    def _build_sidebar(self):
+        self.sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
+                               css_classes=["pl-sidebar", "pl-rail"])
+        self.sidebar.set_size_request(RAIL_WIDE, -1)
+        # The rail buttons are hexpand; without this the rail grows with the window.
+        self.sidebar.set_hexpand(False)
+
+        nav_scroll = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                        vexpand=True, css_classes=["pl-nav-scroll"])
+        nav = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.nav_items = {}
+        self.nav_labels = {}
+        first = None
+        for item_id, label, icon_name in RAIL:
+            button = self._rail_button(item_id, label, icon_name)
+            if first is None:
+                first = button
+            else:
+                button.set_group(first)
+            nav.append(button)
+        nav_scroll.set_child(nav)
+        self.sidebar.append(nav_scroll)
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        settings = self._rail_button("settings", "Settings", "emblem-system-symbolic")
+        settings.set_group(first)
+        footer.append(settings)
+        self.rail_status = Gtk.Box(halign=Gtk.Align.CENTER, margin_top=4, margin_bottom=4,
+                                   tooltip_text="Starting…")
+        self.sidebar_dot = theme.dot("warn")
+        self.rail_status.append(self.sidebar_dot)
+        footer.append(self.rail_status)
+        # Kept for code that reads it; the rail shows the state as a dot + tooltip.
+        self.sidebar_status = Gtk.Label(label="Starting…", visible=False)
+        footer.append(self.sidebar_status)
+        self.sidebar.append(footer)
+        return self.sidebar
+
+    def _rail_button(self, item_id, label, icon_name):
+        full = FEATURES[item_id][1] if item_id in FEATURES else (
+            "All features" if item_id == "apps" else label)
+        button = Gtk.ToggleButton(css_classes=["pl-rail-item"], hexpand=True, tooltip_text=full)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4,
+                          halign=Gtk.Align.CENTER)
+        icon_box = Gtk.Box(css_classes=["pl-rail-icon"], halign=Gtk.Align.CENTER)
+        icon_box.append(Gtk.Image(icon_name=icon_name, pixel_size=19, hexpand=True,
+                                  halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER))
+        content.append(icon_box)
+        text = Gtk.Label(label=label, css_classes=["pl-rail-label"])
+        content.append(text)
+        button.set_child(content)
+        button.connect("toggled", self._nav_toggled, item_id, full)
+        self.nav_items[item_id] = button
+        self.nav_labels[item_id] = text
+        return button
+
+    def _nav_toggled(self, button, item_id, label):
+        if self._syncing_nav or not button.get_active():
+            return
+        self.navigate(item_id, label)
+
+    def _navigate_buttons(self, item_id):
+        # Modules without their own rail entry light up "All features".
+        button = self.nav_items.get(item_id) or self.nav_items.get("apps")
+        if button is not None and not button.get_active():
+            self._syncing_nav = True
+            button.set_active(True)
+            self._syncing_nav = False
+
+    def toggle_sidebar(self):
+        self.collapsed = not self.collapsed
+        self._apply_collapsed()
+        set_preference(self.database, "sidebar_collapsed", "1" if self.collapsed else "0")
+
+    def _apply_collapsed(self):
+        for label in self.nav_labels.values():
+            label.set_visible(not self.collapsed)
+        self.sidebar.set_size_request(RAIL_NARROW if self.collapsed else RAIL_WIDE, -1)
+
+    def _set_compact(self, compact):
+        """Below COMPACT_BELOW the multi-column pages stack their side columns."""
+        self.compact = compact
+        self.home_lower.set_orientation(
+            Gtk.Orientation.VERTICAL if compact else Gtk.Orientation.HORIZONTAL)
+        self.home_devices_panel.set_size_request(-1 if compact else 300, -1)
+        for page in self.pages.values():
+            setter = getattr(page, "set_compact", None)
+            if setter is not None:
+                setter(compact)
+
+    # ------------------------------------------------------------ device windows
+    def open_device_window(self, key=None, name=None):
+        """Show one phone in its own window (re-presents it if already open)."""
+        if key is None:
+            rows = hub.known_devices(hub.status())
+            wanted = self.selected_phone()
+            row = next((r for r in rows if r.get("id") == wanted), None) or \
+                next((r for r in rows if r["online"]), None) or (rows[0] if rows else None)
+            if row is None:
+                self.show_pairing()
+                return None
+            key, name = row["key"], row["name"]
+        window = self.device_windows.get(key)
+        if window is None:
+            window = DeviceWindow(self.get_application(), key, name or "Phone",
+                                  on_closed=lambda k: self.device_windows.pop(k, None))
+            self.device_windows[key] = window
+        window.present()
+        return window
+
+    # ------------------------------------------------------------------- home
+    def _build_home(self):
+        home = Gtk.Box(spacing=24, margin_top=4, margin_bottom=26, margin_start=10,
+                       margin_end=28, css_classes=["pl-page"])
+        home.append(self._build_stage())
+
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, hexpand=True)
+        header = Gtk.Box(spacing=14, margin_top=6)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+        text.append(Gtk.Label(label=f"{greeting()}", xalign=0, css_classes=["pl-page-title"]))
+        text.append(Gtk.Label(label="Your phone and this computer, working as one.",
+                              xalign=0, css_classes=["pl-page-sub"]))
+        header.append(text)
+        links = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        self.home_pair_button = theme.button("Pair a device", "list-add-symbolic", css="flat",
+                                             on_click=lambda _b: self.show_pairing())
+        links.append(self.home_pair_button)
+        links.append(theme.button("Manage devices", "bluetooth-active-symbolic", css="flat",
+                                  on_click=lambda _b: self.navigate("devices")))
+        header.append(links)
+        right.append(header)
+
+        features = Gtk.Box(spacing=8)
+        features.append(theme.label("Features", "pl-section-title"))
+        features.append(Gtk.Box(hexpand=True))
+        features.append(theme.button("All features ›", css="flat",
+                                     on_click=lambda _b: self.navigate("apps")))
+        right.append(features)
+
+        grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                           min_children_per_line=2, max_children_per_line=4,
+                           column_spacing=14, row_spacing=14)
+        for module in HOME_TILES:
+            _id, title, icon_name, hue, caption = FEATURES[module]
+            grid.append(theme.feature_tile(title, caption, icon_name, hue,
+                                           on_click=lambda _b, m=module: self.navigate(m),
+                                           width=150))
+        right.append(grid)
+
+        self.home_lower = Gtk.Box(spacing=16)
+        activity_panel = theme.panel(vexpand=True, hexpand=True)
+        activity_panel.append(theme.panel_header(
+            "Recent activity",
+            theme.button("See all", css="flat",
+                         on_click=lambda _b: self.navigate("notifications"))))
+        self.home_activity = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
+                                     margin_start=6, margin_end=6, margin_bottom=8)
+        activity_panel.append(self.home_activity)
+        self.home_lower.append(activity_panel)
+
+        self.home_devices_panel = theme.panel(width=300)
+        self.home_devices_panel.append(theme.panel_header("My devices"))
+        self.home_devices = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
+                                    margin_start=6, margin_end=6, margin_bottom=4)
+        self.home_devices_panel.append(self.home_devices)
+        self.home_trusted = theme.label("", "pl-dim", wrap=True)
+        self.home_trusted.set_margin_start(18)
+        self.home_trusted.set_margin_end(14)
+        self.home_trusted.set_margin_bottom(14)
+        self.home_devices_panel.append(self.home_trusted)
+        self.home_lower.append(self.home_devices_panel)
+        right.append(self.home_lower)
+
+        home.append(right)
+        return home
+
+    def _build_stage(self):
+        """The connected phone, front and centre: mockup, name, state, actions."""
+        stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                        css_classes=["pl-stage"], valign=Gtk.Align.START, hexpand=False)
+        stage.set_size_request(316, -1)
+        stage.append(self._device_art())
+
+        self.home_name = Gtk.Label(label="No phone connected", wrap=True,
+                                   justify=Gtk.Justification.CENTER, margin_top=8,
+                                   css_classes=["pl-device-name"])
+        stage.append(self.home_name)
+        self.home_state = Gtk.Label(label="Pair your phone to start", wrap=True,
+                                    justify=Gtk.Justification.CENTER, max_width_chars=34,
+                                    css_classes=["pl-dim"])
+        stage.append(self.home_state)
+        self.home_pills = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
+        stage.append(self.home_pills)
+
+        stats = Gtk.Box(spacing=8, homogeneous=True, margin_top=4)
+        self.home_battery = theme.stat_cell("Battery", "—")
+        self.home_signal = theme.stat_cell("Signal", "—")
+        self.home_sync = theme.stat_cell("Last sync", "Never")
+        for cell in (self.home_battery, self.home_signal, self.home_sync):
+            stats.append(cell)
+        stage.append(stats)
+
+        self.home_primary_content = Adw.ButtonContent(label="Pair a device",
+                                                      icon_name="list-add-symbolic")
+        self.home_mirror = Gtk.Button(child=self.home_primary_content,
+                                      css_classes=["suggested-action"], margin_top=6)
+        self.home_mirror.connect("clicked", lambda _b: self._stage_primary())
+        stage.append(self.home_mirror)
+        row = Gtk.Box(spacing=8, homogeneous=True)
+        self.home_connect = theme.button("Open device", "window-new-symbolic", css="pl-soft",
+                                         on_click=lambda _b: self._home_primary())
+        self.home_files = theme.button("Send files", "document-send-symbolic", css="pl-soft",
+                                       on_click=lambda _b: self.send_files())
+        row.append(self.home_connect)
+        row.append(self.home_files)
+        stage.append(row)
+        return stage
+
+    def _device_art(self):
+        """The shared phone mockup; its lock screen keeps its own clock."""
+        self.home_phone = theme.phone_mockup(176, 352, "PhoneLink")
+        self.home_art_label = self.home_phone.caption
+        return self.home_phone
+
+    def _stage_primary(self):
+        if hub.phones(hub.status()):
+            self.start_mirroring()
+        else:
+            self.show_pairing()
+
+    def _build_apps(self):
+        """Every feature as a tile, grouped (the rail's "All" entry)."""
+        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=4,
+                       margin_bottom=26, margin_start=10, margin_end=28,
+                       css_classes=["pl-page"])
+        page.append(theme.page_header("All features",
+                                      "Everything PhoneLink can do with your phone."))
+        for group, items in FEATURE_GROUPS:
+            title = theme.label(group, "pl-section-title")
+            title.set_margin_top(8)
+            page.append(title)
+            grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                               min_children_per_line=2, max_children_per_line=5,
+                               column_spacing=14, row_spacing=14)
+            for module, label, icon_name, hue, caption in items:
+                grid.append(theme.feature_tile(label, caption, icon_name, hue,
+                                               on_click=lambda _b, m=module: self.navigate(m),
+                                               width=170))
+            page.append(grid)
+        holder = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                    vexpand=True, hexpand=True)
+        holder.set_child(Adw.Clamp(maximum_size=1320, tightening_threshold=1200, child=page))
+        return holder
+
+    def _home_primary(self):
+        if hub.phones(hub.status()):
+            self.open_device_window()
+        else:
+            self.show_pairing()
+
+    # -------------------------------------------------------------- navigation
+    def navigate(self, item_id, label=None):
+        if item_id == "home":
+            self.stack.set_visible_child_name("home")
+            if label is None:
+                label = "Home"
+        elif item_id == "apps":
+            if self.stack.get_child_by_name("apps") is None:
+                self.stack.add_named(self._build_apps(), "apps")
+            self.stack.set_visible_child_name("apps")
+            if label is None:
+                label = "All features"
+        else:
+            if item_id not in self.pages:
+                page = make_workspace(item_id, self)
+                self.pages[item_id] = page
+                # Pages scroll vertically: a tall page must never push the window
+                # past the monitor (the Devices page alone is ~1200 px tall).
+                holder = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                            vexpand=True, hexpand=True)
+                holder.set_child(page)
+                self.stack.add_named(holder, item_id)
+                page.on_tick(hub.status())
+            self.stack.set_visible_child_name(item_id)
+            page = self.pages[item_id]
+            page.on_show()
+            if label is None:
+                label = _label_for(item_id)
+        self.current = item_id
+        self.title_widget.set_subtitle(label)
+        self.title_widget.set_title("PhoneLink")
+        self.set_title(f"PhoneLink · {label}" if item_id != "home" else "PhoneLink")
+        self._navigate_buttons(item_id)
+        if item_id == "notifications":
+            set_preference(self.database, "notifications_seen",
+                           datetime.datetime.now().isoformat(timespec="seconds"))
+            self._update_notification_button()
+
+    # ------------------------------------------------------------------ toast
+    def toast(self, message):
+        if not message:
+            return
+        self.toasts.add_toast(Adw.Toast(title=str(message), timeout=4))
+
+    # ------------------------------------------------------------------ phone
+    def selected_phone(self):
+        phone_id = self.phone_selector.get_active_id()
+        return phone_id or None
+
+    def select_phone(self, phone_id):
+        self._updating_phone = True
+        if phone_id:
+            self.phone_selector.set_active_id(str(phone_id))
+        self._updating_phone = False
+        response = hub.control({"cmd": "select_phone", "phone": phone_id})
+        if not response.get("ok"):
+            self.toast(response.get("error") or "Could not select the phone")
+
+    def _phone_selected(self, _combo):
+        if self._updating_phone:
+            return
+        phone_id = self.phone_selector.get_active_id()
+        if phone_id:
+            response = hub.control({"cmd": "select_phone", "phone": phone_id})
+            if not response.get("ok"):
+                self.toast(response.get("error") or "Could not select the phone")
+
+    # ---------------------------------------------------------------- actions
+    def start_mirroring(self, phone=None):
+        response = hub.control({"cmd": "phone_screen", "phone": phone or self.selected_phone()})
+        if response.get("ok"):
+            self.toast("Approve the screen-sharing request on your phone")
+        else:
+            self.toast(response.get("error") or "The phone did not answer")
+
+    def send_files(self, phone=None):
+        send_files_dialog(self, phone or self.selected_phone(), self.toast)
+
+    def show_pairing(self):
+        PairingDialog(self).present()
+
+    # ------------------------------------------------------------- refreshment
+    def refresh(self):
+        data = hub.status()
+        self._refresh_status(data)
+        self._refresh_home(data)
+        self.refresh_activity()
+        page = self.pages.get(self.current)
+        if page is not None:
+            page.on_tick(data)
+
+    def _refresh_status(self, data):
+        phones = hub.phones(data)
+        roles = ("pl-dot-good" if phones else "pl-dot-warn")
+        for candidate in ("pl-dot-good", "pl-dot-warn", "pl-dot-off"):
+            self.sidebar_dot.remove_css_class(candidate)
+        self.sidebar_dot.add_css_class(roles)
+        for candidate in ("pl-pill-good", "pl-pill-off", "pl-pill-warn"):
+            self.status_pill.remove_css_class(candidate)
+        if phones:
+            self.status_pill.set_label("Connected")
+            self.status_pill.add_css_class("pl-pill-good")
+        elif data.get("ok"):
+            self.status_pill.set_label("Waiting for phone")
+            self.status_pill.add_css_class("pl-pill-warn")
+        else:
+            self.status_pill.set_label("Receiver off")
+            self.status_pill.add_css_class("pl-pill-off")
+        state = phones[0]["name"] if phones else (
+            "Receiver running · no phone" if data.get("ok") else "Receiver stopped")
+        self.sidebar_status.set_label(state)
+        self.rail_status.set_tooltip_text(state)
+        self._sync_phone_selector(phones)
+
+    def _sync_phone_selector(self, phones):
+        signature = tuple((phone["id"], phone["name"]) for phone in phones)
+        if signature == self._phone_signature:
+            return
+        self._phone_signature = signature
+        previous = self.phone_selector.get_active_id() or ""
+        self._updating_phone = True
+        self.phone_selector.remove_all()
+        if not phones:
+            self.phone_selector.append("", "No phone")
+            self.phone_selector.set_active_id("")
+            self.phone_selector.set_sensitive(False)
+        else:
+            self.phone_selector.set_sensitive(True)
+            for phone in phones:
+                self.phone_selector.append(phone["id"], phone["name"])
+            keep = previous if previous in {phone["id"] for phone in phones} else phones[0]["id"]
+            self.phone_selector.set_active_id(keep)
+        self._updating_phone = False
+
+    def _refresh_home(self, data):
+        phones = hub.phones(data)
+        phone = next((candidate for candidate in phones
+                      if candidate["id"] == self.selected_phone()), None)
+        if phone is None and phones:
+            phone = phones[0]
+        while (child := self.home_pills.get_first_child()) is not None:
+            self.home_pills.remove(child)
+        if phone is None:
+            self.home_phone.set_online(False)
+            self.home_art_label.set_label("Not connected")
+            self.home_name.set_label("No phone connected")
+            self.home_state.set_label(
+                "Open PhoneLink on your phone and pair once; it reconnects by itself after that.")
+            self.home_pills.append(theme.pill("Waiting", "warn"))
+            self.home_battery.value.set_label("—")
+            self.home_signal.value.set_label("—")
+            self.home_sync.value.set_label(hub.last_sync_text(self._activity))
+            self.home_primary_content.set_label("Pair a device")
+            self.home_primary_content.set_icon_name("list-add-symbolic")
+            for button in (self.home_connect, self.home_files):
+                button.set_sensitive(False)
+        else:
+            report = phone["status"]
+            battery = report.get("battery")
+            battery_text = f"{battery}%" if battery not in (None, "") else "—"
+            self.home_phone.set_online(True)
+            self.home_art_label.set_label(
+                f"Linked · {battery_text}" if battery_text != "—" else "Linked")
+            self.home_name.set_label(phone["name"])
+            self.home_state.set_label("Connected over Bluetooth")
+            self.home_pills.append(theme.pill("Connected", "good"))
+            if report.get("charging"):
+                self.home_pills.append(theme.pill("Charging", "accent"))
+            if data.get("wifi_direct"):
+                self.home_pills.append(theme.pill("Wi-Fi Direct", "accent"))
+            self.home_battery.value.set_label(battery_text)
+            signal = report.get("signal")
+            self.home_signal.value.set_label(
+                f"{signal} / 4" if signal not in (None, "") else "—")
+            self.home_sync.value.set_label(hub.last_sync_text(self._activity))
+            self.home_primary_content.set_label("Mirror phone screen")
+            self.home_primary_content.set_icon_name("phone-symbolic")
+            for button in (self.home_connect, self.home_files):
+                button.set_sensitive(True)
+
+        while (child := self.home_devices.get_first_child()) is not None:
+            self.home_devices.remove(child)
+        if phones:
+            for candidate in phones:
+                self.home_devices.append(_device_row(candidate))
+        else:
+            self.home_devices.append(_pc_row())
+        trusted = hub.trusted()
+        verified = [address for address, entry in trusted.items()
+                    if isinstance(entry, dict) and not entry.get("pending")]
+        pending = len(trusted) - len(verified)
+        if not trusted:
+            text = "No trusted phone yet — pair once to enable reconnection"
+        elif not verified:
+            text = "Pairing in progress — finish it on the phone"
+        else:
+            text = f"{len(verified)} trusted phone(s) reconnect automatically"
+            if pending:
+                text += f" · {pending} pairing pending"
+        self.home_trusted.set_label(text)
+
+    def refresh_activity(self):
+        try:
+            stat = os.stat(hub.LOG_PATH)
+            signature = (stat.st_size, stat.st_mtime)
+        except OSError:
+            signature = None
+        if signature == self._activity_signature:
+            return
+        self._activity_signature = signature
+        self._activity = hub.activity(200)
+        while (child := self.home_activity.get_first_child()) is not None:
+            self.home_activity.remove(child)
+        if not self._activity:
+            self.home_activity.append(theme.empty_state(
+                "mail-unread-symbolic", "No activity yet",
+                "Notifications, transfers and mirrors from your phone show up here."))
+        else:
+            for item in self._activity[:6]:
+                title = item.get("title") or item.get("app") or "Notification"
+                detail = item.get("text") or item.get("device") or ""
+                suffix = Gtk.Label(label=hub.when(item.get("received")),
+                                   css_classes=["pl-dim"])
+                self.home_activity.append(_activity_row(title, detail, suffix))
+        self._update_notification_button()
+
+    def _update_notification_button(self):
+        seen = preference(self.database, "notifications_seen", "")
+        unread = 0
+        if seen:
+            unread = sum(1 for item in self._activity
+                         if str(item.get("received") or "") > seen)
+        else:
+            unread = len(self._activity)
+        if unread:
+            self.notification_button.add_css_class("accent")
+            self.notification_button.set_tooltip_text(f"{unread} new notification(s)")
+        else:
+            self.notification_button.remove_css_class("accent")
+            self.notification_button.set_tooltip_text("Notifications")
+
     def _tick(self):
         self.refresh()
         return GLib.SOURCE_CONTINUE
 
-    def refresh(self):
-        active = systemctl("is-active", SERVICE).stdout.strip() == "active"
-        self._updating = True
-        self.switch.set_active(active)
-        self._updating = False
+    # ------------------------------------------------------------- persistence
+    def _restore_geometry(self):
+        try:
+            width, height = (int(part) for part in
+                             preference(self.database, "window_size", "1440x900").split("x"))
+        except ValueError:
+            width, height = 1440, 900
+        self.set_default_size(max(1100, width), max(700, height))
 
-        phones = []
-        if active:
-            try:
-                with open(STATE_PATH, encoding="utf-8") as f:
-                    phones = json.load(f).get("phones", [])
-            except (OSError, ValueError):
-                pass
+    def _on_close(self, *_args):
+        width = self.get_width() or 1440
+        height = self.get_height() or 900
+        set_preference(self.database, "window_size", f"{width}x{height}")
+        set_preference(self.database, "last_module", self.current)
+        return False
 
-        for c in ("dot-good", "dot-wait", "dot-off"):
-            self.dot.remove_css_class(c)
-        if not active:
-            self.title.set_label("Receiver off")
-            self.subtitle.set_label("Turn it on to receive notifications")
-            self.dot.add_css_class("dot-off")
-        elif phones:
-            self.title.set_label(", ".join(phones))
-            self.subtitle.set_label("Connected — notifications are flowing")
-            self.dot.add_css_class("dot-good")
+
+def _label_for(item_id):
+    if item_id in FEATURES:
+        return FEATURES[item_id][1]
+    return {"home": "Home", "apps": "All features"}.get(item_id, item_id)
+
+
+def _device_row(phone):
+    row = Gtk.Box(spacing=12, css_classes=["pl-row"])
+    row.append(theme.hue_icon("phone-symbolic", "blue", 36, 17))
+    text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, hexpand=True)
+    text.append(Gtk.Label(label=phone["name"], xalign=0, ellipsize=3))
+    report = phone["status"]
+    detail = "Connected"
+    if report.get("battery") not in (None, ""):
+        detail = f"Connected · {hub.battery_text(report)}"
+    text.append(Gtk.Label(label=detail, xalign=0, ellipsize=3, css_classes=["pl-dim"]))
+    row.append(text)
+    row.append(theme.dot("good"))
+    return row
+
+
+def _pc_row():
+    row = Gtk.Box(spacing=12, css_classes=["pl-row"])
+    row.append(theme.hue_icon("computer-symbolic", "indigo", 36, 17))
+    text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, hexpand=True)
+    text.append(Gtk.Label(label="This computer", xalign=0))
+    text.append(Gtk.Label(label="Waiting for a paired phone", xalign=0,
+                          css_classes=["pl-dim"]))
+    row.append(text)
+    row.append(theme.dot("warn"))
+    return row
+
+
+def _activity_row(title, detail, suffix):
+    row = Gtk.Box(spacing=12, css_classes=["pl-row"])
+    row.append(theme.hue_icon("preferences-system-notifications-symbolic", "pink", 34, 16))
+    text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, hexpand=True)
+    text.append(Gtk.Label(label=title, xalign=0, ellipsize=3))
+    if detail:
+        text.append(Gtk.Label(label=str(detail)[:90], xalign=0, css_classes=["pl-dim"],
+                              ellipsize=3, max_width_chars=60))
+    row.append(text)
+    row.append(suffix)
+    return row
+
+
+class PairingDialog(Adw.Window):
+    """One-time pairing: shows a code that installs a session key, and its live state.
+
+    The dialog polls trusted.json (through hub.pairing_state) once a second, so
+    "waiting" turns into "paired" only when the receiver has actually verified a
+    response from the phone. Nothing here reports success on its own.
+    """
+
+    TTL = session_layer.DEFAULT_TTL
+
+    def __init__(self, window):
+        super().__init__(transient_for=window, modal=True, title="Pair with PhoneLink",
+                         default_width=440, default_height=680)
+        self.window = window
+        self.address = _bluetooth_address()
+        self.code = None
+        self.timer = None
+
+        view = Adw.ToolbarView()
+        header = Gtk.HeaderBar()
+        header.set_title_widget(Adw.WindowTitle(
+            title="Pair with PhoneLink", subtitle="One scan installs the session key"))
+        view.add_top_bar(header)
+
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
+                               margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        self.status_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.content.append(self.status_holder)
+
+        self.qr_frame = Gtk.Box(css_classes=["pl-card"], halign=Gtk.Align.CENTER,
+                                margin_top=4)
+        self.qr_image = Gtk.Image()
+        self.qr_image.set_pixel_size(240)
+        self.qr_frame.append(self.qr_image)
+        self.content.append(self.qr_frame)
+
+        self.hint = theme.label(
+            "In PhoneLink on the phone choose “Add a computer → Scan a QR code”, or type "
+            "the code below. The session key is installed once; after that the phone "
+            "reconnects and authenticates on its own.", "pl-dim", wrap=True)
+        self.content.append(self.hint)
+
+        self.code_label = Gtk.Label(label="", selectable=True, wrap=True,
+                                    justify=Gtk.Justification.CENTER,
+                                    css_classes=["pl-code"])
+        self.content.append(self.code_label)
+
+        self.countdown = theme.label("", "pl-dim", wrap=True)
+        self.countdown.set_halign(Gtk.Align.CENTER)
+        self.content.append(self.countdown)
+
+        self.copy_button = theme.button("Copy code", icon_name="edit-copy-symbolic",
+                                        css="flat", on_click=self._copy)
+        self.regenerate_button = theme.button("New code", icon_name="view-refresh-symbolic",
+                                              css="flat", on_click=self._regenerate)
+        self.revoke_button = theme.button("Remove pairing", css="destructive-action",
+                                          on_click=self._revoke)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        buttons.append(self.copy_button)
+        buttons.append(self.regenerate_button)
+        buttons.append(self.revoke_button)
+        buttons.append(theme.button("Done", css="suggested-action",
+                                    on_click=lambda _b: self.close()))
+        self.content.append(buttons)
+
+        view.set_content(theme.scroll(theme.clamp(self.content, 360)))
+        self.set_content(view)
+
+        if self.address is None:
+            self._status("error", "Bluetooth address unavailable. Turn Bluetooth on, "
+                                  "then reopen this dialog.")
+            self._show_code(False)
         else:
-            self.title.set_label("Waiting for phone")
-            self.subtitle.set_label("Connects when your phone sends something")
-            self.dot.add_css_class("dot-wait")
+            state = hub.pairing_state(self.address)["state"]
+            if state == "verified":
+                self._status("info", "This computer already holds a session key with "
+                                     "this phone. Press New code only if the phone lost it.")
+                self._show_code(False)
+            elif state == "address":
+                self._status("info", "This phone is trusted by address only, from an "
+                                     "older pairing. Press New code to add a session key; "
+                                     "the app on the phone must support it.")
+                self._show_code(False)
+            else:
+                self._generate()
 
-        self._refresh_list()
+        self.timer = GLib.timeout_add(1000, self._tick)
+        self.connect("close-request", self._on_close)
 
-    def _refresh_list(self):
+    # ------------------------------------------------------------------ code
+    def _generate(self):
+        if self.address is None:
+            return
         try:
-            st = os.stat(LOG_PATH)
-            sig = (st.st_size, st.st_mtime, datetime.datetime.now().minute)
-        except OSError:
-            sig = None
-        if sig == self._log_sig:
+            self.code = session_layer.PairingCode(
+                self.address, socket.gethostname(), ttl=self.TTL)
+        except ValueError as error:
+            self._status("error", f"Could not create a pairing code: {error}")
             return
-        self._log_sig = sig
-        self._recent_items = read_recent()
-        selected = self.history_app_filter.get_active_id() or ""
-        packages = {}
-        for item in self._recent_items:
-            package = item.get("package") or ""
-            if package:
-                packages[package] = item.get("app") or package
-        self._updating_app_filter = True
-        self.history_app_filter.remove_all()
-        self.history_app_filter.append("", "All apps")
-        for package, label in sorted(packages.items(), key=lambda entry: entry[1].casefold()):
-            self.history_app_filter.append(package, label)
-        self.history_app_filter.set_active_id(selected if selected in packages else "")
-        self._updating_app_filter = False
-        self._render_history()
+        hub.save_trusted_entry(self.address, self.code.entry())
+        self.code_label.set_label(self.code.payload())
+        self._show_code(True)
+        self._status("info", "Waiting for the phone to scan this code.")
+        self._render_qr()
 
-    def _render_history(self, *_args):
-        if self._updating_app_filter:
-            return
-        self.list.remove_all()
-        items = self._recent_items
-        query = self.history_search.get_text().strip().casefold()
-        app = self.history_app_filter.get_active_id() or ""
-        if app:
-            items = [item for item in items if item.get("package") == app]
-        if query:
-            items = [item for item in items if query in " ".join(
-                str(item.get(field) or "") for field in ("app", "package", "title", "text", "phone")
-            ).casefold()]
-        if not items:
-            row = Adw.ActionRow(title="Nothing received yet",
-                                subtitle="Tap “Send test” in the phone app to try it")
-            row.add_prefix(Gtk.Image(icon_name="mail-unread-symbolic"))
-            self.list.append(row)
-            return
-        for n in items:
-            app = n.get("app") or n.get("package") or "Phone"
-            title = n.get("title") or app
-            text = n.get("text") or ""
-            device = n.get("device") or n.get("phone") or ""
-            details = " · ".join(part for part in (device, app, text) if part)
-            row = Adw.ActionRow(title=GLib.markup_escape_text(title),
-                                subtitle=GLib.markup_escape_text(details),
-                                subtitle_lines=2)
-            row.add_prefix(Adw.Avatar(size=36, text=app, show_initials=True))
-            row.add_suffix(Gtk.Label(label=when(n.get("received")), css_classes=["dim-label", "caption"]))
-            if n.get("key"):
-                actions = Gtk.Box(spacing=4, valign=Gtk.Align.CENTER)
-                if n.get("canOpen"):
-                    open_button = Gtk.Button(label="Open", css_classes=["flat"])
-                    open_button.connect("clicked", self._notification_action_clicked, n, "open")
-                    actions.append(open_button)
-                if n.get("canReply"):
-                    reply_button = Gtk.Button(label="Reply", css_classes=["flat"])
-                    reply_button.connect("clicked", self._reply_to_notification, n)
-                    actions.append(reply_button)
-                if n.get("canDismiss", True):
-                    dismiss_button = Gtk.Button(label="Dismiss", css_classes=["flat"])
-                    dismiss_button.connect("clicked", self._notification_action_clicked, n, "dismiss")
-                    actions.append(dismiss_button)
-                if actions.get_first_child():
-                    row.add_suffix(actions)
-            self.list.append(row)
-
-    # ------------------------------------------------------------ actions --
-    @staticmethod
-    def _bluetooth_address():
-        try:
-            with open("/sys/class/bluetooth/hci0/address", encoding="ascii") as address_file:
-                address = address_file.read().strip().upper()
-                if address:
-                    return address
-        except OSError:
-            pass
-        try:
-            result = subprocess.run(
-                ["bluetoothctl", "show"], capture_output=True, text=True, timeout=5)
-            for line in result.stdout.splitlines():
-                if "Controller " in line:
-                    address = line.split()[1].strip().upper()
-                    if address:
-                        return address
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        return None
-
-    def _show_pairing_qr(self, _button):
-        address = self._bluetooth_address()
-        if not address:
-            self.toasts.add_toast(Adw.Toast(
-                title="Bluetooth address unavailable. Turn on Bluetooth and try again.",
-                timeout=6))
-            return
+    def _render_qr(self):
         try:
             import qrcode
         except ImportError:
-            self.toasts.add_toast(Adw.Toast(
-                title="QR support is missing. Install python3-qrcode.",
-                timeout=8))
+            self.qr_frame.set_visible(False)
+            self._status("warn", "QR support is missing: install python3-qrcode, or "
+                                 "type the code below into the phone app.")
+            return
+        os.makedirs(hub.DATA_DIR, exist_ok=True)
+        path = os.path.join(hub.DATA_DIR, f"pairing-{self.code.secret[:8]}.png")
+        try:
+            qrcode.make(self.code.payload()).save(path)
+        except (OSError, ValueError) as error:
+            self.qr_frame.set_visible(False)
+            self._status("error", f"Could not write the QR image: {error}")
+            return
+        for name in os.listdir(hub.DATA_DIR):
+            if name.startswith("pairing-") and name.endswith(".png") \
+                    and name not in (os.path.basename(path), "pairing-qr.png"):
+                try:
+                    os.remove(os.path.join(hub.DATA_DIR, name))
+                except OSError:
+                    pass
+        self.qr_image.set_from_file(path)
+        self.qr_frame.set_visible(True)
+
+    def _show_code(self, visible):
+        for widget in (self.qr_frame, self.hint, self.code_label, self.countdown,
+                       self.copy_button):
+            widget.set_visible(visible)
+        self.regenerate_button.set_visible(self.address is not None)
+        self.revoke_button.set_visible(self.address is not None
+                                       and bool(hub.trusted_entry(self.address)))
+
+    def _status(self, tone, text):
+        while (child := self.status_holder.get_first_child()) is not None:
+            self.status_holder.remove(child)
+        self.status_holder.append(theme.alert(text, tone))
+
+    # --------------------------------------------------------------- actions
+    def _copy(self, _button):
+        if not self.code:
+            return
+        ok, error = hub.clip_write(self.code.payload())
+        self.window.toast("Pairing code copied" if ok else error)
+
+    def _regenerate(self, _button):
+        if self.address is None:
+            self._status("error", "Bluetooth address unavailable. Turn Bluetooth on, "
+                                  "then reopen this dialog.")
+            return
+        self._generate()
+        self.window.toast("New pairing code created")
+
+    def _revoke(self, _button):
+        if self.address is None:
             return
 
-        content = f"BTPAIR|{address}|PhoneLink-PC"
-        os.makedirs(DATA_DIR, exist_ok=True)
-        qr_path = os.path.join(DATA_DIR, "pairing-qr.png")
-        qrcode.make(content).save(qr_path)
+        def remove():
+            hub.remove_trusted(self.address)
+            self._show_code(False)
+            self._status("warn", "Pairing removed. The phone will be rejected until it "
+                                 "pairs again.")
+            self.window.toast("Phone removed from trusted devices")
 
-        dialog = Gtk.Window(title="Pair PhoneLink", transient_for=self, modal=True)
-        dialog.set_default_size(380, 500)
-        box = Gtk.Box(
-            orientation=Gtk.Orientation.VERTICAL, spacing=12,
-            margin_top=24, margin_bottom=24, margin_start=24, margin_end=24)
-        image = Gtk.Image.new_from_file(qr_path)
-        image.set_pixel_size(320)
-        box.append(image)
-        label = Gtk.Label(
-            label=content, selectable=True, wrap=True,
-            justify=Gtk.Justification.CENTER, css_classes=["monospace"])
-        box.append(label)
-        hint = Gtk.Label(
-            label="Open PhoneLink on the phone and choose Scan QR code.",
-            wrap=True, justify=Gtk.Justification.CENTER)
-        box.append(hint)
-        close = Gtk.Button(label="Close", halign=Gtk.Align.CENTER)
-        close.connect("clicked", lambda _button: dialog.close())
-        box.append(close)
-        dialog.set_child(box)
-        dialog.present()
+        confirm(self, "Remove this pairing?",
+                "The phone must scan a new code before it can connect again.", remove)
 
-    def _disconnect_phone(self, _button):
-        response = self._control_request({
-            "cmd": "disconnect_phone",
-            "phone": self._selected_phone(),
-        })
-        message = "Phone disconnected" if response.get("ok") \
-            else response.get("error") or "Couldn't disconnect phone"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
-
-    def _forget_phone(self, _button):
-        response = self._control_request({
-            "cmd": "forget_phone",
-            "phone": self._selected_phone(),
-        })
-        message = "Phone forgotten" if response.get("ok") \
-            else response.get("error") or "Couldn't forget phone"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
-
-    def _save_notification_settings(self, *_args):
-        settings = load_settings()
-        settings["allowed_apps"] = self._split_setting(self.allowed_apps.get_text())
-        settings["blocked_keywords"] = self._split_setting(self.blocked_keywords.get_text())
-        settings["quiet_start"] = self.quiet_start.get_text().strip()
-        settings["quiet_end"] = self.quiet_end.get_text().strip()
-        settings["canned_replies"] = self._split_setting(self.canned_replies.get_text())[:5]
-        settings["lock_on_disconnect"] = self.lock_on_disconnect.get_active()
-        settings["clipboard_image_sync"] = self.image_clipboard_sync.get_active()
-        try:
-            save_settings(settings)
-        except OSError as error:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't save settings: {error}"))
-
-    @staticmethod
-    def _split_setting(value):
-        return [item.strip() for item in value.split(",") if item.strip()]
-
-    def _mute_for_one_hour(self, _button):
-        settings = load_settings()
-        settings["mute_until"] = datetime.datetime.now().timestamp() + 3600
-        try:
-            save_settings(settings)
-        except OSError as error:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't mute notifications: {error}"))
-            return
-        self.toasts.add_toast(Adw.Toast(title="Notifications muted for one hour"))
-
-    def _on_ring_phone(self, _row):
-        response = self._control_request({"cmd": "ring", "phone": self._selected_phone()})
-        message = "Ringing your phone…" if response.get("ok") \
-            else response.get("error") or "Couldn't ring the phone"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
-
-    def _on_stop_ringing(self, _button):
-        response = self._control_request({"cmd": "stop_ring", "phone": self._selected_phone()})
-        message = "Stopped ringing" if response.get("ok") \
-            else response.get("error") or "Couldn't stop ringing"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
-
-    def _on_phone_media(self, _button, action):
-        response = self._control_request({"cmd": "phone_media", "action": action,
-                                          "phone": self._selected_phone()})
-        message = "Phone media command sent" if response.get("ok") \
-            else response.get("error") or "Couldn't control phone media"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
-
-    def _on_phone_screen(self, _row):
-        response = self._control_request({"cmd": "phone_screen", "phone": self._selected_phone()})
-        message = "Approve the screen-sharing request on your phone" if response.get("ok") \
-            else response.get("error") or "Couldn't reach the phone"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=6))
-
-    def _notification_action_clicked(self, _button, notification, action):
-        response = self._send_notification_action(notification, action)
-        if not response.get("ok"):
-            self.toasts.add_toast(Adw.Toast(title=response.get("error") or "Couldn't reach the phone"))
-
-    def _reply_to_notification(self, _button, notification):
-        dialog = Gtk.Dialog(title="Reply", transient_for=self, modal=True)
-        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
-        dialog.add_button("Send", Gtk.ResponseType.ACCEPT)
-        entry = Gtk.Entry(placeholder_text="Write a reply", activates_default=True)
-        dialog.set_default_response(Gtk.ResponseType.ACCEPT)
-        dialog.get_content_area().append(entry)
-
-        def respond(window, result):
-            if result == Gtk.ResponseType.ACCEPT:
-                text = entry.get_text().strip()
-                if text:
-                    response = self._send_notification_action(notification, "reply", text)
-                    message = "Reply sent" if response.get("ok") else response.get("error") or "Couldn't send reply"
-                    self.toasts.add_toast(Adw.Toast(title=message))
-            window.destroy()
-
-        dialog.connect("response", respond)
-        dialog.present()
-
-    @staticmethod
-    def _send_notification_action(notification, action, text=""):
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(3)
-            s.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
-                                   "phone-notify.sock"))
-            with s:
-                s.sendall((json.dumps({"cmd": "notification_action", "phone": notification.get("phone_id"),
-                                       "key": notification.get("key"),
-                                       "action": action, "text": text}) + "\n").encode())
-                return json.loads(s.makefile("rb").readline() or b"{}")
-        except (OSError, ValueError):
-            return {"ok": False, "error": "The receiver isn't running"}
-
-    def _on_toggle(self, row, _pspec):
-        if self._updating:
-            return
-        if row.get_active():
-            r = systemctl("enable", "--now", SERVICE)
-            msg = "Receiver on — starts automatically at login"
+    # ------------------------------------------------------------------ tick
+    def _tick(self):
+        if self.address is None:
+            self.timer = None
+            return False
+        state = hub.pairing_state(self.address)
+        if state["state"] == "verified":
+            self._status("info", "Paired. The phone proved the session key, so this "
+                                 "connection is authenticated and reconnects are trusted.")
+            self._show_code(False)
+            self.window.toast("Phone paired with a session key")
+            self.timer = None
+            return False
+        if state["state"] == "none":
+            self._status("warn", "This pairing record was removed. Create a new code to "
+                                 "pair the phone again.")
+            self._show_code(False)
+            self.timer = None
+            return False
+        if state["state"] == "expired":
+            self._status("warn", "This code expired before the phone used it. Press New "
+                                 "code to start again.")
+            self._show_code(False)
+            self.timer = None
+            return False
+        if state["state"] == "address":
+            self._status("info", "This phone is trusted by address only (paired with an "
+                                 "older code). Create a new code to add a session key.")
+            self._show_code(False)
+            self.timer = None
+            return False
+        left = self.code.seconds_left() if self.code else None
+        if left is None:
+            self.countdown.set_label("Waiting for the phone…")
         else:
-            r = systemctl("disable", "--now", SERVICE)
-            msg = "Receiver off"
-        if r.returncode != 0:
-            msg = f"Couldn't change the receiver: {r.stderr.strip()[:120]}"
-        self.toasts.add_toast(Adw.Toast(title=msg))
-        self.refresh()
-
-    def _poll_transfer(self):
-        """Show transfer progress and phone status (from the receiver's control socket)."""
-        resp = None
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(0.3)
-            s.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
-                                   "phone-notify.sock"))
-            with s:
-                s.sendall(b'{"cmd": "status"}\n')
-                resp = json.loads(s.makefile("rb").readline() or b"{}")
-        except (OSError, ValueError):
-            resp = None
-        p = (resp or {}).get("progress")
-        self.xfer.set_visible(bool(p))
-        self.xfer_cancel.set_visible(bool(p) and not p.get("finished"))
-        if p:
-            sending = p["direction"] == "send"
-            frac = p["done"] / p["total"] if p["total"] else 0
-            files = f" · {p['files']} files" if p["files"] > 1 else ""
-            if p["finished"]:
-                done = ("Not sent" if p["failed"] else "Sent") if sending \
-                    else ("Not received" if p["failed"] else "Received")
-                self.xfer.set_title(done + files)
-                self.xfer.set_subtitle("")
-                self.xfer_icon.set_from_icon_name("dialog-error-symbolic" if p["failed"] else "object-select-symbolic")
-                self.xfer_bar.set_fraction(1.0 if not p["failed"] else frac)
-            else:
-                self.xfer.set_title(f"{'Sending to' if sending else 'Receiving from'} {p['peer']}{files}")
-                left = p.get("seconds_left")
-                eta = f" · about {left} s left" if left is not None and left > 1 else ""
-                self.xfer.set_subtitle(f"{int(frac * 100)}% · {p['speed']}{eta}")
-                self.xfer_icon.set_from_icon_name("go-up-symbolic" if sending else "go-down-symbolic")
-                self.xfer_bar.set_fraction(frac)
-        self._update_phone_status((resp or {}).get("phone_status") or {})
-        self._update_phone_targets((resp or {}).get("phones") or [])
+            self.countdown.set_label(
+                f"Waiting for the phone · {left // 60}:{left % 60:02d} until this code expires")
         return True
 
-    def _selected_phone(self):
-        return self.phone_target.get_active_id() or None
+    def _on_close(self, *_args):
+        if self.timer:
+            GLib.source_remove(self.timer)
+            self.timer = None
+        return False
 
-    def _update_phone_targets(self, phones):
-        selected = self.phone_target.get_active_id() or ""
-        self._updating_phone_targets = True
-        self.phone_target.remove_all()
-        self.phone_target.append("", "Most recently connected")
-        for phone in phones:
-            self.phone_target.append(str(phone.get("id")), str(phone.get("name") or phone.get("id")))
-        if selected and any(str(phone.get("id")) == selected for phone in phones):
-            self.phone_target.set_active_id(selected)
-        else:
-            self.phone_target.set_active_id("")
-        self._updating_phone_targets = False
-        current = next((phone for phone in phones if str(phone.get("id")) == self._selected_phone()), None)
-        if current:
-            self._update_phone_status(current.get("status") or {})
 
-    def _on_phone_target_changed(self, *_args):
-        if self._updating_phone_targets:
-            return
-        response = self._control_request({"cmd": "select_phone", "phone": self._selected_phone()})
-        if not response.get("ok"):
-            self.toasts.add_toast(Adw.Toast(title=response.get("error") or "Couldn't select phone"))
-
-    def _update_phone_status(self, st):
-        batt = st.get("battery")
-        if batt is None:
-            self.phone_status_row.set_subtitle("Battery and signal will appear when the phone reports them")
-            return
-        parts = [f"Battery {int(batt)}%{' (charging)' if st.get('charging') else ''}"]
-        sig = st.get("signal")
-        if sig not in (None, ""):
-            parts.append(f"Signal {sig}")
-        self.phone_status_row.set_subtitle(" · ".join(parts))
-
-    def _on_open_phone_link(self, _widget, *_args):
-        url = self.phone_link.get_text().strip()
-        response = self._control_request({"cmd": "open_url", "url": url,
-                                          "phone": self._selected_phone()})
-        message = "Opening link on your phone" if response.get("ok") \
-            else response.get("error") or "Couldn't open link"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
-
-    def _on_cancel_transfer(self, _button):
-        response = self._control_request({"cmd": "cancel_transfer"})
-        message = "Transfer cancelled" if response.get("ok") \
-            else response.get("error") or "Couldn't cancel transfer"
-        self.toasts.add_toast(Adw.Toast(title=message, timeout=5))
-
-    @staticmethod
-    def _control_request(request):
-        try:
-            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            s.settimeout(3)
-            s.connect(os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}",
-                                   "phone-notify.sock"))
-            with s:
-                s.sendall((json.dumps(request) + "\n").encode())
-                return json.loads(s.makefile("rb").readline() or b"{}")
-        except (OSError, ValueError):
-            return {"ok": False, "error": "The receiver isn't running"}
-
-    def _open_received(self, _row):
-        path = os.path.expanduser("~/Downloads/Phone")
-        os.makedirs(path, exist_ok=True)
-        subprocess.Popen(["xdg-open", path])
-
-    def _on_send_files(self, _row):
-        dialog = Gtk.FileDialog(title="Send to phone", modal=True)
-        dialog.open_multiple(self, None, self._on_files_chosen)
-
-    def _on_files_chosen(self, dialog, result):
-        try:
-            chosen = dialog.open_multiple_finish(result)
-        except GLib.Error:
-            return  # cancelled
-        paths = [f.get_path() for f in chosen if f.get_path()]
-        if not paths:
-            return
-        sender = os.path.join(os.path.dirname(os.path.realpath(__file__)), "phone_send.py")
-        phone = self._selected_phone()
-        command = [sys.executable, sender]
-        if phone:
-            command.extend(["--phone", phone])
-        r = subprocess.run(command + paths, capture_output=True, text=True)
-        try:
-            resp = json.loads(r.stdout)
-        except ValueError:
-            resp = {"ok": False, "error": r.stderr.strip()[:160]}
-        if resp.get("ok"):
-            n = resp.get("queued", len(paths))
-            msg = f"Sending {n} file{'s' if n != 1 else ''} over Wi-Fi Direct…"
-        else:
-            msg = resp.get("error") or "Couldn't send"
-        self.toasts.add_toast(Adw.Toast(title=msg, timeout=5))
-
-    def _on_clear(self, _btn):
-        try:
-            open(LOG_PATH, "w").close()
-        except OSError as error:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't clear history: {error}"))
-            return
-        self._log_sig = None
-        self._refresh_list()
-        self.toasts.add_toast(Adw.Toast(title="History cleared"))
+def _bluetooth_address():
+    try:
+        with open("/sys/class/bluetooth/hci0/address", encoding="ascii") as handle:
+            address = handle.read().strip().upper()
+            if address:
+                return address
+    except OSError:
+        pass
+    try:
+        result = subprocess.run(["bluetoothctl", "show"], capture_output=True, text=True,
+                                timeout=5)
+        for line in result.stdout.splitlines():
+            if "Controller" in line:
+                address = line.split()[1].strip().upper()
+                if address:
+                    return address
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return None
 
 
 class App(Adw.Application):
     def __init__(self):
-        super().__init__(application_id=APP_ID)
+        # Command lines go to the running window: "--page calls" from the top-bar menu
+        # switches the open window to that page instead of starting a second copy.
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+        self.add_main_option("page", 0, GLib.OptionFlags.NONE, GLib.OptionArg.STRING,
+                             "Open this page (calls, files, mirror, settings…)", "PAGE")
+
+    def do_command_line(self, command_line):
+        options = command_line.get_options_dict().end().unpack()
+        self.activate()
+        page = options.get("page")
+        window = self.get_active_window()
+        if page and isinstance(window, Window):
+            window.navigate(page if page in FEATURES or page in ("home", "apps") else "home")
+        return 0
 
     def do_startup(self):
         Adw.Application.do_startup(self)
-        css = Gtk.CssProvider()
-        css.load_from_string(CSS.decode())
-        from gi.repository import Gdk
-        Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        theme.install(Gdk.Display.get_default())
+        try:
+            saved = preference(connect_db(), "color_scheme", theme.DEFAULT_SCHEME)
+        except Exception:  # noqa: BLE001 - a broken database must not stop startup
+            saved = theme.DEFAULT_SCHEME
+        Adw.StyleManager.get_default().set_color_scheme(theme.color_scheme(saved))
+        for action, accels in (
+            ("home", ["<Control>1"]),
+            ("files", ["<Control>2"]),
+            ("notifications", ["<Control>3"]),
+            ("settings", ["<Control>comma"]),
+            ("pair", ["<Control>p"]),
+            ("mirror", ["<Control>m"]),
+            ("toggle-sidebar", ["F9"]),
+            ("quit", ["<Control>q"]),
+        ):
+            self.set_accels_for_action(f"win.{action}", accels)
 
     def do_activate(self):
-        win = self.get_active_window() or Window(self)
-        win.present()
+        window = self.get_active_window() or Window(self)
+        window.present()
 
 
 if __name__ == "__main__":

@@ -77,3 +77,97 @@ def test_call_notification_does_not_show_internal_phone_id():
 
     assert calls.notification_details[0][1] == "Phone"
     assert phone_id not in calls.notification_details[0][1]
+
+
+def test_ringing_call_offers_silence_and_hides_it_once_silenced():
+    calls, notifications = make_calls()
+    sent = []
+    calls.send = lambda message, phone: sent.append((message, phone)) or True
+    calls.on_call({"key": "tel", "state": "ringing", "name": "Mom", "can_silence": True,
+                   "can_reply": True}, "phone-a")
+    assert "silence" in calls.notification_details[-1][2]
+
+    calls._on_action(None, None, None, None, None, Signal(notifications[-1], "silence"))
+
+    assert sent == [({"type": "call_action", "key": "tel", "action": "silence"}, "phone-a")]
+    summary, _body, actions, _urgency, ringing = calls.notification_details[-1]
+    assert summary == "Mom is calling (silenced)"
+    assert "silence" not in actions and "answer" in actions
+    assert ringing is False  # no ringtone on the redrawn notification
+
+
+def test_reply_needs_text_and_carries_it_to_the_phone():
+    calls, _notifications = make_calls()
+    sent = []
+    calls.send = lambda message, phone: sent.append((message, phone)) or True
+    calls.on_call({"key": "tel", "state": "ringing", "can_reply": True}, "phone-a")
+
+    try:
+        calls.act("phone-a", "tel", "reply", "   ")
+        raise AssertionError("an empty reply must be refused")
+    except ValueError:
+        pass
+    calls.act("phone-a", "tel", "reply", "Call you later.")
+
+    assert sent == [({"type": "call_action", "key": "tel", "action": "reply", "text": "Call you later."},
+                     "phone-a")]
+
+
+def test_action_on_a_finished_call_is_refused():
+    calls, _notifications = make_calls()
+    try:
+        calls.act("phone-a", "tel", "answer")
+        raise AssertionError("no call, nothing to answer")
+    except ValueError:
+        pass
+
+
+def test_dial_keeps_only_dialable_characters():
+    calls, _notifications = make_calls()
+    sent = []
+    calls.send = lambda message, phone: sent.append((message, phone)) or True
+
+    assert calls.dial("+91 98765-43210", "phone-a") == "+919876543210"
+    assert sent == [({"type": "call_dial", "number": "+919876543210"}, "phone-a")]
+    try:
+        calls.dial("abc")
+        raise AssertionError("letters aren't a number")
+    except ValueError:
+        pass
+
+
+def test_snapshot_hides_notification_ids():
+    calls, _notifications = make_calls()
+    calls.on_call({"key": "tel", "state": "active", "name": "Mom"}, "phone-a")
+    (call,) = calls.snapshot()
+    assert "id" not in call and call["name"] == "Mom" and call["state"] == "active"
+
+
+def test_ringing_opens_the_call_window_once():
+    calls, _notifications = make_calls()
+    opened = []
+    calls.auto_window = True
+    calls._window_wanted = lambda: True
+    calls.open_window = lambda phone, key: opened.append((phone, key))
+    calls.on_call({"key": "tel", "state": "ringing", "name": "Mom"}, "phone-a")
+    calls.on_call({"key": "tel", "state": "ringing", "name": "Mom", "detail": "+91"}, "phone-a")
+    calls.on_call({"key": "tel", "state": "active", "name": "Mom"}, "phone-a")
+    assert opened == [("phone-a", "tel")]
+
+
+def test_call_log_is_kept_per_phone_and_newest_wins():
+    calls, _notifications = make_calls()
+    calls.history = {}
+    calls.on_log({"calls": [{"name": "Mom", "kind": "missed", "at": 1}]}, "phone-a")
+    calls.on_log({"calls": [], "error": "no permission"}, "phone-b")
+    assert calls.call_log("phone-a")["calls"][0]["name"] == "Mom"
+    assert calls.call_log()["phone"] == "phone-b"
+    assert calls.call_log()["error"] == "no permission"
+
+
+def test_request_log_goes_to_the_phone_over_bluetooth():
+    calls, _notifications = make_calls()
+    sent = []
+    calls.send = lambda message, phone: sent.append((message, phone)) or True
+    assert calls.request_log("phone-a")
+    assert sent == [({"type": "call_log_request", "limit": 50}, "phone-a")]

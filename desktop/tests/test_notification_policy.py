@@ -66,3 +66,16 @@ def test_invalid_quiet_hours_are_ignored():
     settings = dict(policy.DEFAULTS, quiet_start="25:00", quiet_end="07:00")
 
     assert policy.should_forward({}, settings, datetime.datetime(2025, 1, 1, 23, 0))
+
+
+def test_caller_id_alert_is_hidden_but_missed_call_shows():
+    from notification_policy import DEFAULTS, should_forward
+    settings = dict(DEFAULTS)
+    ringing = {"package": "com.truecaller", "title": "Call from MoM", "text": "Identified by Truecaller"}
+    missed = {"package": "com.truecaller", "title": "Missed call from MoM", "text": "Tap to call back"}
+    other = {"package": "com.whatsapp", "title": "Call from MoM", "text": ""}
+    assert should_forward(ringing, settings) is False
+    assert should_forward(missed, settings) is True
+    assert should_forward(other, settings) is True
+    settings["hide_caller_id"] = False
+    assert should_forward(ringing, settings) is True

@@ -220,6 +220,8 @@ public class MainActivity extends Activity {
         findViewById(R.id.rowPhoneControl).setOnClickListener(v -> {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
+        findViewById(R.id.rowNotes).setOnClickListener(v -> startActivity(new Intent(this, NotesActivity.class)));
+        findViewById(R.id.rowAccess).setOnClickListener(v -> startActivity(new Intent(this, AccessActivity.class)));
         btnConnect.setOnClickListener(v -> {
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
@@ -292,9 +294,10 @@ public class MainActivity extends Activity {
         ongoing.setChecked(Prefs.includeOngoing(this));
         ongoing.setOnCheckedChangeListener((b, on) -> Prefs.setIncludeOngoing(this, on));
         // Ask once, so Answer / Decline on the computer work even without buttons on the call notification.
-        if (Prefs.calls(this) && !CallRelay.hasPhoneState(this)
-                && !getSharedPreferences("notify_bridge", MODE_PRIVATE).getBoolean("asked_calls2", false)) {
-            getSharedPreferences("notify_bridge", MODE_PRIVATE).edit().putBoolean("asked_calls2", true).apply();
+        // asked_calls3: Phone calls + SMS joined the list (Call a number, Reply with message).
+        if (Prefs.calls(this) && CallRelay.missingPermission(this)
+                && !getSharedPreferences("notify_bridge", MODE_PRIVATE).getBoolean("asked_calls3", false)) {
+            getSharedPreferences("notify_bridge", MODE_PRIVATE).edit().putBoolean("asked_calls3", true).apply();
             askCallPermission();
         }
         Switch calls = findViewById(R.id.swCalls);
@@ -827,16 +830,56 @@ public class MainActivity extends Activity {
     }
 
     private void showQrAddOptions() {
-        String[] actions = {"Scan a computer QR code", "Show this phone's QR code", "Enter a code manually"};
+        String[] actions = {"Scan a computer QR code", "Show this phone's QR code",
+                "Enter a code manually", "Find computers on this network"};
         new AlertDialog.Builder(this)
                 .setTitle("Add a computer")
                 .setItems(actions, (dialog, which) -> {
                     if (which == 0) scanQRCode();
                     else if (which == 1) showQRCode();
-                    else showManualQRDialog();
+                    else if (which == 2) showManualQRDialog();
+                    else findComputersOnLan();
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    /** Browse mDNS for computers advertising _phonelink._tcp, then pick one by name. */
+    private void findComputersOnLan() {
+        android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setMessage("Looking for PhoneLink computers on this network…");
+        progress.setCancelable(true);
+        progress.show();
+        LanDiscovery.browse(this, 4500, computers -> {
+            progress.dismiss();
+            if (computers.isEmpty()) {
+                toast("No PhoneLink computer answered. Use its QR code instead.");
+                return;
+            }
+            java.util.List<String> labels = new java.util.ArrayList<>();
+            for (LanDiscovery.Computer computer : computers) {
+                labels.add(computer.bluetooth == null
+                        ? computer.name + " (no Bluetooth address advertised)"
+                        : computer.name + " · " + computer.bluetooth);
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Computers on this network")
+                    .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                        LanDiscovery.Computer computer = computers.get(which);
+                        if (computer.bluetooth == null) {
+                            toast("That computer did not advertise a Bluetooth address");
+                            return;
+                        }
+                        Prefs.setDevice(this, computer.bluetooth, computer.name);
+                        Prefs.clearPairingSecret(this);
+                        toast("Selected " + computer.name
+                                + " — scan its QR code if it does not accept the connection");
+                        connectToSavedComputer();
+                        refresh();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
     }
 
     private void showQRCode() {
@@ -984,10 +1027,39 @@ public class MainActivity extends Activity {
             return;
         }
         String[] parts = code.split("\\|");
-        if (parts.length >= 2 && parts[0].equals("BTPAIR")) {
+        if (parts.length >= 2 && parts[0].equals("BTPAIR2")) {
+            String address = parts[1].trim();
+            String name = parts.length > 2 ? parts[2].trim() : address;
+            String secret = parts.length > 3
+                    ? parts[3].trim().toLowerCase(java.util.Locale.US) : "";
+            if (!secret.matches("[0-9a-f]{64}")) {
+                toast("That pairing code has no valid session key");
+                return;
+            }
+            if (parts.length > 4) {
+                try {
+                    long expires = Long.parseLong(parts[4].trim());
+                    if (System.currentTimeMillis() / 1000 > expires) {
+                        toast("That pairing code expired — create a new one on the computer");
+                        return;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            Prefs.setDevice(this, address, name);
+            Prefs.setPairingSecret(this, secret);
+            if (!hasBluetoothPermission()) {
+                requestBluetoothPermission(REQUEST_QR_BLUETOOTH_PERMISSION);
+                return;
+            }
+            toast("Paired with " + name + " and its session key");
+            connectToSavedComputer();
+            refresh();
+        } else if (parts.length >= 2 && parts[0].equals("BTPAIR")) {
             String address = parts[1].trim();
             String name = parts.length > 2 ? parts[2].trim() : address;
             Prefs.setDevice(this, address, name);
+            Prefs.clearPairingSecret(this);
             if (!hasBluetoothPermission()) {
                 requestBluetoothPermission(REQUEST_QR_BLUETOOTH_PERMISSION);
                 return;
@@ -995,7 +1067,7 @@ public class MainActivity extends Activity {
             connectToSavedComputer();
             refresh();
         } else {
-            toast("Invalid QR code format. Expected: BTPAIR|address|name");
+            toast("Invalid pairing code. Expected: BTPAIR2|address|name|session key|expiry");
         }
     }
 

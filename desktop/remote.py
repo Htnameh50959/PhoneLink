@@ -38,6 +38,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import gi
 from gi.repository import Gio, GLib
+from mirror_sessions import MirrorSessions
 from url_utils import validate_http_url
 
 try:
@@ -77,24 +78,96 @@ def _v(fmt, *args):
     return GLib.Variant(fmt, args)
 
 
+QUALITY_PRESETS = ("smooth", "balanced", "sharp")
+INPUT_PERMISSION = {"move": "pointer", "abs": "pointer", "button": "pointer", "scroll": "pointer",
+                    "key": "keyboard", "text": "keyboard"}
+COMMAND_PERMISSION = {"media": "media", "volume": "media", "brightness": "media",
+                      "power": "power", "run": "commands"}
+CONFIRM_POWER = ("logout", "suspend", "poweroff", "reboot")
+
+
+def remote_policy(settings):
+    """The phone's permissions on this computer, with safe defaults."""
+    policy = {"pointer": True, "keyboard": True, "screen": True, "media": True, "power": True,
+              "commands": True, "privacy": False, "timeout_s": 180, "confirm_power": False}
+    policy.update((settings or {}).get("remote") or {})
+    try:
+        policy["timeout_s"] = min(max(int(policy["timeout_s"]), 30), 3600)
+    except (TypeError, ValueError):
+        policy["timeout_s"] = 180
+    return policy
+
+
+def input_allowed(policy, event):
+    kind = INPUT_PERMISSION.get(event)
+    return kind is None or bool(policy.get(kind))
+
+
+def command_allowed(policy, command):
+    kind = COMMAND_PERMISSION.get(command)
+    return kind is None or bool(policy.get(kind))
+
+
+def extension_size(query):
+    """(width, height) for a Screen Extension request, or None for ordinary viewing."""
+    if str(query.get("virtual") or "") != "1":
+        return None
+    width = min(max(int(query.get("vw", 1920)), 640), 3840)
+    height = min(max(int(query.get("vh", 1080)), 480), 2160)
+    return width - width % 2, height - height % 2
+
+
+def mirror_quality(request):
+    """Normalise a quality request for the phone's encoder (MirrorService.configure).
+
+    A preset alone selects the phone's preset values; any of max_short (short
+    side in pixels, 0 = native), fps or bitrate makes it custom. Out-of-range
+    values are clamped to what the phone accepts."""
+    request = request if isinstance(request, dict) else {}
+    out = {}
+    preset = str(request.get("preset") or "")
+    if preset in QUALITY_PRESETS:
+        out["preset"] = preset
+    custom = preset == "custom" or not preset
+    if custom:
+        for key, low, high in (("max_short", 0, 2160), ("fps", 10, 60), ("bitrate", 500_000, 40_000_000)):
+            if key in request:
+                try:
+                    out[key] = min(max(int(request[key]), low), high)
+                except (TypeError, ValueError):
+                    pass
+    if "adaptive" in request:
+        out["adaptive"] = bool(request["adaptive"])
+    return out
+
+
 class MutterSession:
     """One remote-desktop session, with a screen-cast stream of the main monitor
     (needed for absolute pointer moves and for watching the screen)."""
 
-    def __init__(self, bus, log):
+    def __init__(self, bus, log, virtual=None):
+        """``virtual`` = (width, height) records a new virtual monitor instead of the
+        main one: GNOME adds it to the desktop like a real display (Screen Extension)."""
         self.bus = bus
         self.log = log
         self.closed = False
         self.node = None
-        self.size = (1920, 1080)
+        self.virtual = virtual
+        self.size = tuple(virtual) if virtual else (1920, 1080)
         added = threading.Event()
 
         (self.rd,) = self._call(RD, "/org/gnome/Mutter/RemoteDesktop", RD, "CreateSession", None, "(o)")
         sid = self._call(RD, self.rd, PROPS, "Get", _v("(ss)", RD + ".Session", "SessionId"))[0]
         (sc,) = self._call(SC, "/org/gnome/Mutter/ScreenCast", SC, "CreateSession",
                            GLib.Variant("(a{sv})", ({"remote-desktop-session-id": GLib.Variant("s", sid)},)), "(o)")
-        (self.stream,) = self._call(SC, sc, SC + ".Session", "RecordMonitor",
-                                    GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", 1)})), "(o)")
+        if virtual:
+            (self.stream,) = self._call(
+                SC, sc, SC + ".Session", "RecordVirtual",
+                GLib.Variant("(a{sv})", ({"cursor-mode": GLib.Variant("u", 1),
+                                          "is-platform": GLib.Variant("b", True)},)), "(o)")
+        else:
+            (self.stream,) = self._call(SC, sc, SC + ".Session", "RecordMonitor",
+                                        GLib.Variant("(sa{sv})", ("", {"cursor-mode": GLib.Variant("u", 1)})), "(o)")
 
         def on_added(_c, _s, _p, _i, _n, params):
             self.node = params.unpack()[0]
@@ -109,13 +182,15 @@ class MutterSession:
         ]
         self._call(RD, self.rd, RD + ".Session", "Start")
         added.wait(5)
-        try:
-            p = self._call(SC, self.stream, PROPS, "Get", _v("(ss)", SC + ".Stream", "Parameters"))[0]
-            if "size" in p:
-                self.size = tuple(p["size"])
-        except GLib.Error:
-            pass
-        self.log(f"Remote control: session open ({self.size[0]}×{self.size[1]})")
+        if not virtual:   # a virtual monitor's size is set by the consumer's caps
+            try:
+                p = self._call(SC, self.stream, PROPS, "Get", _v("(ss)", SC + ".Stream", "Parameters"))[0]
+                if "size" in p:
+                    self.size = tuple(p["size"])
+            except GLib.Error:
+                pass
+        kind = "virtual monitor" if virtual else "session"
+        self.log(f"Remote control: {kind} open ({self.size[0]}×{self.size[1]})")
 
     def _call(self, dest, path, iface, method, args=None, rtype=None):
         return self.bus.call_sync(dest, path, iface, method, args,
@@ -153,9 +228,39 @@ class Remote:
         self.tokens_changed = threading.Condition()
         self.screen_off = False             # we turned the display off ("Screen off" on the phone)
         self.work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-cmd")
-        self.phone_name = None              # for the phone-screen window's title
-        self.mirror_proc = None
+        self.phone_name = None              # fallback title for a phone-screen window
+        self.name_for = lambda _phone: None # phone id -> display name (set by the bridge)
+        self.token_phone = {}               # screen token -> phone id that sent it
+        self.mirrors = MirrorSessions()     # one live phone-screen window per phone
+        self.cameras = MirrorSessions()     # one webcam window per phone
+        self.extension = None               # MutterSession on a virtual monitor (Screen Extension)
+        self._policy = (0.0, remote_policy({}))  # (read at, permissions) — cached for 2 s
+        self.extension_info = {}
         threading.Thread(target=self._idle_watch, name="remote-idle", daemon=True).start()
+
+    def policy(self):
+        at, cached = self._policy
+        if time.time() - at > 2:
+            from notification_policy import load_settings
+            cached = remote_policy(load_settings())
+            self._policy = (time.time(), cached)
+        return cached
+
+    def end_session(self):
+        """Close the control session and drop every screen viewer (from the PC)."""
+        with self.lock:
+            session, self.session = self.session, None
+            self.viewer_gen += 1        # viewers notice and hang up
+        if session:
+            session.stop()
+        self.log("Remote control: session ended from this computer")
+
+    def remote_status(self):
+        with self.lock:
+            session = self.session
+            return {"session_open": bool(session and not session.closed), "viewers": self.viewers,
+                    "idle_s": round(time.time() - self.last_input) if self.last_input else None,
+                    "screen_off": self.screen_off}
 
     def shutdown(self):
         """The receiver is stopping: control session closed."""
@@ -180,7 +285,8 @@ class Remote:
             time.sleep(15)
             with self.lock:
                 s = self.session
-                if s and (s.closed or (not self.viewers and time.time() - self.last_input > IDLE_CLOSE_S)):
+                timeout = self.policy()["timeout_s"]
+                if s and (s.closed or (not self.viewers and time.time() - self.last_input > timeout)):
                     s.stop()
                     self.session = None
 
@@ -193,8 +299,15 @@ class Remote:
                 self._display_power(0)
             except GLib.Error:
                 pass
+        if not input_allowed(self.policy(), msg.get("e")):
+            return   # turned off in Remote PC on this computer
         try:
-            s = self._session()
+            if msg.get("target") == "extension":
+                s = self.extension
+                if s is None or s.closed:
+                    return
+            else:
+                s = self._session()
             e = msg.get("e")
             if e == "move":
                 s.input("NotifyPointerMotionRelative", _v("(dd)", float(msg.get("dx", 0)), float(msg.get("dy", 0))))
@@ -272,15 +385,28 @@ class Remote:
         self._key(s, "v", ["Control"])
 
     # ----------------------------------------------------------- commands --
-    def on_command(self, msg):
-        """Everything else from the phone, off the Bluetooth thread (some of it is slow)."""
-        self.work.submit(self._command, msg)
+    def on_command(self, msg, phone=None):
+        """Everything else from the phone, off the Bluetooth thread (some of it is slow).
 
-    def _command(self, msg):
+        ``phone`` is the id of the phone that sent it, so screen tokens and status
+        replies belong to that phone rather than to whichever one is active."""
+        self.work.submit(self._command, msg, phone)
+
+    def _command(self, msg, phone=None):
         cmd, action = msg.get("cmd"), msg.get("action")
+        policy = self.policy()
+        if not command_allowed(policy, cmd):
+            self.log(f"Remote control: {cmd} refused (turned off on this computer)")
+            self.send({"type": "remote_status", "error": f"{cmd.capitalize()} is turned off on "
+                                                          "the computer", **self.status()}, phone)
+            return
+        if cmd == "power" and action in CONFIRM_POWER and policy.get("confirm_power") \
+                and not self._confirm_here(action):
+            self.log(f"Remote control: {action} declined on this computer")
+            return
         try:
             if cmd == "screen":
-                self._allow_screen(msg.get("token"))
+                self._allow_screen(msg.get("token"), phone)
                 return
             if cmd == "media":
                 self._media(action, msg)
@@ -298,7 +424,7 @@ class Remote:
                 return
             if cmd in ("media", "volume", "brightness", "power"):
                 time.sleep(0.25)  # let the player / mixer catch up before reporting
-            self.send({"type": "remote_status", **self.status()})
+            self.send({"type": "remote_status", **self.status()}, phone)
         except (GLib.Error, OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
             self.log(f"Remote {cmd} {action or ''}: {e}")
 
@@ -459,6 +585,18 @@ class Remote:
             return None
         return {"percent": round(pct), "charging": state in (1, 4)}  # 1 charging, 4 full
 
+    def _confirm_here(self, action):
+        """Ask on this computer before the phone shuts it down (Remote PC setting)."""
+        words = {"logout": "sign you out", "suspend": "put this computer to sleep",
+                 "poweroff": "shut down this computer", "reboot": "restart this computer"}[action]
+        try:
+            result = subprocess.run(["zenity", "--question", "--timeout=30", "--title=PhoneLink",
+                                     f"--text=The phone wants to {words}. Allow it?"],
+                                    timeout=40, check=False)
+            return result.returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
     # power ---------------------------------------------------------------
     def _power(self, action, value=None):
         self.log(f"Remote control: {action} (from the phone)")
@@ -534,14 +672,21 @@ class Remote:
                          start_new_session=True)
 
     # ------------------------------------------------------------- screen --
-    def _allow_screen(self, token):
+    def _allow_screen(self, token, phone=None):
         if not isinstance(token, str) or len(token) < 32:
             return
         with self.tokens_changed:
             now = time.time()
             self.tokens = {t: exp for t, exp in self.tokens.items() if exp > now}
+            self.token_phone = {t: p for t, p in self.token_phone.items() if t in self.tokens}
             self.tokens[token] = now + TOKEN_TTL_S
+            if phone:
+                self.token_phone[token] = str(phone)
             self.tokens_changed.notify_all()
+
+    def _phone_for_token(self, token):
+        with self.tokens_changed:
+            return self.token_phone.get(token)
 
     def _token_ok(self, token):
         """True once the phone has sent this token over Bluetooth (it may still be on its way)."""
@@ -560,25 +705,49 @@ class Remote:
         """GET /screen: stream JPEG frames of the main monitor to the phone until it hangs up."""
         if not self._token_ok(q.get("token")):
             return self._refuse(h, 403, "Not allowed")
+        policy = self.policy()
+        if policy.get("privacy"):
+            return self._refuse(h, 403, "Privacy mode is on: the computer's screen isn't shared. "
+                                        "Turn it off in PhoneLink → Remote PC on the computer.")
+        if not policy.get("screen"):
+            return self._refuse(h, 403, "Screen viewing is turned off on the computer "
+                                        "(PhoneLink → Remote PC)")
         if Gst is None:
             return self._refuse(h, 503, "GStreamer isn't installed on the computer")
         try:
-            width = min(max(int(q.get("w", 1280)), 320), 2560)
-            quality = min(max(int(q.get("q", 60)), 20), 90)
+            width = int(q.get("w", 1280))   # 0: the screen's own width (no scaling)
+            width = 0 if width <= 0 else min(max(width, 320), 3840)
+            quality = min(max(int(q.get("q", 60)), 20), 95)
+            # 4:4:4 keeps colour at full resolution: coloured text and thin lines stay sharp
+            chroma = "Y444" if q.get("chroma") == "444" else "I420"
             fps = min(max(int(q.get("fps", 20)), 2), 30)
+            virtual = extension_size(q)
         except ValueError:
             return self._refuse(h, 400, "Bad parameters")
         try:
-            s = self._session()
+            if virtual:
+                s = self._open_extension(virtual)
+                width = virtual[0]
+                fps = min(max(int(q.get("vfps", 30)), 10), 60)
+            else:
+                s = self._session()
         except GLib.Error as e:
             return self._refuse(h, 503, f"Can't capture the screen: {e.message}")
+        if s.node is None:
+            return self._refuse(h, 503, "GNOME did not start the screen stream")
+        if not width:
+            width = s.size[0] or 1920
         width -= width % 2
+        size_caps = (f"video/x-raw,width={virtual[0]},height={virtual[1]},max-framerate={fps}/1"
+                     if virtual else f"video/x-raw,max-framerate={fps}/1")
         pipe = Gst.parse_launch(
             # Mutter caps the frame rate itself (max-framerate); videorate would abort on
             # PipeWire's duration-less buffers and take the whole receiver down with it.
+            # For a virtual monitor the caps also choose its size.
             f"pipewiresrc path={s.node} always-copy=true keepalive-time=1000 "
-            f"! video/x-raw,max-framerate={fps}/1 ! videoconvert ! videoscale "
-            f"! video/x-raw,width={width},pixel-aspect-ratio=1/1 ! jpegenc quality={quality} "
+            f"! {size_caps} ! videoconvert ! videoscale "
+            f"! video/x-raw,width={width},pixel-aspect-ratio=1/1 ! videoconvert "
+            f"! video/x-raw,format={chroma} ! jpegenc quality={quality} "
             f"! appsink name=out max-buffers=1 drop=true sync=false")
         sink = pipe.get_by_name("out")
         with self.lock:
@@ -627,36 +796,136 @@ class Remote:
             pipe.set_state(Gst.State.NULL)
             with self.lock:
                 self.viewers -= 1
+            if virtual:
+                self._close_extension(s)
             self.log(f"Screen: {ip} stopped watching ({frames} frames)")
 
-    # ------------------------------------------------- the phone's screen --
-    def request_mirror(self):
-        """"Phone screen" in the PhoneLink window: ask the phone to share its screen."""
-        if not self.send({"type": "mirror_request"}):
+    # --------------------------------------------------- screen extension --
+    def _open_extension(self, size):
+        """A virtual monitor of ``size`` (replaces an earlier one)."""
+        with self.lock:
+            old, self.extension = self.extension, None
+        if old is not None:
+            old.stop()
+        session = MutterSession(self.bus, self.log, virtual=size)
+        with self.lock:
+            self.extension = session
+            self.extension_info = {"running": True, "width": size[0], "height": size[1],
+                                   "started": time.time()}
+        return session
+
+    def _close_extension(self, session):
+        with self.lock:
+            if self.extension is not session:
+                session.stop()
+                return
+            self.extension = None
+            self.extension_info = {}
+        session.stop()   # GNOME removes the virtual monitor and moves its windows back
+
+    def start_extension(self, phone=None, config=None):
+        config = config or {}
+        message = {"type": "extension_start", **{k: config[k] for k in
+                                                ("width", "height", "fps", "portrait") if k in config}}
+        if not self.send(message, phone):
             raise RuntimeError("Your phone isn't connected. Open PhoneLink on the phone.")
+
+    def stop_extension(self, phone=None):
+        self.send({"type": "extension_stop"}, phone)
+        with self.lock:
+            session, self.extension = self.extension, None
+            self.extension_info = {}
+        if session is not None:
+            session.stop()
+        return session is not None
+
+    def extension_status(self):
+        with self.lock:
+            return dict(self.extension_info)
+
+    # ------------------------------------------------- the phone's screen --
+    def request_mirror(self, phone=None, quality=None):
+        """"Phone screen" in the PhoneLink window: ask that phone to share its screen,
+        at the given quality (preset or custom; see mirror_quality)."""
+        message = {"type": "mirror_request"}
+        if quality:
+            message["quality"] = mirror_quality(quality)
+        if not self.send(message, phone):
+            raise RuntimeError("Your phone isn't connected. Open PhoneLink on the phone.")
+
+    def stop_mirror(self, phone=None):
+        """Close one phone's screen window; the receiver then hangs up on that phone."""
+        if phone is None:
+            running = list(self.mirrors.status())
+            phone = running[0] if len(running) == 1 else None
+        if phone is None or not self.mirrors.stop(phone):
+            raise RuntimeError("That phone is not sharing its screen")
+        return True
+
+    def mirror_status(self):
+        return self.mirrors.status()
 
     def serve_mirror(self, h, q, ip):
         """POST /mirror: the phone's screen (H.264 packets) into a window (phone_screen.py).
 
         Clicks and keys from the window go back to the phone over Bluetooth. Closing the
         window hangs up; the phone then stops sharing."""
+        return self._serve_stream(h, q, ip, "phone_screen.py", self.mirrors, "screen")
+
+    def serve_camera(self, h, q, ip):
+        """POST /camera: the phone's camera (H.264 packets) into phone_camera.py, which
+        feeds the v4l2loopback webcam device and shows a preview. Closing it stops
+        the camera on the phone."""
+        return self._serve_stream(h, q, ip, "phone_camera.py", self.cameras, "camera")
+
+    def request_camera(self, phone=None, config=None):
+        message = {"type": "camera_start", **(config or {})}
+        if not self.send(message, phone):
+            raise RuntimeError("Your phone isn't connected. Open PhoneLink on the phone.")
+
+    def stop_camera(self, phone=None):
+        self.send({"type": "camera_stop"}, phone)
+        if phone is None:
+            running = list(self.cameras.status())
+            phone = running[0] if len(running) == 1 else None
+        if phone is not None:
+            self.cameras.stop(phone)
+        return True
+
+    def _window_event(self, kind, phone, ev):
+        """A line from a stream window that is not statistics: route it to the phone."""
+        if not isinstance(ev, dict) or not isinstance(ev.get("e"), str):
+            return
+        if kind == "camera":
+            if ev["e"] == "camera_config":
+                config = {k: ev[k] for k in ("facing", "width", "height", "fps") if k in ev}
+                self.send({"type": "camera_config", **config}, phone)
+            return
+        if ev["e"] == "quality":
+            self.send({"type": "mirror_config", **mirror_quality(ev)}, phone)
+        elif ev["e"] in ("rotate", "keyframe"):
+            self.send({"type": "rotate" if ev["e"] == "rotate" else "mirror_keyframe"}, phone)
+        else:
+            self.send({**ev, "type": "phone_input"}, phone)
+
+    def _serve_stream(self, h, q, ip, script, sessions, kind):
         h.close_connection = True  # the body is an endless stream, never a next request
-        if not self._token_ok(q.get("token")):
+        token = q.get("token")
+        if not self._token_ok(token):
             return self._refuse(h, 403, "Not allowed")
-        with self.lock:
-            old = getattr(self, "mirror_proc", None)
-        if old and old.poll() is None:
-            old.terminate()  # a new share replaces the old window
-        viewer = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone_screen.py")
+        phone = self._phone_for_token(token)
+        name = self.name_for(phone) or self.phone_name or "Phone"
+        viewer = os.path.join(os.path.dirname(os.path.abspath(__file__)), script)
         try:
-            proc = subprocess.Popen([sys.executable, viewer, self.phone_name or "Phone"],
+            proc = subprocess.Popen([sys.executable, viewer, name, phone or ""],
                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True)
         except OSError as e:
             return self._refuse(h, 503, f"Can't open the window: {e}")
-        with self.lock:
-            self.mirror_proc = proc
-        self.log(f"Phone screen: {ip} is sharing")
-        h.close_connection = True
+        session, old = sessions.start(phone, name, proc)
+        if old is not None and old.alive():
+            old.proc.terminate()  # a new stream from the same phone replaces its old window
+        label = "Phone screen" if kind == "screen" else "Phone camera"
+        self.log(f"{label}: {name} ({ip}) is streaming")
         h.send_response(200)
         h.send_header("Content-Type", "text/plain")
         h.end_headers()
@@ -666,21 +935,22 @@ class Remote:
         except OSError:
             pass
 
-        def clicks():
+        def events():
             for line in proc.stdout:
                 try:
                     ev = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(ev, dict) and isinstance(ev.get("e"), str):
-                    self.send({**ev, "type": "phone_input"})
-            # window closed: hang up so the phone stops sharing
+                if MirrorSessions.handle_line(session, ev):
+                    continue  # the window's own statistics, not input for the phone
+                self._window_event(kind, phone, ev)
+            # window closed: hang up so the phone stops streaming
             try:
                 h.connection.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
 
-        threading.Thread(target=clicks, name="mirror-input", daemon=True).start()
+        threading.Thread(target=events, name=f"{kind}-events", daemon=True).start()
         total, last_touch = 0, time.time()
         try:
             while True:
@@ -690,7 +960,8 @@ class Remote:
                 proc.stdin.write(chunk)
                 proc.stdin.flush()
                 total += len(chunk)
-                if time.time() - last_touch > 10:  # keeps Wi-Fi Direct up while sharing
+                session.bytes = total
+                if time.time() - last_touch > 10:  # keeps Wi-Fi Direct up while streaming
                     self.touch()
                     last_touch = time.time()
         except (OSError, ValueError):
@@ -700,7 +971,8 @@ class Remote:
                 proc.stdin.close()  # the window says the phone stopped, then closes
             except OSError:
                 pass
-            self.log(f"Phone screen: {ip} stopped sharing ({total / 1e6:.2f} MB)")
+            sessions.finish(session)
+            self.log(f"{label}: {name} ({ip}) stopped ({total / 1e6:.2f} MB)")
 
     @staticmethod
     def _refuse(h, code, message):

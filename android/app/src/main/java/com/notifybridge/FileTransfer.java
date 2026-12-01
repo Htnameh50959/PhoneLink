@@ -254,6 +254,8 @@ final class FileTransfer {
             } else if (method.equals("POST") && path.equals(API + "/cancel")) {
                 cancelIncoming(query.get("sessionId"));
                 reply(out, 200, null);
+            } else if (PhoneApi.handles(path)) {
+                new PhoneApi(ctx).handle(method, path, query, in, out, length);
             } else {
                 reply(out, 404, null);
             }
@@ -530,8 +532,8 @@ final class FileTransfer {
         HttpURLConnection c = null;
         try {
             c = (HttpURLConnection) new URL(p.base() + "/info").openConnection();
-            c.setConnectTimeout(1200);
-            c.setReadTimeout(1500);
+            c.setConnectTimeout(2500);
+            c.setReadTimeout(2500);
             if (c.getResponseCode() != 200) return false;
             JSONObject info = new JSONObject(readAll(c.getInputStream()));
             if (!fp.equals(info.optString("fingerprint"))) return false;
