@@ -26,8 +26,7 @@ In Bluetooth settings on both, pair them once. Skip this if they're already pair
 ### 2. Install the receiver on the PC
 
 ```sh
-git clone https://github.com/Htnameh50959/PhoneLink.git
-cd notify-bridge
+cd PhoneLink
 desktop/install.sh
 ```
 
@@ -147,7 +146,11 @@ In the PhoneLink desktop window, **Notification settings** lets you:
 
 Settings are stored in `~/.config/phone-notify/settings.json`. Verification codes labelled as an OTP, 2FA, or verification/authentication code are copied to the computer clipboard for 60 seconds. PhoneLink clears the clipboard only if the code is still there, and redacts the detected code in its notification history. Automatic expiry requires `wl-copy` and `wl-paste` on Wayland or `xclip` on X11; if neither is available, PhoneLink logs that the code could not be copied safely.
 
-The desktop window is one suite shell: a collapsible sidebar with **Home**, **Cross-Screen Collaboration**, **Screen Mirroring**, **Screen Extension**, **File EasyShare**, **Super Clipboard**, **Task Handoff**, **Infinite Collaboration**, **Notes**, **Gallery**, **Camera**, **Calendar**, **Notifications**, **Remote PC**, **Media**, **AI Assistant** and **Settings**, plus a dashboard that reports only what the phone actually sends. Shortcuts: `Ctrl+1` Home, `Ctrl+2` Files, `Ctrl+3` Notifications, `Ctrl+,` Settings, `Ctrl+P` pairing, `Ctrl+M` mirror, `F9` sidebar, `Ctrl+Q` quit. What is complete, partial and not implemented yet is listed in [docs/architecture-phase-1.md](docs/architecture-phase-1.md); pages for unfinished capabilities say so instead of showing sample data.
+The desktop window is one suite shell: a collapsible sidebar with **Home**, **Cross-Screen Collaboration**, **Screen Mirroring**, **Screen Extension**, **File EasyShare**, **Super Clipboard**, **Task Handoff**, **Infinite Collaboration**, **Gallery**, **Camera**, **Calendar**, **Notifications**, **Remote PC**, **Media**, **AI Assistant** and **Settings**, plus a dashboard that reports only what the phone actually sends. Shortcuts: `Ctrl+1` Home, `Ctrl+2` Files, `Ctrl+3` Notifications, `Ctrl+,` Settings, `Ctrl+P` pairing, `Ctrl+M` mirror, `F9` sidebar, `Ctrl+Q` quit. What is complete, partial and not implemented yet is listed in [docs/architecture-phase-1.md](docs/architecture-phase-1.md); pages for unfinished capabilities say so instead of showing sample data.
+
+**File EasyShare and Gallery without a shared network.** On the same Wi-Fi (or the phone's hotspot) these pages talk to the phone over HTTP, as before. With no shared network, folder lists, thumbnails, the viewer's 1280-pixel preview, calendar, and new folder / rename / delete go over the Bluetooth link instead, so the computer stays on its own Wi-Fi. At most two requests are in flight at once, so the touchpad and calls keep working. File contents never go over Bluetooth: downloading or uploading a file starts Wi-Fi Direct, which briefly takes the computer off its Wi-Fi; the phone's hotspot must be off for that. Photo backup and other background sync still need a shared Wi-Fi. For testing, `"phone_api_force_tunnel": true` in `settings.json` uses Bluetooth even on a shared Wi-Fi.
+
+**Computer files (phone app).** The mirror of File EasyShare: the phone browses this computer, starting in your home folder, and can go up to `/`. Folder listings travel over Bluetooth, so browsing works with no shared network. Tap a file to download it into the phone's `Download/PhoneLink`: it moves like any other transfer, on the same Wi-Fi, else over Wi-Fi Direct, and because the phone asked for it, the phone's Accept prompt is skipped. Long-press to select several files, rename or move to Trash. **Upload here** sends phone files into the folder on screen without the computer's Accept prompt. Changes (upload, new folder, rename, Trash) work only inside your home folder, and Trash uses `gio trash`, so nothing is deleted for good from the phone. Turn it off in **Remote PC → Computer files** (`settings.json` `remote.files`).
 
 **Pairing and sessions.** The pairing QR code carries a 256-bit session key (`BTPAIR2|address|name|key|expiry`). On every connection the receiver sends an `auth_challenge` nonce and the phone answers with HMAC-SHA256 over `phonelink-auth-v1|nonce|address`; the receiver replies with its own proof, so both ends know the key. Replays are rejected and three wrong answers close the link. Phones paired with the older `BTPAIR|address|name` code (or pinned with `--trust`) keep working on address trust and are labelled "Address trust only" rather than shown as secure. The pairing dialog reports the real state — waiting, expired, or verified — by reading `trusted.json`, never optimistically.
 
@@ -186,7 +189,7 @@ Only commands written in that file can run. While the phone is in control, GNOME
 
 1. The PC receiver registers a Bluetooth service (RFCOMM) with BlueZ, so the phone can find it by its ID.
 2. The phone app listens for notifications and sends each one to the PC over that connection.
-3. The PC shows it with `notify-send`, so it looks like any other desktop notification. With [Custom Island](https://github.com/GITHUB_USER/custom-island) it pops out of the island.
+3. The PC shows it with `notify-send`, so it looks like any other desktop notification. With [Custom Island](../CustomIsland-for-laptop) it pops out of the island.
 4. If the PC is off or out of range, the phone keeps up to 200 notifications and retries every 30 seconds.
 5. The phone keeps the Bluetooth link open (reconnecting with a growing pause while the PC is away) so the PC can reach it too.
 6. For files, the PC starts a private Wi-Fi Direct group through the helper (`desktop/p2p_helper.py`, run as root by `notifybridge-p2p.service`) and sends its name, password and a one-time token to the phone over Bluetooth. The phone joins without a prompt (Android 10+) and connects to `192.168.49.1`. The PC closes the group after two idle minutes.

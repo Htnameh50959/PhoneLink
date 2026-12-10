@@ -1,4 +1,4 @@
-"""Notes sync, photo backup and reminders against the protocol-faithful fake phone."""
+"""Photo backup and reminders against the protocol-faithful fake phone."""
 
 import datetime
 import sqlite3
@@ -36,7 +36,7 @@ def env(tmp_path):
 
 
 def ui(db):
-    """What the Notes page does: plain SQL, no knowledge of sync."""
+    """The workspace database as the UI opens it: plain SQL."""
     con = sqlite3.connect(db)
     con.row_factory = sqlite3.Row
     return con
@@ -44,78 +44,6 @@ def ui(db):
 
 def now():
     return datetime.datetime.now().isoformat(timespec="seconds")
-
-
-def test_new_pc_note_reaches_phone_and_phone_note_reaches_pc(env):
-    db, fake, client = env
-    con = ui(db)
-    se.ensure_schema(con)
-    con.execute("INSERT INTO notes(title, body, updated_at) VALUES ('Groceries', 'milk', ?)", (now(),))
-    con.commit()
-    fake.notes.append({"id": "phone-1", "title": "From phone", "body": "hi", "category": "General",
-                       "favorite": False, "deleted": False, "updated": 1_700_000_000_000, "version": 3})
-    counts = se.sync_notes(client, db)
-    assert counts["pushed"] == 1
-    assert {n["title"] for n in fake.notes} == {"Groceries", "From phone"}
-    rows = {r["title"]: r for r in con.execute("SELECT * FROM notes")}
-    assert rows["From phone"]["base"] == 3 and rows["From phone"]["dirty"] == 0
-    assert rows["Groceries"]["dirty"] == 0 and rows["Groceries"]["base"] == 1
-    assert se.sync_notes(client, db)["pushed"] == 0          # nothing left to send
-
-
-def test_edit_and_delete_from_the_ui_are_tracked(env):
-    db, fake, client = env
-    con = ui(db)
-    se.ensure_schema(con)
-    con.execute("INSERT INTO notes(title, body, updated_at) VALUES ('Plan', 'v1', ?)", (now(),))
-    con.commit()
-    se.sync_notes(client, db)
-    con.execute("UPDATE notes SET body = 'v2', updated_at = ? WHERE title = 'Plan'", (now(),))
-    con.commit()
-    assert con.execute("SELECT dirty FROM notes").fetchone()[0] == 1
-    se.sync_notes(client, db)
-    assert fake.notes[0]["body"] == "v2" and fake.notes[0]["version"] == 2
-    con.execute("DELETE FROM notes WHERE title = 'Plan'")
-    con.commit()
-    se.sync_notes(client, db)
-    assert fake.notes[0]["deleted"] is True
-    assert con.execute("SELECT COUNT(*) FROM note_tombstones").fetchone()[0] == 0
-
-
-def test_edits_on_both_sides_make_a_conflict_copy(env):
-    db, fake, client = env
-    con = ui(db)
-    se.ensure_schema(con)
-    con.execute("INSERT INTO notes(title, body, updated_at) VALUES ('Trip', 'base', ?)", (now(),))
-    con.commit()
-    se.sync_notes(client, db)
-    fake.notes[0].update(body="phone edit", version=fake.notes[0]["version"] + 1)
-    con.execute("UPDATE notes SET body = 'pc edit', updated_at = ? WHERE title = 'Trip'", (now(),))
-    con.commit()
-    counts = se.sync_notes(client, db)
-    assert counts["conflicts"] == 1
-    bodies = {r["title"]: r["body"] for r in con.execute("SELECT title, body FROM notes")}
-    assert bodies["Trip"] == "phone edit"
-    assert bodies["Trip (conflict from computer)"] == "pc edit"
-    # Both texts survive: the phone's in the note, the PC's in the conflict copy, on both sides.
-    assert {n["body"] for n in fake.notes} == {"phone edit", "pc edit"}
-
-
-def test_phone_edit_saves_a_version_and_phone_delete_removes(env):
-    db, fake, client = env
-    con = ui(db)
-    se.ensure_schema(con)
-    con.execute("INSERT INTO notes(title, body, updated_at) VALUES ('Log', 'one', ?)", (now(),))
-    con.commit()
-    se.sync_notes(client, db)
-    fake.notes[0].update(body="two", version=fake.notes[0]["version"] + 1)
-    se.sync_notes(client, db)
-    assert con.execute("SELECT body FROM notes").fetchone()[0] == "two"
-    assert con.execute("SELECT body FROM note_versions").fetchone()[0] == "one"
-    fake.notes[0].update(deleted=True, version=fake.notes[0]["version"] + 1)
-    se.sync_notes(client, db)
-    assert con.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 0
-    assert con.execute("SELECT COUNT(*) FROM note_tombstones").fetchone()[0] == 0
 
 
 def test_photo_backup_is_incremental_and_skips_duplicates(env, tmp_path):

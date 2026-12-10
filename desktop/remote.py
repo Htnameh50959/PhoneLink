@@ -84,12 +84,22 @@ INPUT_PERMISSION = {"move": "pointer", "abs": "pointer", "button": "pointer", "s
 COMMAND_PERMISSION = {"media": "media", "volume": "media", "brightness": "media",
                       "power": "power", "run": "commands"}
 CONFIRM_POWER = ("logout", "suspend", "poweroff", "reboot")
+POWER_WORDS = {"logout": "Sign out", "suspend": "Sleep", "poweroff": "Shut down", "reboot": "Restart",
+               "lock": "Lock", "screen_off": "Screen off", "screen_on": "Screen on",
+               "screen_toggle": "Screen off/on", "open-url": "Open link", "bluetooth": "Bluetooth"}
+
+
+def _brief(error):
+    """A short reason from a GLib / OS error, for the phone."""
+    text = getattr(error, "message", None) or str(error)
+    return text.split(": ", 1)[-1] if text.startswith("GDBus.Error") else text
 
 
 def remote_policy(settings):
     """The phone's permissions on this computer, with safe defaults."""
     policy = {"pointer": True, "keyboard": True, "screen": True, "media": True, "power": True,
-              "commands": True, "privacy": False, "timeout_s": 180, "confirm_power": False}
+              "commands": True, "terminal": True, "files": True, "privacy": False,
+              "timeout_s": 180, "confirm_power": False}
     policy.update((settings or {}).get("remote") or {})
     try:
         policy["timeout_s"] = min(max(int(policy["timeout_s"]), 30), 3600)
@@ -400,9 +410,11 @@ class Remote:
             self.send({"type": "remote_status", "error": f"{cmd.capitalize()} is turned off on "
                                                           "the computer", **self.status()}, phone)
             return
-        if cmd == "power" and action in CONFIRM_POWER and policy.get("confirm_power") \
-                and not self._confirm_here(action):
-            self.log(f"Remote control: {action} declined on this computer")
+        if cmd == "power" and action in CONFIRM_POWER and policy.get("confirm_power"):
+            # The question can stay up for 30 s: ask on its own thread so the phone's
+            # other commands (lock, media, status) don't queue up behind it.
+            threading.Thread(target=self._power_after_yes, args=(action, msg.get("value"), phone),
+                             name="remote-confirm", daemon=True).start()
             return
         try:
             if cmd == "screen":
@@ -427,6 +439,30 @@ class Remote:
             self.send({"type": "remote_status", **self.status()}, phone)
         except (GLib.Error, OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
             self.log(f"Remote {cmd} {action or ''}: {e}")
+            self._tell(phone, error=f"{POWER_WORDS.get(action, cmd.capitalize())} didn't work: {_brief(e)}")
+
+    def _tell(self, phone, **message):
+        """A note for the phone's Remote PC screen ("notice" or "error"), with the usual status."""
+        try:
+            status = self.status()
+        except (GLib.Error, OSError, ValueError, TypeError):
+            status = {}
+        self.send({"type": "remote_status", **status, **message}, phone)
+
+    def _power_after_yes(self, action, value, phone):
+        name = POWER_WORDS.get(action, action)
+        self._tell(phone, notice=f"{name}: waiting for a Yes on the computer (30 s)…")
+        if not self._confirm_here(action):
+            self.log(f"Remote control: {action} declined on this computer")
+            self._tell(phone, error=f"{name} wasn't allowed on the computer (no Yes within 30 s). "
+                                    "To skip the question, turn off “Confirm power actions here” "
+                                    "in PhoneLink → Remote PC on the computer.")
+            return
+        try:
+            self._power(action, value)
+        except (GLib.Error, OSError, ValueError, subprocess.SubprocessError) as e:
+            self.log(f"Remote power {action}: {e}")
+            self._tell(phone, error=f"{name} didn't work: {_brief(e)}")
 
     def status(self):
         vol, muted = self._get_volume()
@@ -634,15 +670,15 @@ class Remote:
             self.system.call_sync("org.freedesktop.login1", "/org/freedesktop/login1",
                                   "org.freedesktop.login1.Manager", method, _v("(b)", False), None, 0, 5000, None)
 
-    def _toggle_bluetooth(self):
-        """Toggle bluetooth on the computer via gdbus."""
+    def _toggle_bluetooth(self, adapter="/org/bluez/hci0"):
+        """Turn the computer's Bluetooth adapter off if it's on, or on if it's off (BlueZ, system bus)."""
         try:
-            self.bus.call_sync("org.bluez", "/org/bluez", "org.bluez.Adapter1", "Powered", _v("b", True), None, 0, 5000, None)
-        except GLib.Error:
-            try:
-                self.bus.call_sync("org.bluez", "/org/bluez", "org.bluez.Adapter1", "Powered", _v("b", False), None, None, 0, 5000, None)
-            except GLib.Error:
-                self.log("Bluetooth toggle: could not contact BlueZ")
+            powered = self._prop(self.system, "org.bluez", adapter, "org.bluez.Adapter1", "Powered")
+            self.system.call_sync("org.bluez", adapter, PROPS, "Set",
+                                  _v("(ssv)", "org.bluez.Adapter1", "Powered", GLib.Variant("b", not powered)),
+                                  None, 0, 5000, None)
+        except GLib.Error as e:
+            self.log(f"Bluetooth toggle: {e.message}")
 
     # the user's own commands ------------------------------------------------
     def _commands(self):

@@ -1,4 +1,4 @@
-"""Notes, Calendar, Task Handoff, Super Clipboard and the local assistant."""
+"""Calendar, Task Handoff, Super Clipboard and the local assistant."""
 
 import datetime
 import os
@@ -9,7 +9,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gtk  # noqa: E402
 
 import hub  # noqa: E402
 import theme  # noqa: E402
@@ -27,347 +27,6 @@ def looks_sensitive(text):
 
 def mask(text):
     return SENSITIVE.sub("•" * 6, str(text))
-
-
-class NotesPage(Page):
-    """Split-view notes with local version history."""
-
-    module_id = "notes"
-
-    def __init__(self, window):
-        super().__init__(
-            window,
-            "Notes",
-            "Write here or on the phone; notes sync both ways while PhoneLink is connected.",
-        )
-        self.database = connect_db()
-        self.selected_id = None
-        self.loading = False
-        self.syncing = False
-        self.save_source = None
-        self.search_text = ""
-
-        sync_bar = Gtk.Box(spacing=8, css_classes=["pl-toolbar"])
-        sync_bar.append(Gtk.Image(icon_name="emblem-synchronizing-symbolic"))
-        self.sync_label = theme.label("", "pl-dim")
-        self.sync_label.set_hexpand(True)
-        self.sync_label.set_ellipsize(3)
-        sync_bar.append(self.sync_label)
-        sync_bar.append(theme.button("Sync now", "view-refresh-symbolic", css="flat",
-                                     on_click=lambda _b: self._sync_now()))
-        self.body.append(sync_bar)
-
-        paned = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, vexpand=True,
-                          wide_handle=True, position=300)
-        paned.set_resize_start_child(False)
-        paned.set_shrink_start_child(False)
-
-        left = theme.panel(vexpand=True)
-        left.append(theme.panel_header(
-            "Library",
-            theme.button(icon_name="list-add-symbolic", css="flat", tooltip="New note",
-                         on_click=lambda _b: self._new())))
-        self.search = Gtk.SearchEntry(placeholder_text="Search notes", margin_start=12,
-                                      margin_end=12, margin_bottom=8)
-        self.search.connect("search-changed", self._searched)
-        left.append(self.search)
-        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE,
-                                css_classes=["boxed-list"], margin_start=8,
-                                margin_end=8, margin_bottom=8)
-        self.list.connect("row-selected", self._selected)
-        left.append(theme.scroll(self.list))
-        paned.set_start_child(left)
-
-        editor = theme.card(spacing=10, padding=True)
-        top = Gtk.Box(spacing=8)
-        self.title_entry = Gtk.Entry(placeholder_text="Note title", hexpand=True,
-                                     css_classes=["title-3"])
-        self.favorite_button = Gtk.ToggleButton(icon_name="starred-symbolic",
-                                                tooltip_text="Favorite")
-        self.favorite_button.connect("toggled", self._toggle_favorite)
-        top.append(self.title_entry)
-        top.append(self.favorite_button)
-        editor.append(top)
-
-        meta = Gtk.Box(spacing=8)
-        self.category_entry = Gtk.Entry(placeholder_text="Category", width_chars=18)
-        self.updated_label = theme.label("New note", "pl-dim")
-        meta.append(self.category_entry)
-        meta.append(Gtk.Box(hexpand=True))
-        meta.append(self.updated_label)
-        editor.append(meta)
-
-        self.body_view = Gtk.TextView(wrap_mode=Gtk.WrapMode.WORD, vexpand=True,
-                                      top_margin=6, bottom_margin=6, left_margin=4,
-                                      right_margin=4)
-        self.body_view.get_buffer().connect("changed", self._edited)
-        editor.append(theme.scroll(self.body_view))
-
-        actions = Gtk.Box(spacing=8)
-        actions.append(theme.button("Save", css="suggested-action",
-                                    on_click=lambda _b: self._save(quiet=False)))
-        actions.append(theme.button("Version history", "document-open-recent-symbolic",
-                                    css="flat", on_click=lambda _b: self._history()))
-        actions.append(theme.button("Continue on phone", "phone-symbolic", css="flat",
-                                    tooltip="Sync, then open this note on the phone",
-                                    on_click=lambda _b: self._open_on_phone()))
-        actions.append(Gtk.Box(hexpand=True))
-        actions.append(theme.button("Delete", icon_name="user-trash-symbolic",
-                                    css="destructive-action",
-                                    on_click=lambda _b: self._delete()))
-        editor.append(actions)
-        paned.set_end_child(editor)
-
-        self.body.append(paned)
-        self._refresh()
-        self._show_sync()
-        GLib.timeout_add_seconds(5, self._sync_tick)
-
-    # ------------------------------------------------------------------ sync
-    def _sync_tick(self):
-        if self.get_mapped():
-            self._show_sync()
-            # Notes the receiver pulled from the phone appear without a manual refresh.
-            stamp = (__import__("sync_engine").read_status().get("notes") or {}).get("at")
-            if stamp and stamp != getattr(self, "_last_sync_seen", None):
-                self._last_sync_seen = stamp
-                if not self.loading and self.save_source is None:
-                    self._refresh()
-        return True
-
-    def _show_sync(self):
-        import sync_engine
-        status = sync_engine.read_status().get("notes") or {}
-        pending = self.database.execute("SELECT COUNT(*) FROM notes WHERE dirty = 1").fetchone()[0]
-        if not status:
-            text = "Not synced yet. Notes sync with the phone app's Notes while PhoneLink is connected."
-        elif status.get("ok"):
-            text = (f"Synced with {status.get('phone')} {hub.when(status.get('at'))}"
-                    + (f" · {status['conflicts']} conflict copy" if status.get("conflicts") else ""))
-        else:
-            text = f"Last sync failed: {status.get('error')}"
-        if pending:
-            text += f" · {pending} change{'s' if pending != 1 else ''} waiting"
-        self.sync_label.set_label(text)
-
-    def _sync_now(self):
-        self._save(quiet=True) if self.selected_id is not None else None
-        self.command({"cmd": "sync_now", "what": "notes"}, "Syncing notes with the phone…")
-
-    def _open_on_phone(self):
-        if self.selected_id is None:
-            self.toast("Select a note first")
-            return
-        self._save(quiet=True)
-        row = self.database.execute("SELECT uuid, dirty FROM notes WHERE id=?",
-                                    (self.selected_id,)).fetchone()
-        hub.control({"cmd": "sync_now", "what": "notes"})
-
-        def open_later():
-            # Give the sync a moment so the phone has the latest text.
-            self.command({"cmd": "open_note", "id": row["uuid"], "phone": self.phone()},
-                         "Opening the note on the phone")
-            return False
-
-        GLib.timeout_add(2500 if row["dirty"] else 200, open_later)
-
-    # ------------------------------------------------------------------ list
-    def _searched(self, entry):
-        self.search_text = entry.get_text().strip().casefold()
-        self._refresh()
-
-    def _refresh(self):
-        self.list.remove_all()
-        rows = self.database.execute(
-            "SELECT id, title, category, favorite, updated_at FROM notes "
-            "ORDER BY favorite DESC, updated_at DESC"
-        ).fetchall()
-        if self.search_text:
-            rows = [row for row in rows
-                    if self.search_text in f"{row['title']} {row['category']}".casefold()]
-        if not rows:
-            placeholder = Adw.ActionRow(title="No notes yet",
-                                        subtitle="Create one with the + button")
-            placeholder.set_activatable(False)
-            self.list.append(placeholder)
-            return
-        for row in rows:
-            prefix = Gtk.Image(icon_name="starred-symbolic" if row["favorite"]
-                               else "accessories-text-editor-symbolic")
-            prefix.add_css_class("accent")
-            item = Adw.ActionRow(title=row["title"] or "Untitled",
-                                 subtitle=f"{row['category']} · {hub.when(row['updated_at'])}")
-            item.add_prefix(prefix)
-            item.note_id = row["id"]
-            self.list.append(item)
-            if row["id"] == self.selected_id:
-                self.syncing = True
-                self.list.select_row(item)
-                self.syncing = False
-
-    def _selected(self, _list, row):
-        if self.syncing:
-            return
-        note_id = getattr(row, "note_id", None)
-        if note_id is None:
-            return
-        note = self.database.execute(
-            "SELECT id, title, body, category, favorite, updated_at FROM notes WHERE id=?",
-            (note_id,),
-        ).fetchone()
-        if note is None:
-            return
-        self.selected_id = note["id"]
-        self.loading = True
-        self.title_entry.set_text(note["title"])
-        self.category_entry.set_text(note["category"])
-        self.body_view.get_buffer().set_text(note["body"])
-        self.loading = False
-        self.favorite_button.set_active(bool(note["favorite"]))
-        self.updated_label.set_label(f"Saved {hub.when(note['updated_at'])}")
-        self._schedule_marker()
-
-    def _schedule_marker(self):
-        if self.save_source is not None:
-            GLib.source_remove(self.save_source)
-            self.save_source = None
-
-    def _edited(self, _buffer):
-        if self.loading or self.selected_id is None:
-            return
-        if self.save_source is not None:
-            GLib.source_remove(self.save_source)
-        self.updated_label.set_label("Unsaved changes")
-        self.save_source = GLib.timeout_add(1200, self._autosave)
-
-    def _autosave(self):
-        self.save_source = None
-        self._save(quiet=True)
-        return GLib.SOURCE_REMOVE
-
-    # ---------------------------------------------------------------- actions
-    def _new(self):
-        cursor = self.database.execute(
-            "INSERT INTO notes(title, body, category, updated_at) VALUES (?, '', 'General', ?)",
-            ("Untitled", iso_now()),
-        )
-        self.database.commit()
-        self.selected_id = cursor.lastrowid
-        self.loading = True
-        self.title_entry.set_text("Untitled")
-        self.category_entry.set_text("General")
-        self.body_view.get_buffer().set_text("")
-        self.loading = False
-        self._refresh()
-        self.title_entry.grab_focus()
-        self.title_entry.select_region(0, -1)
-        self.toast("Note created")
-
-    def _save(self, quiet=False):
-        buffer = self.body_view.get_buffer()
-        text = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), False)
-        title = self.title_entry.get_text().strip() or "Untitled"
-        category = self.category_entry.get_text().strip() or "General"
-        if self.selected_id is None:
-            cursor = self.database.execute(
-                "INSERT INTO notes(title, body, category, updated_at) VALUES (?, ?, ?, ?)",
-                (title, text, category, iso_now()),
-            )
-            self.selected_id = cursor.lastrowid
-            self.database.commit()
-        else:
-            previous = self.database.execute(
-                "SELECT title, body FROM notes WHERE id=?", (self.selected_id,)
-            ).fetchone()
-            if previous is not None and (previous["title"] != title or previous["body"] != text):
-                self.database.execute(
-                    "INSERT INTO note_versions(note_id, title, body, saved_at) VALUES (?, ?, ?, ?)",
-                    (self.selected_id, previous["title"], previous["body"], iso_now()),
-                )
-            self.database.execute(
-                "UPDATE notes SET title=?, body=?, category=?, updated_at=? WHERE id=?",
-                (title, text, category, iso_now(), self.selected_id),
-            )
-            self.database.commit()
-        self.updated_label.set_label("Saved just now")
-        self._refresh()
-        if not quiet:
-            self.toast("Note saved")
-
-    def _toggle_favorite(self, button):
-        if self.selected_id is None or self.loading:
-            return
-        self.database.execute("UPDATE notes SET favorite=? WHERE id=?",
-                              (1 if button.get_active() else 0, self.selected_id))
-        self.database.commit()
-        self._refresh()
-
-    def _delete(self):
-        if self.selected_id is None:
-            self.toast("Select a note first")
-            return
-
-        def remove():
-            self.database.execute("DELETE FROM notes WHERE id=?", (self.selected_id,))
-            self.database.execute("DELETE FROM note_versions WHERE note_id=?",
-                                  (self.selected_id,))
-            self.database.commit()
-            self.selected_id = None
-            self.loading = True
-            self.title_entry.set_text("")
-            self.category_entry.set_text("")
-            self.body_view.get_buffer().set_text("")
-            self.loading = False
-            self._refresh()
-            self.toast("Note deleted")
-
-        confirm(self.window, "Delete this note?", "Its version history is deleted too.", remove)
-
-    def _history(self):
-        if self.selected_id is None:
-            self.toast("Select a note first")
-            return
-        versions = self.database.execute(
-            "SELECT id, title, saved_at FROM note_versions WHERE note_id=? "
-            "ORDER BY saved_at DESC LIMIT 30", (self.selected_id,)
-        ).fetchall()
-        dialog = Adw.Window(transient_for=self.window, modal=True,
-                            title="Version history", default_width=420, default_height=460)
-        header = Gtk.HeaderBar()
-        view = Adw.ToolbarView()
-        view.add_top_bar(header)
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                          margin_top=14, margin_bottom=14, margin_start=14,
-                          margin_end=14)
-        if not versions:
-            content.append(theme.empty_state(
-                "document-open-recent-symbolic", "No earlier versions",
-                "A version is stored each time you save over a change."))
-        for version in versions:
-            row = list_row(version["title"] or "Untitled",
-                           f"Saved {hub.when(version['saved_at'])}",
-                           "document-open-recent-symbolic", "accent",
-                           theme.button("Restore", css="flat",
-                                        on_click=lambda _b, v=version["id"],
-                                        d=dialog: self._restore(v, d)))
-            content.append(row)
-        view.set_content(theme.scroll(content))
-        dialog.set_content(view)
-        dialog.present()
-
-    def _restore(self, version_id, dialog):
-        version = self.database.execute(
-            "SELECT title, body FROM note_versions WHERE id=?", (version_id,)
-        ).fetchone()
-        if version is None:
-            return
-        self.loading = True
-        self.title_entry.set_text(version["title"])
-        self.body_view.get_buffer().set_text(version["body"])
-        self.loading = False
-        self._save(quiet=True)
-        dialog.close()
-        self.toast("Version restored")
 
 
 class CalendarPage(Page):
@@ -946,7 +605,7 @@ class AssistantPage(Page):
         super().__init__(
             window,
             "AI Assistant",
-            "Search your own notes, clipboard and files — locally, by default.",
+            "Search your clipboard and received files — locally, by default.",
         )
         self.database = connect_db()
         self.consent = preference(self.database, "ai_consent", "0") == "1"
@@ -957,7 +616,7 @@ class AssistantPage(Page):
             "Local search below is real; provider chat is Phase 11 work.", "info"))
 
         search_row = Gtk.Box(spacing=8, css_classes=["pl-toolbar"])
-        self.query = Gtk.SearchEntry(placeholder_text="Search notes, clipboard and files",
+        self.query = Gtk.SearchEntry(placeholder_text="Search clipboard and files",
                                      hexpand=True)
         self.query.connect("search-changed", lambda _e: self._search())
         search_row.append(self.query)
@@ -1004,20 +663,9 @@ class AssistantPage(Page):
             self.results.remove(child)
         if not query:
             self.results.append(theme.label(
-                "Type a word to search your local notes, clipboard history and received "
-                "files.", "pl-dim"))
+                "Type a word to search your clipboard history and received files.", "pl-dim"))
             return
         hits = 0
-        for row in self.database.execute(
-            "SELECT id, title, body, updated_at FROM notes "
-            "WHERE lower(title) LIKE ? OR lower(body) LIKE ? ORDER BY updated_at DESC LIMIT 15",
-            (f"%{query}%", f"%{query}%"),
-        ):
-            snippet = row["body"].replace("\n", " ")[:120] or "Empty note"
-            self.results.append(list_row(row["title"], snippet,
-                                         "accessories-text-editor-symbolic", "accent",
-                                         theme.pill("Note", "accent")))
-            hits += 1
         for row in self.database.execute(
             "SELECT content, created_at FROM clipboard_history WHERE lower(content) LIKE ? "
             "ORDER BY created_at DESC LIMIT 8", (f"%{query}%",)
@@ -1037,4 +685,4 @@ class AssistantPage(Page):
         if not hits:
             self.results.append(theme.empty_state(
                 "system-search-symbolic", "No matches",
-                "Nothing in your notes, clipboard history or received files matches that word."))
+                "Nothing in your clipboard history or received files matches that word."))

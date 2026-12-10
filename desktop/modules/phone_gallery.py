@@ -501,18 +501,36 @@ class Viewer(Adw.Window):
         wanted = self.index
 
         def fetch():
+            if client.via() == "bluetooth":
+                # No shared network: a big preview over Bluetooth instead of starting
+                # Wi-Fi Direct for every photo looked at. Download gets the full file.
+                preview = os.path.join(CACHE, "thumbs", f"{self.view.client_phone}-{item['kind']}"
+                                                         f"-{item['id']}-1280.jpg")
+                if not os.path.exists(preview):
+                    data = client.preview(item["kind"], item["id"])
+                    os.makedirs(os.path.dirname(preview), exist_ok=True)
+                    with open(preview + ".tmp", "wb") as handle:
+                        handle.write(data)
+                    os.replace(preview + ".tmp", preview)
+                return preview, True
             os.makedirs(os.path.dirname(path), exist_ok=True)
             client.download("media/file", {"kind": item["kind"], "id": item["id"]}, path)
-            return path
+            return path, False
 
-        run_async(fetch, lambda p, e: self._fetched(wanted, item, p, e))
+        run_async(fetch, lambda r, e: self._fetched(wanted, item, r, e))
 
-    def _fetched(self, wanted, item, path, error):
+    def _fetched(self, wanted, item, result, error):
         if wanted != self.index:
             return
         self.spinner.set_visible(False)
         if error:
             self.title.set_subtitle(str(error))
+            return
+        path, preview = result
+        if preview:
+            self.picture.set_filename(path)
+            self.title.set_subtitle(self.title.get_subtitle()
+                                    + " · Preview over Bluetooth (Download for the full file)")
             return
         self._show_file(item, path)
 

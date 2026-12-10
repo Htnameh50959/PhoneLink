@@ -36,7 +36,7 @@ import java.util.TimeZone;
 
 /**
  * The phone's own data for the paired computer: shared storage, photos and
- * videos, calendar and PhoneLink notes, served from the transfer server under
+ * videos and calendar, served from the transfer server under
  * /api/notifybridge/v1/phone/…
  *
  * Every request carries {@code key=}: a random 256-bit value made once per app
@@ -53,11 +53,10 @@ import java.util.TimeZone;
  *   POST phone/files/mkdir?path=&name=     POST phone/files/rename?path=&name=
  *   POST phone/files/delete?path=&recursive=
  *   GET  phone/media/list?kind=image|video&offset=&limit=&album=
- *   GET  phone/media/thumb?kind=&id=       GET  phone/media/file?kind=&id=&offset=
+ *   GET  phone/media/thumb?kind=&id=&size= GET  phone/media/file?kind=&id=&offset=
  *   POST phone/media/upload?name=          (raw body → Pictures/PhoneLink)
  *   GET  phone/calendar/calendars          GET  phone/calendar/events?from=&to=  (ms)
  *   POST phone/calendar/create|update?id=|delete?id=   (JSON body)
- *   GET  phone/notes/list                  POST phone/notes/push  {"notes": […]}
  */
 final class PhoneApi {
 
@@ -110,8 +109,6 @@ final class PhoneApi {
                 case "POST calendar/create": eventWrite(out, null, body(in, length)); break;
                 case "POST calendar/update": eventWrite(out, q.get("id"), body(in, length)); break;
                 case "POST calendar/delete": eventDelete(out, q.get("id")); break;
-                case "GET notes/list": json(out, 200, NotesStore.get(ctx).listJson()); break;
-                case "POST notes/push": json(out, 200, NotesStore.get(ctx).merge(body(in, length))); break;
                 default: json(out, 404, msg("Unknown request"));
             }
         } catch (JSONException | NumberFormatException e) {
@@ -138,7 +135,6 @@ final class PhoneApi {
         StatFs fs = new StatFs(root.getPath());
         j.put("storage", new JSONObject().put("total", fs.getTotalBytes()).put("free", fs.getAvailableBytes()));
         j.put("root", root.getPath());
-        j.put("notes", NotesStore.get(ctx).count());
         j.put("model", Build.MANUFACTURER + " " + Build.MODEL);
         j.put("android", Build.VERSION.RELEASE);
         return j;
@@ -467,7 +463,26 @@ final class PhoneApi {
         Bitmap b;
         try {
             if (Build.VERSION.SDK_INT >= 29) {
-                b = ctx.getContentResolver().loadThumbnail(uri, new Size(320, 320), null);
+                int px = 320;   // the grid; the viewer asks for a bigger preview (over Bluetooth)
+                try {
+                    px = Math.max(96, Math.min(1600, Integer.parseInt(q.getOrDefault("size", "320"))));
+                } catch (NumberFormatException ignored) {
+                }
+                if (px > 512 && !"video".equals(q.get("kind")) && Build.VERSION.SDK_INT >= 28) {
+                    // The thumbnail cache tops out around 512 px: decode the photo itself.
+                    final int edge = px;
+                    b = android.graphics.ImageDecoder.decodeBitmap(
+                            android.graphics.ImageDecoder.createSource(ctx.getContentResolver(), uri),
+                            (decoder, info, src) -> {
+                                int w = info.getSize().getWidth(), h = info.getSize().getHeight();
+                                float scale = Math.min(1f, edge / (float) Math.max(w, h));
+                                decoder.setTargetSize(Math.max(1, Math.round(w * scale)),
+                                        Math.max(1, Math.round(h * scale)));
+                                decoder.setAllocator(android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE);
+                            });
+                } else {
+                    b = ctx.getContentResolver().loadThumbnail(uri, new Size(px, px), null);
+                }
             } else if ("video".equals(q.get("kind"))) {
                 b = MediaStore.Video.Thumbnails.getThumbnail(ctx.getContentResolver(),
                         Long.parseLong(q.get("id")), MediaStore.Video.Thumbnails.MINI_KIND, null);

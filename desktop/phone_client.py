@@ -11,8 +11,14 @@ Bluetooth link). Everything after that is plain HTTP to the phone:
 * SHA-256 verification against the phone's ``files/hash`` after every transfer,
 * duplicate detection (same name, size and hash → skipped, not copied twice).
 
+With no shared network, browsing requests (lists, thumbnails, calendar…) are
+relayed over Bluetooth (api_tunnel), and file contents go over Wi-Fi Direct,
+started only when a file is actually downloaded or uploaded.
+
 No GTK here: the UI drives a :class:`TransferQueue` and reads its jobs.
 """
+
+import base64
 
 import hashlib
 import http.client
@@ -22,7 +28,11 @@ import threading
 import time
 import urllib.parse
 
+import api_tunnel
+
 CHUNK = 256 * 1024
+TUNNEL_TTL_S = 30      # look for a shared Wi-Fi again this often while on Bluetooth
+TOUCH_EVERY_S = 20     # keep Wi-Fi Direct up during a long download or upload
 HISTORY_MAX = 200
 
 
@@ -72,32 +82,66 @@ class PhoneClient:
         self.phone = phone
         self.control = control
         self._endpoint = endpoint       # {"base", "key"} (tests pass one in)
+        self._content_endpoint = endpoint
+        self._fixed = endpoint is not None
+        self._touched = 0.0
         self.lock = threading.Lock()
 
     # ------------------------------------------------------------ endpoint
-    def endpoint(self, refresh=False):
+    def endpoint(self, refresh=False, content=False):
+        """Where the phone's API is: {"base", "key", "via"} or {"tunnel": True, "key", …}.
+
+        ``content`` is for file bytes: it may start Wi-Fi Direct, never Bluetooth."""
+        slot = "_content_endpoint" if content else "_endpoint"
         with self.lock:
-            if self._endpoint and not refresh:
-                return self._endpoint
-        reply = self.control({"cmd": "phone_api", "phone": self.phone, "refresh": refresh},
-                             timeout=60)
+            point = getattr(self, slot)
+            temporary = point and (point.get("tunnel") or point.get("via") == "wifi_direct")
+            if point and not refresh and not (
+                    temporary and time.time() - point.get("at", 0) > TUNNEL_TTL_S):
+                return point
+        reply = self.control({"cmd": "phone_api", "phone": self.phone, "refresh": refresh,
+                              "allow_tunnel": not content, "wifi_direct": content},
+                             timeout=90 if content else 60)
         if not reply.get("ok"):
             raise PhoneError(reply.get("error") or "The phone is not reachable")
+        point = {k: reply[k] for k in ("base", "key", "tunnel", "phone", "via") if k in reply}
+        point["at"] = time.time()
         with self.lock:
-            self._endpoint = {"base": reply["base"], "key": reply["key"]}
-            return self._endpoint
+            setattr(self, slot, point)
+            return point
 
-    def _url(self, route, params, refresh=False):
-        point = self.endpoint(refresh)
+    def via(self):
+        """How browsing reaches the phone now: "wifi", "wifi_direct" or "bluetooth"."""
+        point = self.endpoint()
+        return point.get("via") or ("bluetooth" if point.get("tunnel") else "wifi")
+
+    def _forget(self):
+        with self.lock:
+            self._endpoint = None   # the address may have changed: ask again next time
+            if not self._fixed:
+                self._content_endpoint = None
+
+    def _url(self, point, route, params):
         query = {"key": point["key"]}
         query.update({k: v for k, v in (params or {}).items() if v is not None})
         parsed = urllib.parse.urlsplit(point["base"] + route)
         return parsed, f"{parsed.path}?{urllib.parse.urlencode(query)}"
 
+    def _keepalive(self):
+        """During a long transfer over Wi-Fi Direct, tell the receiver it's in use."""
+        point = self._content_endpoint
+        if point and point.get("via") == "wifi_direct" and time.time() - self._touched > TOUCH_EVERY_S:
+            self._touched = time.time()
+            self.control({"cmd": "touch"}, timeout=3)
+
     def _open(self, method, route, params=None, body=None, length=None, timeout=30,
               headers=None, _retry=True):
         """Start a request; returns the live response (caller reads it)."""
-        parsed, target = self._url(route, params)
+        content = route in api_tunnel.CONTENT_ROUTES
+        point = self.endpoint(content=content)
+        if point.get("tunnel"):
+            return self._tunnel_open(point, method, route, params, body, timeout, _retry)
+        parsed, target = self._url(point, route, params)
         connection = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=timeout)
         try:
             connection.putrequest(method, target)
@@ -114,14 +158,14 @@ class PhoneClient:
             elif body is not None:
                 for block in body:
                     connection.send(block)
+                    self._keepalive()
             response = connection.getresponse()
         except Interrupted:
             connection.close()
             raise
         except OSError as error:
             connection.close()
-            with self.lock:
-                self._endpoint = None   # the address may have changed: ask again next time
+            self._forget()
             raise PhoneError(f"Can't reach the phone: {error}") from error
         response.connection_ref = connection
         if response.status == 403 and _retry:
@@ -130,10 +174,36 @@ class PhoneClient:
             if data.get("permission"):
                 raise PhoneError(data.get("message") or "Permission needed", 403, data["permission"])
             # A stale key (the phone app restarted): fetch a fresh one once.
-            self.endpoint(refresh=True)
+            self.endpoint(refresh=True, content=content)
             if body is not None and not isinstance(body, (bytes, bytearray)):
                 raise PhoneError("The phone asked to start again", 403)
             return self._open(method, route, params, body, length, timeout, headers, _retry=False)
+        return response
+
+    def _tunnel_open(self, point, method, route, params, body, timeout, _retry):
+        """The same request over Bluetooth (no shared network); a buffered response."""
+        if body is not None and not isinstance(body, (bytes, bytearray)):
+            raise PhoneError("Files move over Wi-Fi or Wi-Fi Direct, not Bluetooth")
+        query = {"key": point["key"]}
+        query.update({k: v for k, v in (params or {}).items() if v is not None})
+        reply = self.control({"cmd": "phone_api_tunnel", "phone": point.get("phone") or self.phone,
+                              "method": method, "route": route, "params": query,
+                              "body": base64.b64encode(body or b"").decode("ascii"),
+                              "timeout": timeout}, timeout=timeout + 15)
+        if not reply.get("ok"):
+            self._forget()
+            raise PhoneError(reply.get("error") or "The phone didn't answer over Bluetooth")
+        try:
+            status, headers, data = api_tunnel.parse_http(base64.b64decode(reply.get("data") or ""))
+        except (ValueError, api_tunnel.TunnelError) as error:
+            raise PhoneError(str(error)) from error
+        response = _Buffered(status, headers, data)
+        if status == 403 and _retry:
+            info = _read_json(_Buffered(status, headers, data))
+            if info.get("permission"):
+                raise PhoneError(info.get("message") or "Permission needed", 403, info["permission"])
+            self.endpoint(refresh=True)
+            return self._open(method, route, params, body, None, timeout, None, _retry=False)
         return response
 
     def call(self, method, route, params=None, payload=None, timeout=30):
@@ -190,6 +260,10 @@ class PhoneClient:
     def thumb(self, kind, media_id):
         return self.raw("media/thumb", {"kind": kind, "id": media_id}, timeout=20)
 
+    def preview(self, kind, media_id, size=1280):
+        """A big JPEG preview: what the viewer shows when the full file would need Wi-Fi Direct."""
+        return self.raw("media/thumb", {"kind": kind, "id": media_id, "size": size}, timeout=45)
+
     def media_upload(self, local):
         """A photo or video into the phone's Pictures/PhoneLink (or Movies/PhoneLink)."""
         size = os.path.getsize(local)
@@ -225,11 +299,6 @@ class PhoneClient:
     def event_delete(self, event_id):
         return self.call("POST", "calendar/delete", {"id": event_id})
 
-    def notes_list(self):
-        return self.call("GET", "notes/list")["notes"]
-
-    def notes_push(self, notes):
-        return self.call("POST", "notes/push", payload={"notes": notes})
 
     # ---------------------------------------------------------- streaming
     def download(self, route, params, dest, progress=None, interrupt=None):
@@ -256,6 +325,7 @@ class PhoneClient:
                         break
                     handle.write(block)
                     done += len(block)
+                    self._keepalive()
                     if progress:
                         progress(done, total)
         finally:
@@ -305,6 +375,28 @@ class PhoneClient:
             raise PhoneError(data.get("message") or f"The phone answered {response.status}",
                              response.status, data.get("permission"))
         return data
+
+
+class _NoConnection:
+    def close(self):
+        pass
+
+
+class _Buffered:
+    """An HTTP response that already arrived whole (over Bluetooth)."""
+
+    def __init__(self, status, headers, data):
+        import io
+        self.status = status
+        self.headers = headers
+        self._body = io.BytesIO(data)
+        self.connection_ref = _NoConnection()
+
+    def read(self, n=-1):
+        return self._body.read(n)
+
+    def getheader(self, name, default=None):
+        return self.headers.get(name.lower(), default)
 
 
 def _read_json(response):

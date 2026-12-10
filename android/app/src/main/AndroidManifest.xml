@@ -193,9 +193,9 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
-        <!-- Notes synced with the computer, and what the computer may access -->
-        <activity android:name=".NotesActivity" android:exported="false" android:label="Notes" />
+        <!-- What the computer may access -->
         <activity android:name=".AccessActivity" android:exported="false" android:label="Computer access" />
+        <activity android:name=".PcFilesActivity" android:exported="false" android:label="Computer files" />
 
         <receiver android:name=".AnswerReceiver" android:exported="false" />
 

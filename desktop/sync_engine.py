@@ -1,11 +1,5 @@
 """Background synchronisation run by the receiver (Phase 9).
 
-* **Notes** between the PC's Notes workspace (workspaces.sqlite3) and every
-  connected phone's PhoneLink notes (NotesStore.java), with base versions so a
-  note edited on both sides becomes a conflict copy instead of losing an edit.
-  The PC side needs no cooperation from the UI: SQLite triggers (see
-  :func:`ensure_schema`) mark edited notes dirty, give new notes a UUID and keep
-  tombstones for deleted ones.
 * **Photo backup**: new phone photos (and optionally videos) are copied into a
   folder per phone and album, incrementally, with a ledger that skips anything
   already copied and detects duplicates by name and size.
@@ -93,80 +87,6 @@ def from_ms(ms):
         return datetime.datetime.fromtimestamp(int(ms) / 1000).isoformat(timespec="seconds")
     except (TypeError, ValueError, OSError):
         return datetime.datetime.now().isoformat(timespec="seconds")
-
-
-# ------------------------------------------------------------------- notes
-def sync_notes(client, db_path):
-    """One round: push PC changes, adopt the phone's list. Returns counters."""
-    database = sqlite3.connect(db_path, timeout=10)
-    database.row_factory = sqlite3.Row
-    try:
-        if not ensure_schema(database):
-            return {"pushed": 0, "pulled": 0, "conflicts": 0}
-        dirty = database.execute("SELECT * FROM notes WHERE dirty = 1").fetchall()
-        tombstones = database.execute("SELECT * FROM note_tombstones").fetchall()
-        snapshot = {row["uuid"]: row["updated_at"] for row in dirty}
-        payload = [{"id": row["uuid"], "title": row["title"], "body": row["body"],
-                    "category": row["category"], "favorite": bool(row["favorite"]),
-                    "deleted": False, "updated": to_ms(row["updated_at"]), "base": row["base"]}
-                   for row in dirty]
-        payload += [{"id": row["uuid"], "title": "", "body": "", "deleted": True,
-                     "updated": int(time.time() * 1000), "base": row["base"]}
-                    for row in tombstones]
-        reply = client.notes_push(payload)
-        pushed_tombstones = {row["uuid"] for row in tombstones}
-        pulled = 0
-        seen = set()
-        for note in reply.get("notes", []):
-            uuid = note.get("id")
-            if not uuid:
-                continue
-            seen.add(uuid)
-            local = database.execute("SELECT * FROM notes WHERE uuid = ?", (uuid,)).fetchone()
-            if local is not None and local["dirty"] == 1 and \
-                    local["updated_at"] != snapshot.get(uuid, local["updated_at"]):
-                continue    # edited again while syncing: it goes up next round
-            if note.get("deleted"):
-                if local is not None:
-                    database.execute("UPDATE notes SET dirty = 3 WHERE id = ?", (local["id"],))
-                    database.execute("DELETE FROM notes WHERE id = ?", (local["id"],))
-                    pulled += 1
-                continue
-            version = int(note.get("version") or 0)
-            fields = (note.get("title") or "Untitled", note.get("body") or "",
-                      note.get("category") or "General", 1 if note.get("favorite") else 0,
-                      from_ms(note.get("updated")))
-            if local is None:
-                if uuid in pushed_tombstones:
-                    continue
-                database.execute(
-                    "INSERT INTO notes(title, body, category, favorite, updated_at, uuid, base, dirty)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, 0)", (*fields, uuid, version))
-                pulled += 1
-                continue
-            changed = (local["title"], local["body"]) != fields[:2]
-            if changed and local["dirty"] != 1:
-                database.execute(
-                    "INSERT INTO note_versions(note_id, title, body, saved_at) VALUES (?, ?, ?, ?)",
-                    (local["id"], local["title"], local["body"],
-                     datetime.datetime.now().isoformat(timespec="seconds")))
-                pulled += 1
-            database.execute(
-                "UPDATE notes SET title = ?, body = ?, category = ?, favorite = ?, updated_at = ?,"
-                " base = ?, dirty = 2 WHERE id = ?", (*fields, version, local["id"]))
-            database.execute("UPDATE notes SET dirty = 0 WHERE id = ? AND dirty = 2", (local["id"],))
-        database.execute("DELETE FROM note_tombstones WHERE uuid IN (%s)" %
-                         ",".join("?" * len(pushed_tombstones)), tuple(pushed_tombstones)) \
-            if pushed_tombstones else None
-        # Notes the phone doesn't have (its app data was cleared): send them again.
-        for row in database.execute("SELECT id, uuid FROM notes WHERE dirty = 0").fetchall():
-            if row["uuid"] not in seen:
-                database.execute("UPDATE notes SET base = 0, dirty = 1 WHERE id = ?", (row["id"],))
-        database.commit()
-        return {"pushed": len(payload), "pulled": pulled,
-                "conflicts": len(reply.get("conflicts") or [])}
-    finally:
-        database.close()
 
 
 # ------------------------------------------------------------ photo backup
@@ -373,10 +293,9 @@ def read_status(path=STATUS_PATH):
 
 
 class SyncWorker:
-    """The receiver's background loop: notes every minute, photo backup every
-    30 minutes, reminders every minute, and on demand (``sync_now``)."""
+    """The receiver's background loop: photo backup every 30 minutes,
+    reminders every minute, and on demand (``sync_now``)."""
 
-    NOTES_EVERY = 60
     PHOTOS_EVERY = 1800
 
     def __init__(self, bridge, log, db_path, load_settings):
@@ -423,10 +342,6 @@ class SyncWorker:
         phones = self._phones()
         if not phones:
             return
-        if settings.get("notes_sync", True) and self._due("notes", self.NOTES_EVERY):
-            self.last["notes"] = time.time()
-            for phone_id, name in phones:
-                self._notes(phone_id, name)
         backup = settings.get("photo_backup") or {}
         if (backup.get("enabled") or "photos" in self.wanted) and self._due("photos", self.PHOTOS_EVERY):
             self.last["photos"] = time.time()
@@ -443,16 +358,6 @@ class SyncWorker:
                                                         bool(request.get("refresh")))}
         except (RuntimeError, OSError) as error:
             return {"ok": False, "error": str(error)}
-
-    def _notes(self, phone_id, name):
-        stamp = datetime.datetime.now().isoformat(timespec="seconds")
-        try:
-            counts = sync_notes(self._client(phone_id), self.db_path)
-            write_status({"notes": {"at": stamp, "ok": True, "phone": name, "error": "", **counts}})
-            if counts["pulled"] or counts["conflicts"]:
-                self.log(f"Notes synced with {name}: {counts}")
-        except (phone_client.PhoneError, sqlite3.Error, OSError) as error:
-            write_status({"notes": {"at": stamp, "ok": False, "phone": name, "error": str(error)}})
 
     def _photos(self, phone_id, name, backup):
         key = f"photos:{phone_id}"

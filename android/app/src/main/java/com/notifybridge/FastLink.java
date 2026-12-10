@@ -54,9 +54,11 @@ import java.util.function.BooleanSupplier;
  * the computer and keeps the transfer list the progress screen shows:
  *   1. same Wi-Fi: the computer's addresses come over Bluetooth, or it answers
  *      a multicast announcement
- *   2. otherwise Wi-Fi Direct: we ask over Bluetooth ("p2p_request"), the
- *      computer starts a private group and invites us ("p2p_offer"), we join
- *      (no prompt on Android 10+) and register with it
+ *   2. otherwise Wi-Fi Direct, the way ShareMe does it: we ask over Bluetooth
+ *      ("p2p_request"); the computer asks us to host ("p2p_host_request"), we
+ *      start a private group and send its name and password ("p2p_hosted"),
+ *      the computer joins and says where it is ("p2p_joined"). Older desktop
+ *      versions host the group themselves and invite us ("p2p_offer").
  * Bluetooth also carries the clipboard both ways.
  */
 final class FastLink {
@@ -73,7 +75,8 @@ final class FastLink {
     static final String ACTION_DISCONNECT = "com.notifybridge.DISCONNECT";
     private static final long ANSWER_WAIT_S = 60;
     private static final int PROGRESS_ID = 4000;
-    private static final long JOIN_WAIT_MS = 60_000;
+    // The computer may try two bands, each a scan plus a join.
+    private static final long JOIN_WAIT_MS = 110_000;
 
     /** A file to send: its name, size and an open descriptor (kept open so the share grant can't expire). */
     static final class OutFile {
@@ -303,7 +306,43 @@ final class FastLink {
      * Decline, and the transfer screen) and wait for the answer. Nothing is
      * transferred until it's accepted; no answer in a minute means no.
      */
+    // Files asked for from the Computer files screen: name → how many, until pullsUntil.
+    private final java.util.Map<String, Integer> pulls = new java.util.HashMap<>();
+    private long pullsUntil;
+
+    /** The computer will send these because we asked: take them without the Accept prompt. */
+    void expectFromPc(java.util.Collection<String> names) {
+        synchronized (pulls) {
+            long now = SystemClock.elapsedRealtime();
+            if (now > pullsUntil) pulls.clear();
+            for (String n : names) pulls.merge(FileTransfer.safeName(n), 1, Integer::sum);
+            pullsUntil = now + 5 * 60_000;  // room for Wi-Fi Direct to come up
+        }
+    }
+
+    /** True (and used up) when every offered file is one we asked for. */
+    private boolean takePulls(List<Transfer> files) {
+        synchronized (pulls) {
+            if (SystemClock.elapsedRealtime() > pullsUntil) {
+                pulls.clear();
+                return false;
+            }
+            java.util.Map<String, Integer> left = new java.util.HashMap<>(pulls);
+            for (Transfer t : files) {
+                Integer n = left.get(t.name);
+                if (n == null || n <= 0) return false;
+                left.put(t.name, n - 1);
+            }
+            pulls.clear();
+            for (java.util.Map.Entry<String, Integer> e : left.entrySet()) {
+                if (e.getValue() > 0) pulls.put(e.getKey(), e.getValue());
+            }
+            return true;
+        }
+    }
+
     boolean askToReceive(String from, List<Transfer> files) {
+        if (takePulls(files)) return true;
         Request r = new Request(from, files);
         request = r;
         phase = null;
@@ -502,6 +541,22 @@ final class FastLink {
             case "p2p_offer":
                 main.post(() -> join(msg));
                 break;
+            case "p2p_host_request":
+                main.post(() -> host(msg));
+                break;
+            case "p2p_joined":
+                new Thread(() -> joinedBy(msg), "p2p-joined").start();
+                break;
+            case "terminal_output":
+            case "terminal_closed":
+                Terminal.get(ctx).onMessage(msg);
+                break;
+            case "phone_api_call":
+                PhoneApiTunnel.handle(ctx, msg);
+                break;
+            case "pc_files_reply":
+                PcFilesActivity.onReply(msg);
+                break;
             case "p2p_close":
                 joinedPc = null;
                 leaveGroup();
@@ -558,16 +613,11 @@ final class FastLink {
             case "rotate":
                 main.post(this::rotate);
                 break;
-            case "api_key_request": // the computer's File EasyShare / Gallery / Calendar / Notes
+            case "api_key_request": // the computer's File EasyShare / Gallery / Calendar
                 replyApiKey();
                 break;
             case "request_permission":
                 main.post(() -> AccessActivity.ask(ctx, msg.optString("name")));
-                break;
-            case "open_note":
-                main.post(() -> ctx.startActivity(new android.content.Intent(ctx, NotesActivity.class)
-                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                        .putExtra(NotesActivity.EXTRA_NOTE, msg.optString("id"))));
                 break;
             case "camera_start":
                 main.post(() -> CameraService.ask(ctx, msg));
@@ -785,6 +835,155 @@ final class FastLink {
             SystemClock.sleep(500);
         }
         joinFailed("Joined Wi-Fi Direct but couldn't reach " + Prefs.deviceName(ctx));
+    }
+
+    // ------------------------------------------ hosting (ShareMe-style) --
+
+    /** The computer can't host Wi-Fi Direct: we start a private group and it joins us. */
+    @android.annotation.TargetApi(29)
+    private void host(JSONObject request) {
+        if (Build.VERSION.SDK_INT < 29) {
+            hostFailed("Wi-Fi Direct without a shared network needs Android 10 or newer");
+            return;
+        }
+        if (!hasPermission(ctx)) {
+            hostFailed("Allow Nearby devices for PhoneLink on the phone");
+            return;
+        }
+        FileTransfer.get(ctx).start();
+        if (p2p == null) p2p = ctx.getSystemService(WifiP2pManager.class);
+        if (p2p == null) {
+            hostFailed("This phone has no Wi-Fi Direct");
+            return;
+        }
+        if (channel == null) channel = p2p.initialize(ctx, Looper.getMainLooper(), () -> channel = null);
+        if (phase != null) phase = "Starting Wi-Fi Direct for " + Prefs.deviceName(ctx) + "…";
+        String alnum = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+        java.security.SecureRandom random = new java.security.SecureRandom();
+        String name = "DIRECT-" + alnum.charAt(random.nextInt(alnum.length()))
+                + alnum.charAt(random.nextInt(alnum.length())) + "-PhoneLink";
+        int band = "2g".equals(request.optString("band"))
+                ? WifiP2pConfig.GROUP_OWNER_BAND_2GHZ : WifiP2pConfig.GROUP_OWNER_BAND_AUTO;
+        WifiP2pConfig config;
+        try {
+            config = new WifiP2pConfig.Builder()
+                    .setNetworkName(name)
+                    .setPassphrase(FileTransfer.randomHex(8))
+                    .setGroupOperatingBand(band)
+                    .enablePersistentMode(false)
+                    .build();
+        } catch (IllegalArgumentException e) {
+            hostFailed("Couldn't set up Wi-Fi Direct: " + e.getMessage());
+            return;
+        }
+        joinedPc = null;
+        try {
+            // Leave any old group first: a phone runs one at a time.
+            p2p.removeGroup(channel, new WifiP2pManager.ActionListener() {
+                @Override public void onSuccess() { createGroup(config); }
+                @Override public void onFailure(int reason) { createGroup(config); }
+            });
+        } catch (SecurityException e) {
+            hostFailed("Allow Nearby devices for PhoneLink on the phone");
+        }
+    }
+
+    @android.annotation.TargetApi(29)
+    @SuppressWarnings("MissingPermission")
+    private void createGroup(WifiP2pConfig config) {
+        try {
+            p2p.createGroup(channel, config, new WifiP2pManager.ActionListener() {
+                @Override public void onSuccess() { main.postDelayed(() -> reportGroup(0), 300); }
+                @Override public void onFailure(int reason) {
+                    hostFailed(reason == WifiP2pManager.P2P_UNSUPPORTED ? "This phone has no Wi-Fi Direct"
+                            : "Turn on the phone's Wi-Fi (it doesn't need to join a network) and try again");
+                }
+            });
+        } catch (SecurityException e) {
+            hostFailed("Allow Nearby devices for PhoneLink on the phone");
+        }
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private void reportGroup(int tries) {
+        try {
+            p2p.requestGroupInfo(channel, group -> {
+                if (group == null || !group.isGroupOwner() || group.getPassphrase() == null) {
+                    if (tries < 20) {
+                        main.postDelayed(() -> reportGroup(tries + 1), 300);
+                    } else {
+                        hostFailed("Wi-Fi Direct didn't start on the phone");
+                    }
+                    return;
+                }
+                new Thread(() -> sendHosted(group), "p2p-hosted").start();
+            });
+        } catch (SecurityException e) {
+            hostFailed("Allow Nearby devices for PhoneLink on the phone");
+        }
+    }
+
+    private void sendHosted(android.net.wifi.p2p.WifiP2pGroup group) {
+        FileTransfer ft = FileTransfer.get(ctx);
+        JSONObject j = new JSONObject();
+        try {
+            j.put("type", "p2p_hosted");
+            j.put("ssid", group.getNetworkName());
+            j.put("passphrase", group.getPassphrase());
+            if (Build.VERSION.SDK_INT >= 29) j.put("freq", group.getFrequency());
+            j.put("ip", groupAddress(group.getInterface()));
+            j.put("port", ft.port());
+            j.put("fingerprint", ft.fingerprint());
+        } catch (JSONException e) {
+            return;
+        }
+        if (phase != null) phase = "Waiting for " + Prefs.deviceName(ctx) + " to join…";
+        BluetoothSender.get(ctx).sendNow(j);
+    }
+
+    /** Our address on the group (Android's group owner is normally 192.168.49.1). */
+    private static String groupAddress(String iface) {
+        try {
+            java.net.NetworkInterface ni = iface == null ? null : java.net.NetworkInterface.getByName(iface);
+            if (ni != null) {
+                for (java.net.InetAddress a : java.util.Collections.list(ni.getInetAddresses())) {
+                    if (a instanceof java.net.Inet4Address) return a.getHostAddress();
+                }
+            }
+        } catch (java.net.SocketException ignored) {
+        }
+        return "192.168.49.1";
+    }
+
+    private void hostFailed(String why) {
+        JSONObject j = new JSONObject();
+        try {
+            j.put("type", "p2p_host_failed");
+            j.put("error", why);
+        } catch (JSONException ignored) {
+        }
+        BluetoothSender.get(ctx).sendNow(j);
+    }
+
+    /** The computer joined our group: reach it there. */
+    private void joinedBy(JSONObject msg) {
+        FileTransfer.Peer pc = new FileTransfer.Peer(msg.optString("ip"), msg.optInt("port", FileTransfer.PORT));
+        FileTransfer ft = FileTransfer.get(ctx);
+        for (int i = 0; i < 20; i++) {
+            if (ft.probe(pc, Prefs.pcFingerprint(ctx))) {
+                joining = false;
+                synchronized (joinedLock) {
+                    joinedPc = pc;
+                    joinedLock.notifyAll();
+                }
+                return;
+            }
+            SystemClock.sleep(500);
+        }
+        synchronized (joinedLock) {
+            joinError = "The computer joined Wi-Fi Direct but PhoneLink couldn't reach it";
+            joinedLock.notifyAll();
+        }
     }
 
     private void joinFailed(String why) {

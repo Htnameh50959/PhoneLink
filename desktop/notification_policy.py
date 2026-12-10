@@ -31,7 +31,6 @@ DEFAULTS = {
     "camera": {"facing": "back", "width": 1280, "height": 720, "fps": 30, "rotate": 0,
                "mirror": False},
     # Sync (Phase 9).
-    "notes_sync": True,
     "photo_backup": {"enabled": False, "videos": False, "folder": "~/Pictures/PhoneLink Backup"},
     "calendar_reminders": True,
     # Screen extension and shared mouse (Phase 10).
@@ -39,7 +38,10 @@ DEFAULTS = {
     "collab": {"side": "right", "edge": False},
     # Remote PC (Part 11): what the phone may do here.
     "remote": {"pointer": True, "keyboard": True, "screen": True, "media": True, "power": True,
-               "commands": True, "privacy": False, "timeout_s": 180, "confirm_power": False},
+               "commands": True, "terminal": True, "files": True, "privacy": False,
+               "timeout_s": 180, "confirm_power": False},
+    # Testing: File EasyShare / Gallery over Bluetooth even on a shared Wi-Fi.
+    "phone_api_force_tunnel": False,
     # File transfer (Phase 6).
     "duplicates": "rename",
     # Caller-ID apps (Truecaller…) post "Call from Mom" as a plain notification

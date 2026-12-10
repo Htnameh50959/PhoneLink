@@ -9,11 +9,15 @@ Files and clipboard between the computer and the phone.
                           devices, wherever they can reach each other:
                             • same Wi-Fi: straight away, found by multicast or
                               by the addresses swapped over Bluetooth
-                            • no shared network: the computer starts a private
-                              Wi-Fi Direct group (p2p_helper.py, as root) and
-                              invites the phone over Bluetooth ("p2p_offer");
-                              the transfer then runs over that link
+                            • no shared network: the phone starts a private
+                              Wi-Fi Direct group and sends its name and password
+                              over Bluetooth ("p2p_hosted"); this computer joins
+                              it (phone_group.py), like ShareMe does. Older
+                              phone apps get the computer-hosted group instead
+                              (p2p_helper.py, "p2p_offer").
                           Wi-Fi Direct closes again after IDLE_CLOSE_S idle.
+  Terminal                a shell on this computer for the phone (terminal.py),
+                          over Bluetooth like the rest of remote control
 
 The desktop apps (PhoneLink window, Files "Send to phone", phone_send.py,
 the Custom Island extension) talk to the receiver over a Unix socket.
@@ -33,7 +37,11 @@ import time
 from filetransfer import API, TransferNode, local_ips, PORT
 from calls import Calls
 from notification_policy import load_settings, set_lock_on_disconnect
+from phone_group import PhoneGroup
 from remote import Remote
+from terminal import Terminals
+from pc_files import PcFiles
+import api_tunnel
 import clipboard_filter
 import hub
 import quality
@@ -47,10 +55,11 @@ FIND_TIMEOUT_S = 45
 # After Wi-Fi Direct fails to start, don't make every send wait for it again.
 P2P_RETRY_AFTER_S = 600
 # What to do when the phone and this computer share no network (shown on both sides).
-OFF_NETWORK = ("The phone isn't on this computer's Wi-Fi. Turn on the phone's hotspot, "
-               "connect this computer to it, then try again.")
-OFF_NETWORK_PHONE = ("Not on the same Wi-Fi as the computer. Turn on your hotspot, "
-                     "connect the computer to it, then try again.")
+OFF_NETWORK = ("Couldn't reach the phone over Wi-Fi or Wi-Fi Direct. Turn on the phone's Wi-Fi "
+               "(it doesn't need to join a network), or put both on the same Wi-Fi, then try again.")
+OFF_NETWORK_PHONE = ("Couldn't connect to the computer over Wi-Fi Direct. Turn on Wi-Fi on both "
+                     "(no network needed), or put both on the same Wi-Fi, then try again.")
+HOST_WAIT_S = 25
 MAX_CLIPBOARD = 100_000
 MAX_CLIPBOARD_IMAGE = 1_000_000
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
@@ -158,6 +167,10 @@ class Bridge:
         self.p2p_up = False
         self.offered_at = 0.0
         self.p2p_failed_at = 0.0   # when Wi-Fi Direct last failed to start
+        self.p2p_mode = None       # "phone": we joined the phone's group; "computer": ours
+        self.p2p_lock = threading.Lock()
+        self.hosted = None         # {"event", "info"}: waiting for the phone's group
+        self.phone_group = PhoneGroup(log)
         self.last_activity = time.time()
         self.sending = 0
         self.cancel_requested = threading.Event()
@@ -175,6 +188,10 @@ class Bridge:
         self.node.routes[("POST", API + "/mirror")] = self.remote.serve_mirror
         self.node.routes[("POST", API + "/camera")] = self.remote.serve_camera
         self.calls = Calls(log=log, send=self._bt_send, remote=self.remote)
+        self.terminals = Terminals(log=log, send=self._bt_send, policy=self.remote.policy)
+        self.tunnel = api_tunnel.Tunnel(send=self._bt_send)   # PhoneApi over Bluetooth
+        self.pc_files = PcFiles(log=log, send=self._bt_send, policy=self.remote.policy,
+                                send_files=self.send_files, expect_upload=self._expect_upload)
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._report_progress, name="progress", daemon=True).start()
         threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
@@ -224,6 +241,7 @@ class Bridge:
                 epoch = None
         if phone_id and device_removed:
             self.calls.end_phone(phone_id)
+        self.tunnel.fail_all(phone_id if device_removed else None)
         if epoch is None:
             return
         self.calls.end_all()
@@ -354,6 +372,17 @@ class Bridge:
             self.remote.on_input(msg)
         elif t == "remote":
             self.remote.on_command(msg, phone_id)
+        elif t == "terminal":
+            self.terminals.handle(msg, phone_id or phone)
+        elif t == "phone_api_reply":
+            self.tunnel.on_reply(msg)
+        elif t == "pc_files":
+            self.pc_files.handle(msg, phone_id or phone)
+        elif t in ("p2p_hosted", "p2p_host_failed"):
+            hosted = self.hosted
+            if hosted:
+                hosted["info"] = msg
+                hosted["event"].set()
         elif t == "api_key":
             with self.lock:
                 device = self.phone_devices.get(phone_id or "")
@@ -415,6 +444,14 @@ class Bridge:
                 self.sending -= 1
             raise
         return len(files)
+
+    def _expect_upload(self, phone, folder):
+        """The phone's next send lands in ``folder`` (asked from its Computer files screen)."""
+        device = self._device(phone)
+        if not device or not device.get("fingerprint"):
+            return False
+        self.node.expect_upload(device["fingerprint"], folder)
+        return True
 
     def _device(self, phone=None):
         with self.lock:
@@ -523,12 +560,20 @@ class Bridge:
         threading.Thread(target=relay, name="collab", daemon=True).start()
         return {"started": True}
 
-    def phone_api(self, phone=None, refresh=False, timeout=6):
+    def phone_api(self, phone=None, refresh=False, timeout=6, allow_tunnel=False, wifi_direct=False):
         """Where and how to reach the phone's own data API (PhoneApi.java).
 
-        The key comes from the phone over the authenticated Bluetooth link; the
-        address is the phone's transfer server, on the same Wi-Fi or over Wi-Fi
-        Direct (which this may start)."""
+        The key comes from the phone over the authenticated Bluetooth link. The
+        address is the phone's transfer server on the same Wi-Fi. Without one:
+
+        * ``wifi_direct`` (a file the person asked to download or upload):
+          start Wi-Fi Direct and answer with the phone's address on it;
+        * ``allow_tunnel`` (browsing: lists, thumbnails, calendar): answer
+          {"tunnel": True}, and requests go over Bluetooth (api_tunnel), so this
+          computer stays on its own Wi-Fi.
+
+        Background work (sync, photo backup) asks with neither, and fails when
+        there is no shared Wi-Fi, as before."""
         device = self._device(phone)
         if not device:
             raise RuntimeError("Connect a phone first")
@@ -542,16 +587,52 @@ class Bridge:
             if not waiter.wait(timeout):
                 raise RuntimeError("The phone app did not answer; update PhoneLink on the phone")
             api = device.get("api") or {}
-        peer = device.get("api_peer")
-        if refresh or not peer or time.time() - peer[2] > 120:
-            found = self._reach_phone(device)
-            if not found:
-                raise RuntimeError(OFF_NETWORK)
-            peer = (found.ip, found.port, time.time())
-            device["api_peer"] = peer
+        settings = load_settings()
+        force_tunnel = allow_tunnel and not wifi_direct and bool(settings.get("phone_api_force_tunnel"))
+        peer = None
+        if not force_tunnel:
+            peer = device.get("api_peer")
+            if refresh or not peer or time.time() - peer[2] > 120:
+                peer = None
+                # "Not on this Wi-Fi" is remembered for a while: Gallery asks dozens of
+                # times, and every look costs a second and a half.
+                if refresh or time.time() - device.get("api_no_lan", 0) > 45:
+                    found = self._reach_phone(device, wifi_direct=False)
+                    if found:
+                        peer = (found.ip, found.port, time.time())
+                        device["api_peer"] = peer
+                        device.pop("api_no_lan", None)
+                    else:
+                        device.pop("api_peer", None)
+                        device["api_no_lan"] = time.time()
+        via = "wifi"
+        if not peer:
+            p2p = device.get("api_p2p")
+            if p2p and self.p2p_up and not force_tunnel:
+                peer, via = p2p, "wifi_direct"     # the group is up anyway: use it
+            elif wifi_direct:
+                found = self._reach_phone(device, wifi_direct=True)
+                if not found:
+                    raise RuntimeError(OFF_NETWORK)
+                peer, via = (found.ip, found.port, time.time()), "wifi_direct"
+                device["api_p2p"] = peer
+                self.log(f"Phone files over Wi-Fi Direct at {found.ip}")
+            elif allow_tunnel:
+                self._touch()
+                return {"tunnel": True, "key": api["key"], "phone": device["id"], "via": "bluetooth"}
+            else:
+                raise RuntimeError("The phone isn't on this computer's Wi-Fi")
         self._touch()
         return {"base": f"http://{peer[0]}:{peer[1]}{API}/phone/", "key": api["key"],
-                "phone": device["id"]}
+                "phone": device["id"], "via": via}
+
+    def phone_api_tunnel(self, phone, method, route, params=None, body=b"", timeout=30):
+        """One PhoneApi request over Bluetooth; the phone's raw HTTP response."""
+        device = self._device(phone)
+        if not device:
+            raise RuntimeError("Connect a phone first")
+        self._touch()
+        return self.tunnel.call(device["id"], method, route, params, body, timeout=timeout)
 
     def select_phone(self, phone):
         with self.lock:
@@ -585,8 +666,8 @@ class Bridge:
                 self.sending -= 1
             self._touch()
 
-    def _reach_phone(self, device=None):
-        """The phone's transfer server: on the same Wi-Fi if possible, else over Wi-Fi Direct."""
+    def _reach_phone(self, device=None, wifi_direct=True):
+        """The phone's transfer server: on the same Wi-Fi if possible, else (when asked) over Wi-Fi Direct."""
         device = device or self.phone
         if not device:
             return None
@@ -600,6 +681,8 @@ class Bridge:
         peer = self.node.find(fp, timeout=1.5)
         if peer:
             return peer
+        if not wifi_direct:
+            return None
         # No shared network: Wi-Fi Direct. The phone registers with us once it has joined.
         # If it can't start, give up now instead of waiting the full search time.
         if not self._offer(device.get("id")):
@@ -740,10 +823,12 @@ class Bridge:
 
     # --------------------------------------------------------- Wi-Fi Direct --
     def _offer(self, phone=None):
-        """Start Wi-Fi Direct and invite the phone over Bluetooth.
+        """Get onto a Wi-Fi Direct link with the phone.
 
-        False when it can't start (or failed recently): the phone is then told
-        right away, with the hotspot advice, instead of waiting for an invitation.
+        Phones that can host (capability "p2p_host") start the group and this
+        computer joins it; older ones are invited to the computer's own group.
+        False when it can't be done (or failed recently): the phone is then told
+        right away instead of waiting.
         """
         with self.lock:
             bt = self.bt_links.get(str(phone)) if phone else self.bt
@@ -754,10 +839,14 @@ class Bridge:
             recently_failed = time.time() - self.p2p_failed_at < P2P_RETRY_AFTER_S
             if not recently_failed:
                 self.offered_at = time.time()
+            device = self._device(phone)
         if recently_failed:
             self.log("Wi-Fi Direct failed recently; not retrying yet")
             self._p2p_unavailable(bt)
             return False
+        hello = (device or {}).get("hello") or {}
+        if "p2p_host" in (hello.get("capabilities") or []):
+            return self._join_phone_group(bt, device)
         try:
             info = helper("up")
         except (RuntimeError, OSError, ValueError) as e:
@@ -765,7 +854,7 @@ class Bridge:
             self.p2p_failed_at = time.time()
             self._p2p_unavailable(bt)
             return False
-        self.p2p_up = True
+        self.p2p_up, self.p2p_mode = True, "computer"
         self._touch()
         self.node.join_all()  # discovery on the new link too
         try:
@@ -778,10 +867,93 @@ class Bridge:
             return False
         return True
 
-    def _p2p_unavailable(self, bt):
-        """Tell the phone not to wait for Wi-Fi Direct, and what to do instead."""
+    def _ask_phone_to_host(self, bt, band):
+        """The phone's group: {"ssid", "passphrase", "ip", "port", ...}; raises if it can't."""
+        hosted = {"event": threading.Event(), "info": None}
+        self.hosted = hosted
         try:
-            bt.send({"type": "p2p_unavailable", "reason": OFF_NETWORK_PHONE})
+            bt.send({"type": "p2p_host_request", "band": band})
+            if not hosted["event"].wait(HOST_WAIT_S):
+                raise RuntimeError("The phone didn't start Wi-Fi Direct")
+        finally:
+            self.hosted = None
+        info = hosted["info"] or {}
+        if info.get("type") == "p2p_host_failed" or not info.get("ssid"):
+            raise RuntimeError(info.get("error") or "The phone couldn't start Wi-Fi Direct")
+        return info
+
+    def _join_phone_group(self, bt, device):
+        """ShareMe-style: the phone hosts a private group and this computer joins it."""
+        fingerprint = device["fingerprint"]
+        with self.p2p_lock:
+            if self.p2p_mode == "phone" and self.phone_group.joined and self.node.find(fingerprint):
+                self._touch()
+                return True
+            error = None
+            started = time.time()
+            # "auto" lets the phone pick 5 GHz (faster); 2.4 GHz is the fallback every card can join.
+            for band in ("auto", "2g"):
+                if band != "auto" and time.time() - started > 50:
+                    break  # the phone stops waiting at 110 s
+                try:
+                    info = self._ask_phone_to_host(bt, band)
+                    self.log(f"The phone started Wi-Fi Direct '{info['ssid']}' ({info.get('freq', '?')} MHz)")
+                    my_ip = self.phone_group.join(info["ssid"], info["passphrase"])
+                except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                    error = str(e)
+                    self.log(f"Wi-Fi Direct ({band}): {error}")
+                    try:
+                        bt.send({"type": "p2p_close", "reason": "retry"})
+                    except OSError:
+                        pass
+                    if "didn't start" in error or "couldn't start" in error.lower():
+                        break  # the phone can't host at all: another band won't help
+                    continue
+                self.p2p_up, self.p2p_mode = True, "phone"
+                self._touch()
+                self.node.join_all()
+                address = f"{info.get('ip') or '192.168.49.1'}:{int(info.get('port') or device['port'])}"
+                peer = None
+                for _try in range(10):  # its server answers once our address has settled
+                    peer = self.node.find(fingerprint, [address])
+                    if peer:
+                        break
+                    time.sleep(0.5)
+                try:
+                    bt.send({"type": "p2p_joined", "ip": my_ip, "port": self.node.me.port,
+                             "fingerprint": self.node.me.fingerprint})
+                except OSError:
+                    pass
+                if peer:
+                    return True
+                error = "Joined the phone's Wi-Fi Direct but couldn't reach PhoneLink on it"
+                self.log(error)
+                break
+            self._close_phone_group(bt)  # back to our own Wi-Fi, once
+            self.p2p_failed_at = time.time()
+            self._p2p_unavailable(bt, error)
+            self._notify("Wi-Fi Direct didn't connect", error or OFF_NETWORK)
+            return False
+
+    def _close_phone_group(self, bt=None):
+        """Leave the phone's group, ask the phone to close it, and go back to our Wi-Fi."""
+        self.p2p_up, self.p2p_mode = False, None
+        bt = bt or self.bt
+        if bt:
+            try:
+                bt.send({"type": "p2p_close", "reason": "done"})
+            except OSError:
+                pass
+        try:
+            self.phone_group.leave()
+        except (OSError, subprocess.SubprocessError) as e:
+            self.log(f"Leaving Wi-Fi Direct: {e}")
+
+    def _p2p_unavailable(self, bt, reason=None):
+        """Tell the phone not to wait for Wi-Fi Direct, and what to do instead."""
+        text = f"{reason}. {OFF_NETWORK_PHONE}" if reason else OFF_NETWORK_PHONE
+        try:
+            bt.send({"type": "p2p_unavailable", "reason": text})
         except OSError:
             pass
 
@@ -790,10 +962,14 @@ class Bridge:
             time.sleep(10)
             if not self.p2p_up:
                 continue
-            busy = self.node.busy or self.sending or self.node.session
+            busy = self.node.busy or self.sending or self.node.session or self.remote.viewers
             if not busy and time.time() - self.last_activity > IDLE_CLOSE_S:
                 self.log("Wi-Fi Direct idle: closing it")
-                self.p2p_up = False
+                if self.p2p_mode == "phone":
+                    with self.p2p_lock:
+                        self._close_phone_group()
+                    continue
+                self.p2p_up, self.p2p_mode = False, None
                 bt = self.bt
                 if bt:
                     try:
@@ -950,7 +1126,19 @@ class Bridge:
                             raise RuntimeError("Phone is not connected")
                         resp = {"ok": True, "sent": config}
                     elif cmd == "phone_api":
-                        resp = {"ok": True, **self.phone_api(req.get("phone"), bool(req.get("refresh")))}
+                        resp = {"ok": True, **self.phone_api(
+                            req.get("phone"), bool(req.get("refresh")),
+                            allow_tunnel=bool(req.get("allow_tunnel")),
+                            wifi_direct=bool(req.get("wifi_direct")))}
+                    elif cmd == "phone_api_tunnel":
+                        body = base64.b64decode(req.get("body") or "")
+                        raw = self.phone_api_tunnel(req.get("phone"), str(req.get("method") or "GET"),
+                                                    str(req.get("route") or ""), req.get("params") or {},
+                                                    body, timeout=min(float(req.get("timeout") or 30), 120))
+                        resp = {"ok": True, "data": base64.b64encode(raw).decode("ascii")}
+                    elif cmd == "touch":
+                        self._touch()    # a long download over Wi-Fi Direct: keep the group up
+                        resp = {"ok": True}
                     elif cmd == "request_permission":
                         name = str(req.get("name") or "")
                         if name not in ("files", "media", "calendar", "camera", "rotate"):
@@ -976,14 +1164,9 @@ class Bridge:
                         if not self._bt_send({"type": "camera_config", **config}, req.get("phone")):
                             raise RuntimeError("Phone is not connected")
                         resp = {"ok": True}
-                    elif cmd == "open_note":
-                        if not self._bt_send({"type": "open_note", "id": str(req.get("id") or "")},
-                                             req.get("phone")):
-                            raise RuntimeError("Phone is not connected")
-                        resp = {"ok": True}
                     elif cmd == "sync_now":
-                        what = str(req.get("what") or "notes")
-                        if what not in ("notes", "photos"):
+                        what = str(req.get("what") or "photos")
+                        if what != "photos":
                             raise ValueError("Unknown sync")
                         worker = getattr(self, "sync", None)
                         if worker is None:

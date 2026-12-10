@@ -220,7 +220,7 @@ public class MainActivity extends Activity {
         findViewById(R.id.rowPhoneControl).setOnClickListener(v -> {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         });
-        findViewById(R.id.rowNotes).setOnClickListener(v -> startActivity(new Intent(this, NotesActivity.class)));
+        findViewById(R.id.rowPcFiles).setOnClickListener(v -> startActivity(new Intent(this, PcFilesActivity.class)));
         findViewById(R.id.rowAccess).setOnClickListener(v -> startActivity(new Intent(this, AccessActivity.class)));
         btnConnect.setOnClickListener(v -> {
             if (Prefs.deviceAddress(this) == null) {

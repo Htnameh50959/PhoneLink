@@ -588,6 +588,12 @@ def main():
             bridge.remote.shutdown()  # close the remote-control session
         except Exception as e:  # noqa: BLE001 (stopping anyway)
             log(f"Remote control shutdown: {e}")
+        try:
+            bridge.terminals.close_all()
+            if bridge.p2p_mode == "phone":
+                bridge.phone_group.leave()  # back to the usual Wi-Fi
+        except Exception as e:  # noqa: BLE001 (stopping anyway)
+            log(f"Terminal / Wi-Fi Direct shutdown: {e}")
         connected.clear()
         if advertiser is not None:
             advertiser.stop()

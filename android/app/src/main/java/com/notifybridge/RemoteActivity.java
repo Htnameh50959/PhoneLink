@@ -45,8 +45,8 @@ import java.util.List;
  */
 public class RemoteActivity extends Activity implements SensorEventListener {
 
-    private static final String[] TABS = {"Touchpad", "Screen", "Media", "Slides", "Power"};
-    private static final int TOUCHPAD = 0, SCREEN = 1, MEDIA = 2, SLIDES = 3, POWER = 4;
+    private static final String[] TABS = {"Touchpad", "Screen", "Media", "Slides", "Power", "Terminal"};
+    private static final int TOUCHPAD = 0, SCREEN = 1, MEDIA = 2, SLIDES = 3, POWER = 4, TERMINAL = 5;
     private static final String[] MOTION_SENSITIVITY_LABELS = {"Low", "Medium", "High"};
     private static final float[] MOTION_POINTER_SENSITIVITIES = {700f, 1100f, 1800f};
     private static final int DEFAULT_MOTION_SENSITIVITY = 1;
@@ -153,6 +153,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         pages[MEDIA] = buildMedia();
         pages[SLIDES] = buildSlides();
         pages[POWER] = buildPower();
+        pages[TERMINAL] = buildTerminal();
         for (View p : pages) content.addView(p, new FrameLayout.LayoutParams(-1, -1));
 
         setContentView(root);
@@ -177,6 +178,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         lastStatusAsk = System.currentTimeMillis();
         updateStream();
         updatePowerFeatures();
+        Terminal.get(this).setListener(this::renderTerminal);
+        renderTerminal();
         handler.post(tick);
     }
 
@@ -186,6 +189,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         resumed = false;
         stopMotionPointer();
         handler.removeCallbacks(tick);
+        Terminal.get(this).setListener(null);
         rc.keepAwake(false);
         updateStream();
     }
@@ -379,6 +383,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             t.setText(TABS[i]);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
+            // six tabs on a narrow phone: shrink the label rather than cut it off
+            t.setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             int index = i;
             t.setOnClickListener(v -> select(index));
             tabViews[i] = t;
@@ -416,6 +422,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         }
         if (i != TOUCHPAD && i != SCREEN) keys.hide();
         if (i == MEDIA || i == POWER) rc.requestStatus();
+        if (i == TERMINAL) startTerminal();
         updateStream();
     }
 
@@ -439,6 +446,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             case MEDIA: return Prefs.remoteMedia(this);
             case SLIDES: return Prefs.remoteSlides(this);
             case POWER: return Prefs.remotePower(this) || Prefs.remoteURL(this) || Prefs.remoteCommands(this);
+            case TERMINAL: return Prefs.remoteCommands(this);
             default: return false;
         }
     }
@@ -992,11 +1000,154 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         ((LinearLayout) customCommandsSection).addView(commandList);
         ((LinearLayout) customCommandsSection).addView(footer(
                 "Add your own on the computer in ~/.config/phone-notify/commands.json, as a list of "
-                        + "{\"name\": …, \"command\": …}. Only commands written there can run."));
+                        + "{\"name\": …, \"command\": …}. For anything else, use the Terminal tab."));
         col.addView(customCommandsSection);
         updatePowerFeatures();
         renderCommands(new ArrayList<>());
         return (View) col.getParent();
+    }
+
+    // ---------------------------------------------------------- terminal --
+
+    private TextView termText;
+    private ScrollView termScroll;
+    private EditText termInput;
+    private TextView termStart;
+    private final List<String> termHistory = new ArrayList<>();
+    private int termHistoryAt;
+
+    private View buildTerminal() {
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(16), 0, dp(16), dp(10));
+
+        termScroll = new ScrollView(this);
+        termScroll.setBackground(round(0xFF101418, 14));
+        termScroll.setPadding(dp(12), dp(10), dp(12), dp(10));
+        termScroll.setClipToPadding(false);
+        termText = new TextView(this);
+        termText.setTypeface(Typeface.MONOSPACE);
+        termText.setTextSize(12.5f);
+        termText.setTextColor(0xFFE6EDF3);
+        termText.setTextIsSelectable(true);
+        termScroll.addView(termText, new ViewGroup.LayoutParams(-1, -2));
+        page.addView(termScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout keyRow = new LinearLayout(this);
+        keyRow.setPadding(0, dp(8), 0, 0);
+        String[][] keysRow = {{"Ctrl-C", "\u0003"}, {"Ctrl-D", "\u0004"}, {"↑", "up"}, {"↓", "down"},
+                {"Clear", "clear"}};
+        for (String[] k : keysRow) {
+            TextView b = smallButton(k[0], v -> termKey(k[1]));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            lp.setMarginEnd(dp(6));
+            keyRow.addView(b, lp);
+        }
+        page.addView(keyRow);
+
+        LinearLayout inputRow = new LinearLayout(this);
+        inputRow.setPadding(0, dp(8), 0, 0);
+        inputRow.setGravity(Gravity.CENTER_VERTICAL);
+        termInput = new EditText(this);
+        termInput.setTypeface(Typeface.MONOSPACE);
+        termInput.setTextSize(14);
+        termInput.setSingleLine(true);
+        termInput.setHint("Type a command");
+        termInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
+        termInput.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        termInput.setOnEditorActionListener((v, actionId, event) -> {
+            termSend();
+            return true;
+        });
+        inputRow.addView(termInput, new LinearLayout.LayoutParams(0, -2, 1f));
+        termStart = smallButton("Run", v -> termSend());
+        inputRow.addView(termStart);
+        page.addView(inputRow);
+        return page;
+    }
+
+    /** Open the shell on the computer (or pick the open one up again: it replays its recent output). */
+    private void startTerminal() {
+        if (termText == null) return;
+        termText.post(() -> {
+            float charWidth = termText.getPaint().measureText("M");
+            int width = termScroll.getWidth() - termScroll.getPaddingLeft() - termScroll.getPaddingRight();
+            int cols = charWidth > 0 && width > 0 ? (int) (width / charWidth) : 50;
+            int rows = Math.max(10, (int) (termScroll.getHeight() / Math.max(1f, termText.getLineHeight())));
+            if (!rc.connected()) {
+                toast("Not connected to " + Prefs.deviceName(this));
+                return;
+            }
+            Terminal.get(this).open(Math.max(20, cols), rows);
+        });
+    }
+
+    private void termSend() {
+        Terminal t = Terminal.get(this);
+        if (!t.isOpen()) {
+            startTerminal();
+            return;
+        }
+        String line = termInput.getText().toString();
+        boolean secret = isPasswordPrompt();
+        if (!line.isEmpty() && !secret) {
+            termHistory.remove(line);
+            termHistory.add(line);
+            if (termHistory.size() > 100) termHistory.remove(0);
+        }
+        termHistoryAt = termHistory.size();
+        t.input(line + "\n");
+        termInput.setText("");
+    }
+
+    private void termKey(String key) {
+        switch (key) {
+            case "up":
+                if (termHistoryAt > 0) termHistoryAt--;
+                if (termHistoryAt < termHistory.size()) termInput.setText(termHistory.get(termHistoryAt));
+                termInput.setSelection(termInput.length());
+                break;
+            case "down":
+                if (termHistoryAt < termHistory.size()) termHistoryAt++;
+                termInput.setText(termHistoryAt < termHistory.size() ? termHistory.get(termHistoryAt) : "");
+                termInput.setSelection(termInput.length());
+                break;
+            case "clear":
+                Terminal.get(this).clear();
+                break;
+            default:  // Ctrl-C / Ctrl-D
+                if (!Terminal.get(this).isOpen()) {
+                    startTerminal();
+                    return;
+                }
+                Terminal.get(this).input(key);
+        }
+    }
+
+    /** sudo and friends ask "[sudo] password for …:" — hide what's typed then. */
+    private boolean isPasswordPrompt() {
+        String last = Terminal.get(this).lastLine().trim().toLowerCase(java.util.Locale.ROOT);
+        return (last.contains("password") || last.contains("passphrase")) && last.endsWith(":");
+    }
+
+    private void renderTerminal() {
+        if (termText == null) return;
+        Terminal t = Terminal.get(this);
+        String shown = t.text();
+        termText.setText(shown.isEmpty() ? (t.isOpen() ? "" : "A shell on " + Prefs.deviceName(this)
+                + ", over Bluetooth. Type a command and tap Run.\n") : shown);
+        termStart.setText(t.isOpen() ? "Run" : "Start");
+        boolean secret = isPasswordPrompt();
+        int type = android.text.InputType.TYPE_CLASS_TEXT | (secret
+                ? android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (termInput.getInputType() != type) {
+            termInput.setInputType(type);
+            termInput.setTypeface(Typeface.MONOSPACE);
+            termInput.setHint(secret ? "Password (not shown)" : "Type a command");
+        }
+        termScroll.post(() -> termScroll.scrollTo(0, termText.getBottom()));
     }
 
     private void updatePowerFeatures() {
@@ -1130,6 +1281,9 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         if (s != null && rc.statusVersion() != shownStatus) {
             shownStatus = rc.statusVersion();
             renderStatus(s);
+            // What the computer says about the last command: waiting for a Yes there, or why it failed.
+            String note = s.optString("error", s.optString("notice", ""));
+            if (!note.isEmpty()) Toast.makeText(this, note, Toast.LENGTH_LONG).show();
         }
     }
 

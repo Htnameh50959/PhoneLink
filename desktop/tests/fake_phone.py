@@ -10,7 +10,6 @@ import json
 import os
 import threading
 import urllib.parse
-import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 KEY = "k" * 64
@@ -19,7 +18,6 @@ KEY = "k" * 64
 class FakePhone:
     def __init__(self, root):
         self.root = os.path.realpath(root)
-        self.notes = []
         self.events = []
         self.media = []         # {"id","kind","name","album","size","taken","data"}
         self.permissions = {"files": True, "media": True, "calendar": True}
@@ -41,31 +39,6 @@ class FakePhone:
         if path != self.root and not path.startswith(self.root + os.sep):
             return None
         return path
-
-    # ----------------------------------------------------- notes (port of NotesStore.merge)
-    def merge(self, incoming):
-        conflicts, applied = [], 0
-        for note in incoming:
-            local = next((n for n in self.notes if n["id"] == note["id"]), None)
-            base = int(note.get("base", 0))
-            fields = {k: note.get(k) for k in ("title", "body", "category", "favorite", "deleted",
-                                               "updated")}
-            if local is None:
-                self.notes.append({"id": note["id"], **fields, "version": 1})
-                applied += 1
-            elif local["version"] == base:
-                local.update(fields)
-                local["version"] = base + 1
-                applied += 1
-            elif (local["title"], local["body"], local.get("deleted")) != \
-                    (note.get("title"), note.get("body"), note.get("deleted")):
-                if note.get("deleted"):
-                    continue
-                copy = {"id": str(uuid.uuid4()), **fields, "version": 1, "deleted": False}
-                copy["title"] = f"{note.get('title')} (conflict from computer)"
-                self.notes.append(copy)
-                conflicts.append(copy["id"])
-        return {"notes": self.notes, "applied": applied, "conflicts": conflicts}
 
     def _handler(self):
         phone = self
@@ -227,14 +200,6 @@ class FakePhone:
                 offset = int(q.get("offset") or 0)
                 self._reply(200, raw=item["data"][offset:],
                             extra={"X-Size": str(len(item["data"])), "X-Offset": str(offset)})
-
-            # notes
-            def r_notes_list(self, q):
-                self._reply(200, {"notes": phone.notes})
-
-            def r_notes_push(self, q):
-                incoming = json.loads(self._body() or b"{}").get("notes", [])
-                self._reply(200, phone.merge(incoming))
 
             # calendar
             def r_calendar_events(self, q):

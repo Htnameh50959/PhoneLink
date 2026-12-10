@@ -40,6 +40,7 @@ final class CallRelay {
     private static final class Call {
         String state, name, number;
         PendingIntent answer, decline, hangup;
+        boolean phoneApp;   // from the dialer: a SIM call, whatever key it's under
     }
 
     private static final Map<String, Call> calls = new ConcurrentHashMap<>();
@@ -89,6 +90,7 @@ final class CallRelay {
         Notification n = sbn.getNotification();
         Bundle ex = n.extras;
         Call c = new Call();
+        c.phoneApp = isPhoneApp(sbn.getPackageName());
         int type = 0;
         String name = null;
         if (Build.VERSION.SDK_INT >= 31) {
@@ -290,11 +292,20 @@ final class CallRelay {
         act(ctx, key, action);
     }
 
-    @SuppressWarnings({"deprecation", "MissingPermission"})
+    /**
+     * Answer, decline or hang up. The SIM call goes through Android's own call
+     * control first: the dialer's notification buttons are other apps'
+     * PendingIntents, and Android 14+ quietly ignores those when they come from
+     * an app in the background (PhoneLink is, while you're at the computer).
+     * App calls (WhatsApp…) only have their buttons. Whatever fails is reported
+     * to the computer instead of doing nothing.
+     */
     static void act(Context ctx, String key, String action) {
         if (!Prefs.calls(ctx)) return;
         if ("answer".equals(action)) unsilence(ctx);
         Call c = calls.get(key);
+        boolean sim = TEL.equals(key) || (c != null && c.phoneApp);
+        if (sim && telecom(ctx, action)) return;
         PendingIntent pi = null;
         if (c != null) {
             switch (action) {
@@ -303,24 +314,48 @@ final class CallRelay {
                 case "hangup": pi = c.hangup != null ? c.hangup : c.decline; break;
             }
         }
-        if (pi != null) {
-            try {
-                pi.send();
-                return;
-            } catch (PendingIntent.CanceledException ignored) {
-                // fall through to Android's own call control
-            }
-        }
-        if (!canControlCalls(ctx)) return;
+        if (pi != null && sendFromBackground(ctx, pi)) return;
+        if (!sim && telecom(ctx, action)) return;
+        String verb = "answer".equals(action) ? "answer" : "end";
+        result(ctx, action, false, canControlCalls(ctx)
+                ? "The phone didn't let PhoneLink " + verb + " this call"
+                : "PhoneLink can't " + verb + " calls: on the phone, allow PhoneLink the Phone permission "
+                  + "(Settings → Apps → PhoneLink → Permissions)");
+    }
+
+    /** Android's call control (ANSWER_PHONE_CALLS); false if it can't be used. */
+    @SuppressWarnings({"deprecation", "MissingPermission"})
+    private static boolean telecom(Context ctx, String action) {
+        if (!canControlCalls(ctx)) return false;
         TelecomManager tm = ctx.getSystemService(TelecomManager.class);
-        if (tm == null) return;
+        if (tm == null) return false;
         try {
             if ("answer".equals(action)) {
                 tm.acceptRingingCall();
-            } else if (Build.VERSION.SDK_INT >= 28) {
-                tm.endCall();
+                return true;
             }
-        } catch (SecurityException ignored) {
+            return Build.VERSION.SDK_INT >= 28 && tm.endCall();
+        } catch (SecurityException e) {
+            return false;
+        }
+    }
+
+    /** Press another app's notification button from the background (allowed explicitly on Android 14+). */
+    @SuppressWarnings("deprecation")
+    private static boolean sendFromBackground(Context ctx, PendingIntent pi) {
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                android.app.ActivityOptions options = android.app.ActivityOptions.makeBasic();
+                options.setPendingIntentBackgroundActivityStartMode(Build.VERSION.SDK_INT >= 36
+                        ? android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                        : android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED);
+                pi.send(ctx, 0, null, null, null, null, options.toBundle());
+            } else {
+                pi.send();
+            }
+            return true;
+        } catch (PendingIntent.CanceledException e) {
+            return false;
         }
     }
 

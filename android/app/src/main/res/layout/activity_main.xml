@@ -318,15 +318,15 @@
 
             <View style="@style/Divider" />
 
-            <LinearLayout android:id="@+id/rowNotes" style="@style/Row.Tappable">
+            <LinearLayout android:id="@+id/rowPcFiles" style="@style/Row.Tappable">
                 <ImageView
                     style="@style/RowIcon"
-                    android:backgroundTint="@color/t_teal"
+                    android:backgroundTint="@color/t_orange"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/ic_clipboard" />
+                    android:src="@drawable/ic_folder" />
                 <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Notes" />
-                    <TextView style="@style/RowSub" android:text="Synced with the computer's Notes" />
+                    <TextView style="@style/RowTitle" android:text="Computer files" />
+                    <TextView style="@style/RowSub" android:text="Browse and download the computer's files" />
                 </LinearLayout>
                 <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
             </LinearLayout>

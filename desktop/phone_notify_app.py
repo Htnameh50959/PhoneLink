@@ -51,7 +51,6 @@ FEATURE_GROUPS = (
          "Arrange your devices"),
     )),
     ("Create", (
-        ("notes", "Notes", "accessories-text-editor-symbolic", "amber", "Write anywhere"),
         ("gallery", "Gallery", "emblem-photos-symbolic", "green", "Photos from your phone"),
         ("camera", "Camera", "camera-photo-symbolic", "red", "Phone as a webcam"),
         ("calendar", "Calendar", "x-office-calendar-symbolic", "orange", "Your schedule"),
@@ -76,14 +75,13 @@ RAIL = (
     ("files", "Files", "folder-symbolic"),
     ("clipboard", "Clipboard", "edit-paste-symbolic"),
     ("notifications", "Alerts", "preferences-system-notifications-symbolic"),
-    ("notes", "Notes", "accessories-text-editor-symbolic"),
     ("gallery", "Gallery", "emblem-photos-symbolic"),
     ("apps", "All", "view-app-grid-symbolic"),
 )
 
 # The feature grid on Home.
 HOME_TILES = ("mirror", "files", "clipboard", "notifications",
-              "calls", "camera", "notes", "gallery")
+              "calls", "camera", "remote", "gallery")
 
 
 def greeting():

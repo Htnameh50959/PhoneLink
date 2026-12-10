@@ -276,7 +276,6 @@ def make_workspace(module_id, window):
         "infinite": collab.InfinitePage,
         "remote": collab.RemotePage,
         "files": files.FilesPage,
-        "notes": productivity.NotesPage,
         "calendar": productivity.CalendarPage,
         "handoff": productivity.HandoffPage,
         "clipboard": productivity.ClipboardPage,

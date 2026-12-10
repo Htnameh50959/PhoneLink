@@ -97,7 +97,7 @@ export default class PhoneLinkExtension extends Extension {
         // Phone card
         const card = this._section('pl-card');
         this._cardIcon = new St.Icon({icon_name: 'phone-symbolic', style_class: 'pl-card-icon'});
-        const cardIconBox = new St.Bin({style_class: 'pl-card-icon-box', child: this._cardIcon,
+        const cardIconBox = this._cardIconBox = new St.Bin({style_class: 'pl-card-icon-box', child: this._cardIcon,
             y_align: Clutter.ActorAlign.CENTER});
         const text = new St.BoxLayout({vertical: true, x_expand: true, y_align: Clutter.ActorAlign.CENTER});
         this._cardTitle = new St.Label({text: 'PhoneLink', style_class: 'pl-card-title'});
@@ -153,6 +153,7 @@ export default class PhoneLinkExtension extends Extension {
 
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         const settings = new PopupMenu.PopupImageMenuItem('PhoneLink settings', 'emblem-system-symbolic');
+        settings.add_style_class_name('pl-settings');
         settings.connect('activate', () => this._action('page:settings'));
         menu.addMenuItem(settings);
     }
@@ -179,7 +180,7 @@ export default class PhoneLinkExtension extends Extension {
             child: new St.Icon({icon_name: icon, icon_size: 18})});
         box.add_child(iconBin);
         box.add_child(new St.Label({text: label, style_class: 'pl-tile-label', x_align: Clutter.ActorAlign.CENTER}));
-        const button = new St.Button({style_class: 'pl-tile', child: box, can_focus: true, x_expand: true});
+        const button = new St.Button({style_class: `pl-tile pl-tile-${id}`, child: box, can_focus: true, x_expand: true});
         button.connect('clicked', () => this._onTile(id));
         this._tiles[id] = button;
         return button;
@@ -316,6 +317,8 @@ export default class PhoneLinkExtension extends Extension {
         // top bar
         this._panelLabel.text = phone && battery !== null ? `${battery}%` : '';
         this._panelLabel.visible = !!this._panelLabel.text;
+        this._toggleClass(this._panelLabel, 'pl-charging', !!report.charging);
+        this._toggleClass(this._panelLabel, 'pl-low', !report.charging && battery !== null && battery <= 20);
         this._indicator.opacity = phone ? 255 : 150;
 
         // phone card
@@ -344,6 +347,7 @@ export default class PhoneLinkExtension extends Extension {
             });
         }
         this._cardIcon.icon_name = phone ? 'phone-symbolic' : 'phone-disabled-symbolic';
+        this._toggleClass(this._cardIconBox, 'pl-off', !phone);
 
         // call
         const call = this._calls.find(c => c.state === 'ringing') ?? this._calls[0];
@@ -382,6 +386,13 @@ export default class PhoneLinkExtension extends Extension {
         this._tiles.ring.child.get_last_child().text = this._ringing() ? 'Stop ringing' : 'Find phone';
         this._tiles.mute.child.get_last_child().text = this._muted() ? 'Muted 1 h' : 'Mute alerts';
         this._mediaItem.visible = !!phone;
+    }
+
+    _toggleClass(actor, name, on) {
+        if (on)
+            actor.add_style_class_name(name);
+        else
+            actor.remove_style_class_name(name);
     }
 
     _setCardButton(label, onClick) {

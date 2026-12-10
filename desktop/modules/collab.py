@@ -1218,7 +1218,11 @@ class RemotePage(Page):
                    ("power", "Power", "Lock, sleep, restart, shut down, sign out",
                     "system-shutdown-symbolic"),
                    ("commands", "Your commands", "Commands from ~/.config/phone-notify/commands.json",
-                    "utilities-terminal-symbolic"))
+                    "system-run-symbolic"),
+                   ("terminal", "Terminal", "A shell on this computer, typed from the phone",
+                    "utilities-terminal-symbolic"),
+                   ("files", "Computer files", "Browse and download this computer's files; "
+                    "upload, rename and Trash inside your home folder", "folder-symbolic"))
     TIMEOUTS = ((60, "1 minute"), (180, "3 minutes"), (600, "10 minutes"), (1800, "30 minutes"))
 
     def __init__(self, window):
@@ -1229,7 +1233,9 @@ class RemotePage(Page):
         )
         from notification_policy import load_settings
         self.policy = {"pointer": True, "keyboard": True, "screen": True, "media": True,
-                       "power": True, "commands": True, "privacy": False, "timeout_s": 180,
+                       "power": True, "commands": True, "terminal": True, "files": True,
+                       "privacy": False,
+                       "timeout_s": 180,
                        "confirm_power": False, **(load_settings().get("remote") or {})}
         self._signature = None
         columns = Gtk.Box(spacing=16, vexpand=True)

@@ -371,7 +371,7 @@ class SettingsPage(Page):
         clear_notifications.connect("activated", lambda _r: self._clear_notifications())
         data.add(clear_notifications)
         clear_workspace = Adw.ActionRow(
-            title="Clear notes, clipboard, handoffs and calendar", activatable=True,
+            title="Clear clipboard, handoffs and calendar", activatable=True,
             subtitle="Deletes the local workspace database rows")
         clear_workspace.connect("activated", lambda _r: self._clear_workspace())
         data.add(clear_workspace)
@@ -518,7 +518,7 @@ class SettingsPage(Page):
             self.toast("Workspace data cleared")
 
         confirm(self.window, "Clear workspace data?",
-               "Notes, clipboard history, handoffs and calendar events are deleted.", clear)
+               "Clipboard history, handoffs and calendar events are deleted (and any old notes).", clear)
 
 
 def diagnostics():

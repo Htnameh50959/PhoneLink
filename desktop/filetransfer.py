@@ -144,6 +144,7 @@ class Session:
         self.started = time.time()
         self.last = time.time()
         self.cancelled = False
+        self.folder = RECEIVE_DIR     # where the files land
 
 
 class TransferNode:
@@ -161,6 +162,20 @@ class TransferNode:
         self.progress = None                  # the batch moving now (for the island and the window)
         self.mcast = None
         self.routes = {}                      # (method, path) → handler(h, query, ip), e.g. the screen stream
+        self.expected = {}                    # fingerprint → (folder, until): an upload the phone asked for
+
+    def expect_upload(self, fingerprint, folder, ttl=180):
+        """The phone's next upload goes into ``folder``, without the Accept prompt.
+
+        Asked for over the authenticated Bluetooth link from the phone's
+        Computer files screen, so the person already chose it there. One use."""
+        with self.lock:
+            self.expected[fingerprint] = (folder, time.time() + ttl)
+
+    def _take_expected(self, fingerprint):
+        with self.lock:
+            folder, until = self.expected.pop(fingerprint, (None, 0))
+        return folder if folder and time.time() < until and os.path.isdir(folder) else None
 
     # ----------------------------------------------------------- progress --
     def _begin(self, direction, peer, files, total):
@@ -373,23 +388,27 @@ class TransferNode:
         total = sum(int(f.get("size") or 0) for f in files.values())
         if not self.is_partner(info.get("fingerprint")):
             return self._reply(h, 403, {"message": "Only the paired device can send files"})
-        # Like LocalSend: nothing moves until you accept on this computer.
+        # Like LocalSend: nothing moves until you accept on this computer, unless
+        # the phone asked for this upload from its Computer files screen.
         names = [safe_name(f.get("fileName")) for f in files.values()]
-        if not self._ask(sender, names, total):
+        folder = self._take_expected(info.get("fingerprint"))
+        if folder is None and not self._ask(sender, names, total):
             return self._reply(h, 403, {"message": "Declined"})
+        folder = folder or RECEIVE_DIR
         if info.get("fingerprint"):
             self._remember(ip, info)
-        os.makedirs(RECEIVE_DIR, exist_ok=True)
+        os.makedirs(folder, exist_ok=True)
         accepted = {}
         with self.lock:
             for fid, f in files.items():
                 name = safe_name(f.get("fileName"))
-                path = unique_path(RECEIVE_DIR, name)
+                path = unique_path(folder, name)
                 open(path + ".part", "wb").close()  # claim the name for parallel uploads
                 accepted[str(fid)] = {**f, "token": secrets.token_hex(16), "path": path, "done": False}
             sid = secrets.token_hex(12)
             self.session = Session(sid, ip, accepted, info)
-        self.log(f"Transfer: receiving {len(files)} file(s), {human(total)} from {sender}")
+            self.session.folder = folder
+        self.log(f"Transfer: receiving {len(files)} file(s), {human(total)} from {sender} into {folder}")
         self._begin("receive", sender, len(files), total)
         self.on_activity()
         return self._reply(h, 200, {"sessionId": sid, "files": {k: v["token"] for k, v in accepted.items()}})
@@ -490,8 +509,10 @@ class TransferNode:
             self._end()
             paths = [x["path"] for x in s.files.values()]
             title = f"Received from {s.info.get('alias') or 'phone'}"
-            body = os.path.basename(paths[0]) if len(paths) == 1 else f"{len(paths)} files in Downloads/Phone"
-            self.notify(title, body, paths[0] if len(paths) == 1 else RECEIVE_DIR)
+            folder = s.folder
+            where = "Downloads/Phone" if folder == RECEIVE_DIR else os.path.basename(folder) or folder
+            body = os.path.basename(paths[0]) if len(paths) == 1 else f"{len(paths)} files in {where}"
+            self.notify(title, body, paths[0] if len(paths) == 1 else folder)
 
     def _cancel(self, h, q):
         with self.lock:
