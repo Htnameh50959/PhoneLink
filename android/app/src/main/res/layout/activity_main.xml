@@ -258,9 +258,59 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Live transfer: what is moving, how many, how far (TransferActivity on tap) -->
+        <LinearLayout
+            android:id="@+id/transferCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/card"
+            android:clickable="true"
+            android:focusable="true"
+            android:foreground="?android:attr/selectableItemBackground"
+            android:orientation="vertical"
+            android:padding="16dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/transferTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/text"
+                android:textSize="15sp" />
+
+            <TextView
+                android:id="@+id/transferCounts"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/accent"
+                android:textSize="13sp" />
+
+            <ProgressBar
+                android:id="@+id/transferBar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="6dp"
+                android:layout_marginTop="10dp"
+                android:max="1000" />
+
+            <TextView
+                android:id="@+id/transferDetail"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:ellipsize="middle"
+                android:singleLine="true"
+                android:textColor="@color/text2"
+                android:textSize="12.5sp" />
+        </LinearLayout>
+
         <TextView
             style="@style/Footer"
-            android:text="Wi-Fi or Wi-Fi Direct. Files land in Downloads/Phone." />
+            android:text="Same Wi-Fi, or Wi-Fi Direct when you're not on the same network. Files land in Download/PhoneLink." />
 
         <!-- The three things you can do with the computer -->
         <TextView style="@style/SectionLabel" android:text="Use your computer" />

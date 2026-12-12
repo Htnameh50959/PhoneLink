@@ -380,6 +380,7 @@ class TransferNode:
         files = req.get("files") or {}
         if not files:
             return self._reply(h, 204)
+        self.on_activity()  # keep Wi-Fi Direct up while the Accept prompt waits
         with self.lock:
             s = self.session
             if s and not s.cancelled and time.time() - s.last < 60:

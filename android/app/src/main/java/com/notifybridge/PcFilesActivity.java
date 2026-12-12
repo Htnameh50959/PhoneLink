@@ -220,12 +220,56 @@ public final class PcFilesActivity extends Activity {
     protected void onResume() {
         super.onResume();
         current = this;
+        MAIN.post(transferTick);
+    }
+
+    @Override
+    protected void onPause() {
+        MAIN.removeCallbacks(transferTick);
+        super.onPause();
+    }
+
+    // Downloads and uploads started here run as ordinary transfers: show them live
+    // in the banner (tap for the full transfer screen) instead of only a notification.
+    private boolean liveShown;
+    private final Runnable transferTick = new Runnable() {
+        @Override public void run() {
+            renderTransferBanner();
+            MAIN.postDelayed(this, 500);
+        }
+    };
+
+    private void renderTransferBanner() {
+        if (banner == null) return;
+        FastLink.Summary sum = FastLink.get(this).summary();
+        if (sum.running && (sum.files > 0 || sum.phase != null)) {
+            String head = sum.asking ? Prefs.deviceName(this) + " wants to send files · tap to accept"
+                    : (sum.outgoing ? "Uploading " : "Downloading ") + sum.percent() + "% · "
+                    + FastLink.size(sum.moved) + " of " + FastLink.size(sum.bytes);
+            String now = sum.phase != null ? sum.phase
+                    : sum.current != null ? (sum.reconnecting > 0 && sum.active == 0 ? "Reconnecting · " : "Now: ") + sum.current
+                    : "";
+            banner.setText(head + "\n" + sum.counts() + (now.isEmpty() ? "" : "\n" + now));
+            banner.setClickable(true);
+            banner.setVisibility(View.VISIBLE);
+            MAIN.removeCallbacks(hideBanner);
+            liveShown = true;
+        } else if (liveShown) {
+            liveShown = false;
+            banner.setText((sum.failed > 0 ? "Finished with problems · " : "Finished · ") + sum.counts()
+                    + "\nTap for details");
+            banner.setClickable(true);
+            banner.setVisibility(View.VISIBLE);
+            MAIN.removeCallbacks(hideBanner);
+            MAIN.postDelayed(hideBanner, 6000);
+        }
     }
 
     @Override
     protected void onDestroy() {
         if (current == this) current = null;
         MAIN.removeCallbacks(hideBanner);
+        MAIN.removeCallbacks(transferTick);
         out.shutdown();
         super.onDestroy();
     }

@@ -213,6 +213,8 @@ final class FileTransfer {
     private void handle(Socket c) {
         try (Socket sock = c) {
             sock.setReceiveBufferSize(4 << 20);
+            // A link that died mid-file must not leave a read blocked forever.
+            sock.setSoTimeout(30_000);
             InputStream in = new BufferedInputStream(sock.getInputStream(), BUF);
             OutputStream out = sock.getOutputStream();
             String requestLine = readLine(in);
@@ -378,6 +380,7 @@ final class FileTransfer {
                     remaining -= n;
                     t.done += n;
                     s.last = SystemClock.elapsedRealtime();
+                    t.movedAt = s.last;
                     FastLink.get(ctx).moved(n);
                 }
             }
@@ -400,7 +403,10 @@ final class FileTransfer {
             MessageDigest sha = newSha256();
             try (InputStream source = new FileInputStream(f.partial)) {
                 byte[] buf = new byte[BUF];
-                for (int n; (n = source.read(buf)) > 0; ) sha.update(buf, 0, n);
+                for (int n; (n = source.read(buf)) > 0; ) {
+                    sha.update(buf, 0, n);
+                    t.movedAt = SystemClock.elapsedRealtime();
+                }
             }
             if (!hex(sha.digest()).equals(f.sha256)) {
                 f.partial.delete();
@@ -436,7 +442,10 @@ final class FileTransfer {
                  OutputStream target = resolver.openOutputStream(uri)) {
                 if (target == null) throw new IOException("can't save to Downloads");
                 byte[] buf = new byte[BUF];
-                for (int n; (n = source.read(buf)) > 0; ) target.write(buf, 0, n);
+                for (int n; (n = source.read(buf)) > 0; ) {
+                    target.write(buf, 0, n);
+                    transfer.movedAt = SystemClock.elapsedRealtime();
+                }
             }
             ContentValues ready = new ContentValues();
             ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
@@ -647,8 +656,13 @@ final class FileTransfer {
             return;
         }
         IOException lastError = null;
+        long lastProgressAt = SystemClock.elapsedRealtime();
+        long progressMark = 0;
         try {
-            for (int attempt = 0; attempt < 5; attempt++) {
+            // Keep trying while the link comes back (Wi-Fi Direct hiccups, screen-off
+            // power save): resume from the computer's offset, give up after a minute
+            // with nothing moving.
+            for (int attempt = 0; attempt < 15; attempt++) {
                 if (t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled");
                 HttpURLConnection c = null;
                 try {
@@ -686,19 +700,29 @@ final class FileTransfer {
                             out.write(buf, 0, n);
                             position += n;
                             t.done += n;
+                            t.movedAt = SystemClock.elapsedRealtime();
                             FastLink.get(ctx).moved(n);
                         }
                     }
                     int code = c.getResponseCode();
                     if (code == 422) throw new IOException("damaged on the way (checksum mismatch)");
+                    if (code == 403) throw new GiveUp("the computer stopped this transfer");
                     if (code >= 300) throw new IOException("the computer answered " + code);
                     FastLink.get(ctx).finished(t, true, null);
                     return;
                 } catch (IOException e) {
                     lastError = e;
-                    if (attempt < 4) {
+                    if (e instanceof GiveUp || t.state == FastLink.Transfer.State.CANCELED) break;
+                    long now = SystemClock.elapsedRealtime();
+                    if (t.done > progressMark) {
+                        progressMark = t.done;
+                        lastProgressAt = now;
+                    }
+                    if (now - lastProgressAt > 60_000) break;
+                    if (t.state == FastLink.Transfer.State.ACTIVE) t.state = FastLink.Transfer.State.WAITING; // "Reconnecting…"
+                    if (attempt < 14) {
                         try {
-                            Thread.sleep(Math.min(1000L << attempt, 8000));
+                            Thread.sleep(Math.min(1000L << Math.min(attempt, 3), 8000));
                         } catch (InterruptedException interrupted) {
                             Thread.currentThread().interrupt();
                             throw new IOException("transfer interrupted", interrupted);
@@ -715,6 +739,11 @@ final class FileTransfer {
         } finally {
             closeQuietly(f.pfd);
         }
+    }
+
+    /** The other side said this transfer is over: retrying won't help. */
+    private static final class GiveUp extends IOException {
+        GiveUp(String m) { super(m); }
     }
 
     private JSONObject getUploadOffset(Peer pc, String sid, String id, String token) throws IOException {

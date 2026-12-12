@@ -192,6 +192,8 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnSendFiles).setOnClickListener(v -> pickToSend(false));
         findViewById(R.id.btnTransfers).setOnClickListener(v ->
                 startActivity(new Intent(this, TransferActivity.class)));
+        findViewById(R.id.transferCard).setOnClickListener(v ->
+                startActivity(new Intent(this, TransferActivity.class)));
         findViewById(R.id.rowRemote).setOnClickListener(v -> {
             if (!Prefs.remoteControl(this)) {
                 toast("Turn on Control computer in Features first");
@@ -404,10 +406,36 @@ public class MainActivity extends Activity {
     /** Came from the connection notification's "Send file" button. */
     private void handlePickFilesIntent() {
         Intent intent = getIntent();
-        if (intent == null || !intent.getBooleanExtra(EXTRA_PICK_FILES, false)) return;
+        if (intent == null) return;
+        String action = intent.getAction() != null ? intent.getAction() : "";
+        if (action.startsWith(SHORTCUT)) {
+            // Long-press app-icon shortcuts (res/xml/shortcuts.xml).
+            intent.setAction(Intent.ACTION_MAIN);
+            switch (action.substring(SHORTCUT.length())) {
+                case "SEND_PHOTOS":
+                    handler.post(() -> pickToSend(true));
+                    break;
+                case "SEND_FILES":
+                    handler.post(() -> pickToSend(false));
+                    break;
+                case "TRANSFERS":
+                    startActivity(new Intent(this, TransferActivity.class));
+                    break;
+                case "COMPUTER_FILES":
+                    if (Prefs.deviceAddress(this) == null) chooseDevice();
+                    else startActivity(new Intent(this, PcFilesActivity.class));
+                    break;
+                default:
+                    break;
+            }
+            return;
+        }
+        if (!intent.getBooleanExtra(EXTRA_PICK_FILES, false)) return;
         intent.removeExtra(EXTRA_PICK_FILES);
         handler.post(() -> pickToSend(false));
     }
+
+    private static final String SHORTCUT = "com.notifybridge.shortcut.";
 
     private void bindFeatureSwitch(int id, boolean enabled,
                                    android.widget.CompoundButton.OnCheckedChangeListener listener) {
@@ -459,12 +487,14 @@ public class MainActivity extends Activity {
             ConnectionService.start(this);
         }
         handler.post(refresher);
+        handler.post(transferTick);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
         handler.removeCallbacks(refresher);
+        handler.removeCallbacks(transferTick);
     }
 
     @Override
@@ -504,6 +534,44 @@ public class MainActivity extends Activity {
             return;
         }
         if (hasBluetoothPermission() && Prefs.deviceAddress(this) == null) chooseDevice();
+    }
+
+    /** The live transfer card on the home screen: how many, what's moving, how far. */
+    private final Runnable transferTick = new Runnable() {
+        @Override public void run() {
+            renderTransfers();
+            handler.postDelayed(this, 400);
+        }
+    };
+
+    private void renderTransfers() {
+        View card = findViewById(R.id.transferCard);
+        FastLink.Summary sum = FastLink.get(this).summary();
+        boolean recent = sum.files > 0 || sum.asking || sum.phase != null;
+        card.setVisibility(recent ? View.VISIBLE : View.GONE);
+        if (!recent) return;
+        String pc = Prefs.deviceName(this);
+        TextView title = findViewById(R.id.transferTitle);
+        TextView counts = findViewById(R.id.transferCounts);
+        TextView detail = findViewById(R.id.transferDetail);
+        android.widget.ProgressBar bar = findViewById(R.id.transferBar);
+        if (sum.asking) {
+            title.setText(pc + " wants to send you files · tap to accept");
+        } else if (sum.running) {
+            title.setText((sum.outgoing ? "Sending to " : "Receiving from ") + pc + " · " + sum.percent() + "%");
+        } else {
+            title.setText(sum.failed > 0 ? "Last transfer finished with problems" : "Last transfer finished");
+        }
+        counts.setText(sum.counts());
+        bar.setIndeterminate(sum.running && sum.moved == 0);
+        bar.setProgress(sum.bytes > 0 ? (int) (sum.moved * 1000 / sum.bytes) : 0);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(getColor(
+                sum.running ? R.color.accent : sum.failed > 0 ? R.color.bad : R.color.good)));
+        String line;
+        if (sum.phase != null) line = sum.phase;
+        else if (sum.running && sum.current != null) line = (sum.reconnecting > 0 && sum.active == 0 ? "Reconnecting · " : "Now: ") + sum.current;
+        else line = FastLink.size(sum.moved) + " of " + FastLink.size(sum.bytes) + " · tap for details";
+        detail.setText(line);
     }
 
     // -------------------------------------------------------------- render --

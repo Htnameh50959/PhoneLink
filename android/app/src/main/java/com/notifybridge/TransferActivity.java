@@ -41,7 +41,8 @@ public class TransferActivity extends Activity {
         }
     };
 
-    private TextView title, subtitle, percent, speedText, leftText, empty, requestText;
+    private TextView title, subtitle, counts, nowText, percent, speedText, leftText, empty, requestText;
+    private int shownBatch = -1;
     private LinearLayout requestCard, overallCard;
     private ProgressBar overall;
     private LinearLayout rows;
@@ -103,18 +104,24 @@ public class TransferActivity extends Activity {
             }
         }
 
-        void update(FastLink.Transfer t) {
+        void update(FastLink.Transfer t, boolean asking) {
             int p = (int) (t.done * 1000 / Math.max(1, t.size));
             bar.setProgress(t.state == FastLink.Transfer.State.DONE ? 1000 : p);
             int tint;
             String d;
             switch (t.state) {
                 case WAITING:
-                    d = FastLink.size(t.size) + (t.outgoing ? " · Waiting" : " · Waiting for you to accept");
-                    tint = R.color.idle;
+                    if (t.reconnecting()) {
+                        d = FastLink.size(t.done) + " of " + FastLink.size(t.size) + " · Reconnecting…";
+                        tint = R.color.warn;
+                    } else {
+                        d = FastLink.size(t.size) + (asking && !t.outgoing ? " · Waiting for you to accept" : " · Waiting");
+                        tint = R.color.idle;
+                    }
                     break;
                 case ACTIVE:
-                    d = FastLink.size(t.done) + " of " + FastLink.size(t.size) + " · " + (p / 10) + "%";
+                    d = FastLink.size(t.done) + " of " + FastLink.size(t.size) + " · " + (p / 10) + "%"
+                            + (t.outgoing ? " · Sending" : " · Receiving");
                     tint = R.color.accent;
                     break;
                 case DONE:
@@ -172,6 +179,11 @@ public class TransferActivity extends Activity {
         LinearLayout.LayoutParams sl = wrap();
         sl.topMargin = dp(4);
         content.addView(subtitle, sl);
+        // "5 selected · 2 transferring · 3 done": always visible, also while connecting
+        counts = text(13.5f, R.color.accent, true);
+        LinearLayout.LayoutParams cnl = wrap();
+        cnl.topMargin = dp(8);
+        content.addView(counts, cnl);
 
         // incoming request: Accept / Decline before anything moves
         requestCard = new LinearLayout(this);
@@ -211,6 +223,10 @@ public class TransferActivity extends Activity {
 
         percent = text(40, R.color.text, true);
         card.addView(percent);
+        nowText = text(13.5f, R.color.text2, false);
+        nowText.setSingleLine(true);
+        nowText.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        card.addView(nowText);
         overall = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         overall.setMax(1000);
         overall.setProgressTintList(ColorStateList.valueOf(color(R.color.accent)));
@@ -284,6 +300,16 @@ public class TransferActivity extends Activity {
     private void render() {
         FastLink link = FastLink.get(this);
         List<FastLink.Transfer> list = link.transfers();
+        FastLink.Summary sum = link.summary();
+        if (sum.batch != shownBatch) {
+            // a new batch replaced the list: drop the old rows
+            shownBatch = sum.batch;
+            rows.removeAllViews();
+            rows.addView(empty);
+            rowViews.clear();
+            lastBytes = -1;
+            bytesPerSec = 0;
+        }
         String pc = Prefs.deviceName(this);
         String phase = link.phase();
         FastLink.Request req = link.pendingRequest();
@@ -321,10 +347,21 @@ public class TransferActivity extends Activity {
         } else if (phase != null) {
             subtitle.setText(phase);
         } else if (list.isEmpty()) {
-            subtitle.setText("Files go over Wi-Fi Direct, straight between the phone and " + pc + ".");
+            subtitle.setText("Same Wi-Fi, or Wi-Fi Direct straight between the phone and " + pc
+                    + " when you're not on the same network.");
         } else {
-            subtitle.setText(finished + " of " + list.size() + " file" + (list.size() == 1 ? "" : "s")
-                    + " · " + FastLink.size(done) + " of " + FastLink.size(total));
+            subtitle.setText(running ? (sum.reconnecting > 0 && sum.active == 0
+                    ? "Connection dropped · picking up where it stopped…" : "Transferring…")
+                    : failed > 0 ? "Finished with problems" : sending ? "All sent to " + pc : "All done · saved in Download/PhoneLink");
+        }
+
+        counts.setVisibility(list.isEmpty() ? View.GONE : View.VISIBLE);
+        counts.setText(sum.counts() + " · " + FastLink.size(done) + " of " + FastLink.size(total));
+        if (sum.current != null && running) {
+            nowText.setVisibility(View.VISIBLE);
+            nowText.setText((sum.reconnecting > 0 && sum.active == 0 ? "Reconnecting · " : "Now: ") + sum.current);
+        } else {
+            nowText.setVisibility(View.GONE);
         }
 
         int p = total > 0 ? (int) (done * 1000 / total) : 0;
@@ -377,7 +414,7 @@ public class TransferActivity extends Activity {
                 r = new Row(t);
                 rowViews.put(t.id, r);
             }
-            r.update(t);
+            r.update(t, req != null);
         }
 
         if (running) {
@@ -415,9 +452,12 @@ public class TransferActivity extends Activity {
         return "📄";
     }
 
+    /** Speed in MB/s (what people compare with ShareMe), with Mbit/s alongside. */
     private static String mbit(double bytesPerSec) {
+        double mb = bytesPerSec / 1048576.0;
         double m = bytesPerSec * 8 / 1e6;
-        return m >= 10 ? String.format(Locale.US, "%.0f Mbit/s", m) : String.format(Locale.US, "%.1f Mbit/s", m);
+        return String.format(Locale.US, mb >= 10 ? "%.0f MB/s" : "%.1f MB/s", mb)
+                + String.format(Locale.US, m >= 10 ? " (%.0f Mbit/s)" : " (%.1f Mbit/s)", m);
     }
 
     private static String duration(long s) {

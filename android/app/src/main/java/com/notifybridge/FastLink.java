@@ -105,6 +105,8 @@ final class FastLink {
         final boolean outgoing;
         volatile long done;
         volatile long startedAt, endedAt;
+        /** Last time bytes moved (or the file was being checked/saved), for the stall watchdog. */
+        volatile long movedAt;
         volatile State state = State.WAITING;
         volatile String error;
         volatile Uri savedAs;
@@ -119,6 +121,37 @@ final class FastLink {
 
         boolean finished() {
             return state == State.DONE || state == State.FAILED || state == State.CANCELED;
+        }
+
+        /** Started, then the link dropped: waiting to pick up where it stopped. */
+        boolean reconnecting() {
+            return state == State.WAITING && startedAt > 0;
+        }
+    }
+
+    /** The whole batch at a glance, for the home card, banners and the transfer screen. */
+    static final class Summary {
+        int batch, files, queued, active, reconnecting, done, failed, cancelled;
+        long bytes, moved;
+        boolean outgoing, running, asking;
+        String current;   // a file moving now (or the last one that did)
+        String phase;     // connecting step, before bytes move
+
+        int percent() {
+            return bytes > 0 ? (int) (moved * 100 / bytes) : 0;
+        }
+
+        /** "5 selected · 2 transferring · 3 done · 1 failed" */
+        String counts() {
+            StringBuilder b = new StringBuilder();
+            b.append(files).append(outgoing ? " selected" : (files == 1 ? " file" : " files"));
+            if (active > 0) b.append(" · ").append(active).append(" transferring");
+            if (reconnecting > 0) b.append(" · ").append(reconnecting).append(" reconnecting");
+            if (queued > 0) b.append(" · ").append(queued).append(" waiting");
+            b.append(" · ").append(done).append(" done");
+            if (failed > 0) b.append(" · ").append(failed).append(" failed");
+            if (cancelled > 0) b.append(" · ").append(cancelled).append(" cancelled");
+            return b.toString();
         }
     }
 
@@ -142,6 +175,7 @@ final class FastLink {
     }
 
     private volatile Request request;
+    private volatile int batch;
 
     private static FastLink instance;
 
@@ -176,8 +210,35 @@ final class FastLink {
     private volatile boolean connectedNotificationShown;
     private int notifId = 4100;
 
+    private volatile android.app.Activity resumed;
+
     private FastLink(Context ctx) {
         this.ctx = ctx;
+        if (ctx instanceof android.app.Application) {
+            // Which of our screens is in front, so an incoming request can open in the app.
+            ((android.app.Application) ctx).registerActivityLifecycleCallbacks(
+                    new android.app.Application.ActivityLifecycleCallbacks() {
+                        @Override public void onActivityResumed(android.app.Activity a) { resumed = a; }
+                        @Override public void onActivityPaused(android.app.Activity a) { if (resumed == a) resumed = null; }
+                        @Override public void onActivityCreated(android.app.Activity a, android.os.Bundle b) { }
+                        @Override public void onActivityStarted(android.app.Activity a) { }
+                        @Override public void onActivityStopped(android.app.Activity a) { }
+                        @Override public void onActivitySaveInstanceState(android.app.Activity a, android.os.Bundle b) { }
+                        @Override public void onActivityDestroyed(android.app.Activity a) { }
+                    });
+        }
+    }
+
+    /** Open the transfer screen if PhoneLink is on screen (else the notification does it). */
+    private void showInApp() {
+        main.post(() -> {
+            android.app.Activity a = resumed;
+            if (a == null || a instanceof TransferActivity) return;
+            try {
+                a.startActivity(new Intent(a, TransferActivity.class));
+            } catch (RuntimeException ignored) {
+            }
+        });
     }
 
     static boolean hasPermission(Context c) {
@@ -191,20 +252,147 @@ final class FastLink {
 
     List<Transfer> transfers() { return new ArrayList<>(list); }
     String phase() { return phase; }
+    /** Changes whenever a new batch replaces the list. */
+    int batch() { return batch; }
+
+    Summary summary() {
+        Summary s = new Summary();
+        s.batch = batch;
+        s.phase = phase;
+        s.asking = request != null;
+        int out = 0;
+        long latest = -1;
+        for (Transfer t : list) {
+            s.files++;
+            s.bytes += t.size;
+            s.moved += t.state == Transfer.State.DONE ? t.size : t.done;
+            if (t.outgoing) out++;
+            switch (t.state) {
+                case ACTIVE: s.active++; break;
+                case DONE: s.done++; break;
+                case FAILED: s.failed++; break;
+                case CANCELED: s.cancelled++; break;
+                default:
+                    if (t.reconnecting()) s.reconnecting++;
+                    else s.queued++;
+            }
+            boolean moving = t.state == Transfer.State.ACTIVE;
+            long rank = (moving ? 1L << 62 : 0) + t.movedAt;   // moving files first, then the latest
+            if ((moving || t.startedAt > 0) && rank > latest) {
+                latest = rank;
+                s.current = t.name;
+            }
+        }
+        s.outgoing = s.files > 0 && out * 2 >= s.files;
+        s.running = s.phase != null || s.asking || s.active + s.queued + s.reconnecting > 0;
+        return s;
+    }
 
     Transfer track(String name, String mime, long size, boolean outgoing) {
         boolean allDone = true;
         for (Transfer t : list) allDone &= t.finished();
         if (allDone) {
             list.clear();
+            batch++;
             batchStartedAt = SystemClock.elapsedRealtime();
         }
         Transfer t = new Transfer(name, mime, size, outgoing);
+        t.movedAt = SystemClock.elapsedRealtime();
         list.add(t);
+        keepAwake(true);
+        watch();
         return t;
     }
 
+    // ------------------------------------------- awake while files move --
+
+    private android.os.PowerManager.WakeLock wakeLock;
+    private android.net.wifi.WifiManager.WifiLock wifiLock, lowLatencyLock;
+
+    /**
+     * With the screen off the CPU sleeps and Wi-Fi drops into power save, and a
+     * transfer that was running stalls. Hold both while anything is unfinished.
+     */
+    private synchronized void keepAwake(boolean on) {
+        try {
+            if (on) {
+                if (wakeLock == null) {
+                    android.os.PowerManager pm = ctx.getSystemService(android.os.PowerManager.class);
+                    if (pm != null) {
+                        wakeLock = pm.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "PhoneLink:transfer");
+                        wakeLock.setReferenceCounted(false);
+                    }
+                }
+                android.net.wifi.WifiManager wm = ctx.getSystemService(android.net.wifi.WifiManager.class);
+                if (wifiLock == null && wm != null) {
+                    wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "PhoneLink:transfer");
+                    wifiLock.setReferenceCounted(false);
+                }
+                if (lowLatencyLock == null && wm != null && Build.VERSION.SDK_INT >= 29) {
+                    lowLatencyLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY,
+                            "PhoneLink:transfer-ll");
+                    lowLatencyLock.setReferenceCounted(false);
+                }
+                if (wakeLock != null) wakeLock.acquire(60 * 60_000L); // safety cap: an hour
+                if (wifiLock != null && !wifiLock.isHeld()) wifiLock.acquire();
+                if (lowLatencyLock != null && !lowLatencyLock.isHeld()) lowLatencyLock.acquire();
+            } else {
+                if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+                if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+                if (lowLatencyLock != null && lowLatencyLock.isHeld()) lowLatencyLock.release();
+            }
+        } catch (RuntimeException ignored) {
+            // a lock is a nicety: never let it break a transfer
+        }
+    }
+
+    // ----------------------------------------------------- stall watchdog --
+
+    /** No bytes from the computer for this long: the link is gone, stop showing "transferring". */
+    private static final long STALL_MS = 90_000;
+    private volatile long incomingAcceptedAt;
+    private boolean watching;
+
+    private synchronized void watch() {
+        if (watching) return;
+        watching = true;
+        Thread w = new Thread(this::watchLoop, "transfer-watchdog");
+        w.setDaemon(true);
+        w.start();
+    }
+
+    private void watchLoop() {
+        while (true) {
+            SystemClock.sleep(3000);
+            long now = SystemClock.elapsedRealtime();
+            long lastIn = incomingAcceptedAt;
+            boolean unfinishedIn = false;
+            for (Transfer t : list) {
+                if (t.outgoing || t.finished()) continue;
+                unfinishedIn = true;
+                lastIn = Math.max(lastIn, t.movedAt);
+            }
+            if (unfinishedIn && request == null && lastIn > 0 && now - lastIn > STALL_MS) {
+                String why = "Connection lost. Send it again from " + Prefs.deviceName(ctx);
+                FileTransfer.get(ctx).cancelIncomingLocally();
+                for (Transfer t : list) {
+                    if (!t.outgoing && !t.finished()) finished(t, false, why);
+                }
+            }
+            synchronized (this) {
+                boolean any = request != null || phase != null;
+                for (Transfer t : list) any |= !t.finished();
+                if (!any) {
+                    watching = false;
+                    keepAwake(false);
+                    return;
+                }
+            }
+        }
+    }
+
     void incomingStarted() {
+        incomingAcceptedAt = SystemClock.elapsedRealtime();
         phase = null;
         progress("Receiving from " + Prefs.deviceName(ctx), "Starting…", 0, true);
     }
@@ -269,6 +457,7 @@ final class FastLink {
             joinedLock.notifyAll();
         }
         cancelNotification();
+        answer(false);
     }
 
     void cancelOutgoing() {
@@ -347,6 +536,7 @@ final class FastLink {
         request = r;
         phase = null;
         postRequest(r);
+        showInApp();
         boolean answered;
         try {
             answered = r.answered.await(ANSWER_WAIT_S, TimeUnit.SECONDS);

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press the PhoneLink icon: jump straight to sending or to the transfers. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="send_photos"
+        android:enabled="true"
+        android:icon="@drawable/sc_photos"
+        android:shortcutShortLabel="@string/sc_send_photos"
+        android:shortcutLongLabel="@string/sc_send_photos_long">
+        <intent
+            android:action="com.notifybridge.shortcut.SEND_PHOTOS"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="send_files"
+        android:enabled="true"
+        android:icon="@drawable/sc_files"
+        android:shortcutShortLabel="@string/sc_send_files"
+        android:shortcutLongLabel="@string/sc_send_files_long">
+        <intent
+            android:action="com.notifybridge.shortcut.SEND_FILES"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="transfers"
+        android:enabled="true"
+        android:icon="@drawable/sc_transfers"
+        android:shortcutShortLabel="@string/sc_transfers"
+        android:shortcutLongLabel="@string/sc_transfers_long">
+        <intent
+            android:action="com.notifybridge.shortcut.TRANSFERS"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="computer_files"
+        android:enabled="true"
+        android:icon="@drawable/sc_computer"
+        android:shortcutShortLabel="@string/sc_computer_files"
+        android:shortcutLongLabel="@string/sc_computer_files_long">
+        <intent
+            android:action="com.notifybridge.shortcut.COMPUTER_FILES"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+</shortcuts>

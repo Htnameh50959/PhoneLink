@@ -54,6 +54,9 @@ IDLE_CLOSE_S = 120
 FIND_TIMEOUT_S = 45
 # After Wi-Fi Direct fails to start, don't make every send wait for it again.
 P2P_RETRY_AFTER_S = 600
+# The phone said no straight away (its Wi-Fi is off, Nearby not allowed): the
+# person can fix that in seconds, so don't lock them out for ten minutes.
+P2P_QUICK_RETRY_S = 15
 # What to do when the phone and this computer share no network (shown on both sides).
 OFF_NETWORK = ("Couldn't reach the phone over Wi-Fi or Wi-Fi Direct. Turn on the phone's Wi-Fi "
                "(it doesn't need to join a network), or put both on the same Wi-Fi, then try again.")
@@ -167,6 +170,7 @@ class Bridge:
         self.p2p_up = False
         self.offered_at = 0.0
         self.p2p_failed_at = 0.0   # when Wi-Fi Direct last failed to start
+        self.p2p_cooldown = P2P_RETRY_AFTER_S  # how long that failure blocks new tries
         self.p2p_mode = None       # "phone": we joined the phone's group; "computer": ours
         self.p2p_lock = threading.Lock()
         self.hosted = None         # {"event", "info"}: waiting for the phone's group
@@ -407,7 +411,9 @@ class Bridge:
             self.calls.on_log(msg, phone_id or phone)
         elif t == "p2p_request":
             self.log(f"{phone} asks for Wi-Fi Direct ({msg.get('reason', '?')})")
-            threading.Thread(target=self._offer, args=(phone_id,), daemon=True).start()
+            # Asked for by the person on the phone (Send files): always try again.
+            force = msg.get("reason") == "files"
+            threading.Thread(target=self._offer, args=(phone_id, force), daemon=True).start()
         elif t == "clipboard":
             self._clipboard_from_phone(msg.get("text") or "", phone)
         elif t == "clipboard_image":
@@ -822,7 +828,7 @@ class Bridge:
                 pass
 
     # --------------------------------------------------------- Wi-Fi Direct --
-    def _offer(self, phone=None):
+    def _offer(self, phone=None, force=False):
         """Get onto a Wi-Fi Direct link with the phone.
 
         Phones that can host (capability "p2p_host") start the group and this
@@ -836,7 +842,7 @@ class Bridge:
                 return False
             if time.time() - self.offered_at < 10:
                 return True  # an offer is already on its way
-            recently_failed = time.time() - self.p2p_failed_at < P2P_RETRY_AFTER_S
+            recently_failed = not force and time.time() - self.p2p_failed_at < self.p2p_cooldown
             if not recently_failed:
                 self.offered_at = time.time()
             device = self._device(phone)
@@ -851,7 +857,7 @@ class Bridge:
             info = helper("up")
         except (RuntimeError, OSError, ValueError) as e:
             self.log(f"Wi-Fi Direct: {e}")
-            self.p2p_failed_at = time.time()
+            self.p2p_failed_at, self.p2p_cooldown = time.time(), P2P_RETRY_AFTER_S
             self._p2p_unavailable(bt)
             return False
         self.p2p_up, self.p2p_mode = True, "computer"
@@ -931,6 +937,8 @@ class Bridge:
                 break
             self._close_phone_group(bt)  # back to our own Wi-Fi, once
             self.p2p_failed_at = time.time()
+            quick = bool(error) and any(k in error.lower() for k in ("turn on the phone", "nearby", "didn't start"))
+            self.p2p_cooldown = P2P_QUICK_RETRY_S if quick else P2P_RETRY_AFTER_S
             self._p2p_unavailable(bt, error)
             self._notify("Wi-Fi Direct didn't connect", error or OFF_NETWORK)
             return False

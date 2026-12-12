@@ -2,4 +2,12 @@
 <resources>
     <string name="app_name">PhoneLink</string>
     <string name="phone_control_description">Lets your computer use this phone while PhoneLink shows its screen there: clicks become taps, the mouse wheel scrolls, and typing goes into the focused text box. Nothing happens unless this phone is sharing its screen with your computer.</string>
+    <string name="sc_send_photos">Send photos</string>
+    <string name="sc_send_photos_long">Send photos to the computer</string>
+    <string name="sc_send_files">Send files</string>
+    <string name="sc_send_files_long">Send files to the computer</string>
+    <string name="sc_transfers">Transfers</string>
+    <string name="sc_transfers_long">See what is sending and receiving</string>
+    <string name="sc_computer_files">Computer files</string>
+    <string name="sc_computer_files_long">Browse the computer from the phone</string>
 </resources>
