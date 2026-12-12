@@ -459,6 +459,7 @@ class TransferQueue:
         self.duplicates = duplicates
         self.on_change = on_change or (lambda: None)
         self.jobs = []
+        self.batch_from = 0         # index in jobs where the current batch starts
         self.lock = threading.Lock()
         self.wake = threading.Condition(self.lock)
         self.history = self._load_history()
@@ -520,6 +521,10 @@ class TransferQueue:
 
     def _add(self, job):
         with self.lock:
+            # Nothing left from the last batch to wait for: the summary starts a
+            # fresh batch here (finished files are already in the history).
+            if not any(j.state in ("queued", "running", "paused") for j in self.jobs):
+                self.batch_from = len(self.jobs)
             self.jobs.append(job)
             self.wake.notify_all()
         self.on_change()
@@ -569,7 +574,45 @@ class TransferQueue:
         with self.lock:
             self.jobs = [job for job in self.jobs
                          if job.state not in ("done", "cancelled", "failed")]
+            self.batch_from = 0
         self.on_change()
+
+    def pause_all(self):
+        for job in list(self.jobs):
+            if job.state in ("running", "queued"):
+                self.pause(job.id)
+
+    def resume_all(self):
+        for job in list(self.jobs):
+            if job.state in ("paused", "failed"):
+                self.resume(job.id)
+
+    def cancel_all(self):
+        for job in list(self.jobs):
+            if job.state in ("queued", "running", "paused", "failed"):
+                self.cancel(job.id)
+
+    def summary(self):
+        """The current batch at a glance: counts, bytes, speed, what's moving now."""
+        with self.lock:
+            jobs = list(self.jobs[self.batch_from:])
+        s = {"files": len(jobs), "running": 0, "queued": 0, "paused": 0, "done": 0, "failed": 0,
+             "cancelled": 0, "verified": 0, "size": 0, "moved": 0, "speed": 0.0,
+             "downloads": 0, "uploads": 0, "now": [], "failed_jobs": []}
+        for job in jobs:
+            s[job.state] = s.get(job.state, 0) + 1
+            s["downloads" if job.kind == "download" else "uploads"] += 1
+            s["size"] += job.size or 0
+            s["moved"] += (job.size or 0) if job.state == "done" else job.done
+            if job.state == "running":
+                s["speed"] += job.speed
+                s["now"].append(job.name)
+            if job.state == "done" and job.verified:
+                s["verified"] += 1
+            if job.state == "failed":
+                s["failed_jobs"].append(job)
+        s["live"] = s["running"] + s["queued"] + s["paused"] > 0
+        return s
 
     def active(self):
         with self.lock:
@@ -647,12 +690,12 @@ class TransferQueue:
             job.name = os.path.basename(dest)
         if media:
             _prefix, kind, media_id = job.source.split(":", 2)
-            self.client.download("media/file", {"kind": kind, "id": media_id}, dest,
+            self.client.download("media/file", {"kind": kind, "id": media_id, "show": 1}, dest,
                                  job.progress, self._interrupt(job))
             job.verified = os.path.getsize(dest) == job.size if job.size else None
             job.note = "Size checked" if job.verified else ""
         else:
-            self.client.download("files/get", {"path": job.source}, dest, job.progress,
+            self.client.download("files/get", {"path": job.source, "show": 1}, dest, job.progress,
                                  self._interrupt(job))
             phone_hash = phone_hash or self.client.hash(job.source)
             local_hash = sha256_file(dest)

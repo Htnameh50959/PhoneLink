@@ -7,6 +7,7 @@ only ever updates on the GTK thread.
 
 import datetime
 import os
+import time
 import threading
 
 import gi
@@ -78,6 +79,8 @@ class PhoneStorageView(Gtk.Box):
         self.queue = None
         self.loading = False
         self._jobs_signature = None
+        self._link_progress = None      # the receiver's Bluetooth/Wi-Fi transfer (phone-started)
+        self._link_polling = False
         self._keepalive_at = 0
 
         toolbar = Gtk.Box(spacing=6, css_classes=["pl-toolbar"])
@@ -496,13 +499,40 @@ class PhoneStorageView(Gtk.Box):
         self.reload()
 
     # ---------------------------------------------------------------- jobs
+    def _poll_link(self):
+        """What the phone is moving through the receiver (it asked from its Computer files)."""
+        if self._link_polling:
+            return
+        self._link_polling = True
+
+        def work():
+            status = hub.control({"cmd": "status"}, timeout=2)
+            progress = status.get("progress") if status.get("ok") else None
+            GLib.idle_add(done, progress)
+
+        def done(progress):
+            self._link_polling = False
+            self._link_progress = progress if progress and not progress.get("finished") else None
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _tick_jobs(self):
+        self._poll_link()
         queue = self.queue
+        link = self._link_progress
+        link_key = (link.get("done"), link.get("files_done"), link.get("current")) if link else None
         if queue is None:
+            if link_key != self._jobs_signature:
+                self._jobs_signature = link_key
+                while (child := self.jobs_box.get_first_child()) is not None:
+                    self.jobs_box.remove(child)
+                if link:
+                    self.jobs_box.append(self._link_card(link))
             return True
         jobs = list(queue.jobs)
         signature = tuple((j.id, j.state, int(j.fraction() * 100), int(j.speed // 50_000))
-                          for j in jobs) + (len(queue.history),)
+                          for j in jobs) + (len(queue.history), link_key)
         active = [j for j in jobs if j.state in ("queued", "running")]
         if active and GLib.get_monotonic_time() / 1e6 - self._keepalive_at > 30:
             self._keepalive_at = GLib.get_monotonic_time() / 1e6
@@ -522,50 +552,128 @@ class PhoneStorageView(Gtk.Box):
         self._jobs_signature = signature
         while (child := self.jobs_box.get_first_child()) is not None:
             self.jobs_box.remove(child)
-        if not jobs and not queue.history:
+        summary = queue.summary()
+        if link:
+            self.jobs_box.append(self._link_card(link))
+        # One live card for the whole batch, not a row per file.
+        if summary["live"] or summary["failed"]:
+            self.jobs_box.append(self._batch_card(summary))
+            for job in summary["failed_jobs"]:
+                self.jobs_box.append(self._failed_row(job))
+        elif not queue.history and not link:
             self.jobs_box.append(theme.label("No transfers yet. Downloads go to "
                                              f"{hub.RECEIVED_DIR}.", "pl-dim", wrap=True))
-        for job in jobs:
-            self.jobs_box.append(self._job_row(job))
-        finished_ids = {j.id for j in jobs}
-        history = [h for h in queue.history if h.get("id") not in finished_ids][:15]
-        if history:
-            heading = theme.label("HISTORY", "pl-overline")
+        batches = self._history_batches(queue.history)[:8]
+        if batches:
+            heading = theme.label("RECENT", "pl-overline")
             heading.set_margin_top(8)
             self.jobs_box.append(heading)
-            for item in history:
-                arrow = "↓" if item.get("kind") == "download" else "↑"
-                detail = item.get("note") or item.get("error") or item.get("state")
-                self.jobs_box.append(theme.kv(f"{arrow} {item.get('name')}", str(detail)[:40], dim=True))
+            for batch in batches:
+                self.jobs_box.append(self._history_row(batch))
         return True
 
-    def _job_row(self, job):
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, css_classes=["pl-row"])
-        top = Gtk.Box(spacing=6)
-        top.append(Gtk.Image(icon_name="go-down-symbolic" if job.kind == "download" else "go-up-symbolic"))
-        top.append(Gtk.Label(label=job.name, xalign=0, ellipsize=2, hexpand=True))
-        if job.state == "running":
-            top.append(theme.button(icon_name="media-playback-pause-symbolic", css="flat",
-                                    tooltip="Pause", on_click=lambda _b: self.queue.pause(job.id)))
-        if job.state in ("paused", "failed"):
-            top.append(theme.button(icon_name="media-playback-start-symbolic" if job.state == "paused"
-                                    else "view-refresh-symbolic", css="flat",
-                                    tooltip="Resume" if job.state == "paused" else "Retry",
-                                    on_click=lambda _b: self.queue.resume(job.id)))
-        if job.state in ("queued", "running", "paused", "failed"):
-            top.append(theme.button(icon_name="process-stop-symbolic", css="flat", tooltip="Cancel",
-                                    on_click=lambda _b: self.queue.cancel(job.id)))
-        box.append(top)
-        bar = Gtk.ProgressBar(fraction=job.fraction())
-        box.append(bar)
-        if job.state == "running":
-            detail = (f"{hub.human_size(job.done)} of {hub.human_size(job.size)} · "
-                      f"{hub.human_size(job.speed)}/s")
-        elif job.state == "done":
-            detail = job.note or "Done"
-        elif job.state == "failed":
-            detail = job.error
+    def _batch_card(self, s):
+        """'7 selected · 2 transferring · 3 done', one bar, speed, time left, what's moving."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["pl-row"])
+        if s["downloads"] and s["uploads"]:
+            verb = "Transferring"
         else:
-            detail = job.state.capitalize()
+            verb = "Downloading from phone" if s["downloads"] else "Uploading to phone"
+        pct = int(s["moved"] * 100 / s["size"]) if s["size"] else 0
+        top = Gtk.Box(spacing=6)
+        title = Gtk.Label(label=f"{verb} · {pct}%" if s["live"] else "Some files failed",
+                          xalign=0, ellipsize=3, hexpand=True, css_classes=["heading"])
+        top.append(title)
+        if s["running"] or s["queued"]:
+            top.append(theme.button(icon_name="media-playback-pause-symbolic", css="flat",
+                                    tooltip="Pause all", on_click=lambda _b: self.queue.pause_all()))
+        if s["paused"] or s["failed"]:
+            top.append(theme.button(icon_name="media-playback-start-symbolic", css="flat",
+                                    tooltip="Resume / retry all", on_click=lambda _b: self.queue.resume_all()))
+        top.append(theme.button(icon_name="process-stop-symbolic", css="flat", tooltip="Cancel all",
+                                on_click=lambda _b: self.queue.cancel_all()))
+        box.append(top)
+        parts = [f"{s['files']} selected"]
+        for key, word in (("running", "transferring"), ("queued", "waiting"), ("paused", "paused"),
+                          ("done", "done"), ("failed", "failed"), ("cancelled", "cancelled")):
+            if s[key] or key == "done":
+                parts.append(f"{s[key]} {word}")
+        box.append(Gtk.Label(label=" · ".join(parts), xalign=0, wrap=True, css_classes=["accent"]))
+        box.append(Gtk.ProgressBar(fraction=min(1.0, s["moved"] / s["size"]) if s["size"] else 0.0))
+        detail = f"{hub.human_size(s['moved'])} of {hub.human_size(s['size'])}"
+        if s["speed"] > 1:
+            detail += f" · {hub.human_size(s['speed'])}/s"
+            left = (s["size"] - s["moved"]) / s["speed"]
+            detail += f" · about {int(left)} s left" if left < 90 else f" · about {int(left // 60)} min left"
         box.append(Gtk.Label(label=detail, xalign=0, css_classes=["pl-dim"], wrap=True))
+        if s["now"]:
+            now = s["now"][0] + (f" +{len(s['now']) - 1} more" if len(s["now"]) > 1 else "")
+            box.append(Gtk.Label(label=f"Now: {now}", xalign=0, ellipsize=3, css_classes=["pl-dim"]))
+        if s["verified"]:
+            box.append(Gtk.Label(label=f"{s['verified']} of {s['done']} SHA-256 verified", xalign=0,
+                                 css_classes=["pl-dim"]))
         return box
+
+    def _link_card(self, p):
+        """A transfer the phone started: it's downloading from or uploading to this computer."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["pl-row"])
+        phone = p.get("peer") or "Phone"
+        verb = f"{phone} is downloading from this computer" if p.get("direction") == "send" \
+            else f"{phone} is uploading to this computer"
+        total, moved = int(p.get("total") or 0), int(p.get("done") or 0)
+        pct = int(moved * 100 / total) if total else 0
+        box.append(Gtk.Label(label=f"{verb} · {pct}%", xalign=0, wrap=True, css_classes=["heading"]))
+        files, files_done = int(p.get("files") or 0), int(p.get("files_done") or 0)
+        moving = max(0, min(files - files_done, 3))
+        parts = [f"{files} file{'s' if files != 1 else ''}"]
+        if moving:
+            parts.append(f"{moving} transferring")
+        parts.append(f"{files_done} done")
+        box.append(Gtk.Label(label=" · ".join(parts), xalign=0, css_classes=["accent"]))
+        box.append(Gtk.ProgressBar(fraction=min(1.0, moved / total) if total else 0.0))
+        detail = f"{hub.human_size(moved)} of {hub.human_size(total)}"
+        if p.get("speed"):
+            detail += f" · {p['speed']}"
+        if p.get("seconds_left") is not None:
+            secs = int(p["seconds_left"])
+            detail += f" · about {secs} s left" if secs < 90 else f" · about {secs // 60} min left"
+        box.append(Gtk.Label(label=detail, xalign=0, css_classes=["pl-dim"], wrap=True))
+        if p.get("current"):
+            box.append(Gtk.Label(label=f"Now: {p['current']}", xalign=0, ellipsize=3, css_classes=["pl-dim"]))
+        return box
+
+    def _failed_row(self, job):
+        row = Gtk.Box(spacing=6, css_classes=["pl-row"])
+        col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        col.append(Gtk.Label(label=job.name, xalign=0, ellipsize=3))
+        col.append(Gtk.Label(label=job.error or "Failed", xalign=0, ellipsize=3, css_classes=["error"]))
+        row.append(col)
+        row.append(theme.button(icon_name="view-refresh-symbolic", css="flat", tooltip="Retry",
+                                on_click=lambda _b: self.queue.resume(job.id)))
+        return row
+
+    @staticmethod
+    def _history_batches(history):
+        """Group the per-file history into batches: same direction, finished close together."""
+        batches = []
+        for item in history:
+            at = item.get("finished") or 0
+            last = batches[-1] if batches else None
+            if last and last["kind"] == item.get("kind") and abs(last["oldest"] - at) < 120:
+                last["items"].append(item)
+                last["oldest"] = at
+            else:
+                batches.append({"kind": item.get("kind"), "newest": at, "oldest": at, "items": [item]})
+        return batches
+
+    def _history_row(self, batch):
+        items = batch["items"]
+        done = [i for i in items if i.get("state") == "done"]
+        failed = sum(1 for i in items if i.get("state") == "failed")
+        arrow = "↓" if batch["kind"] == "download" else "↑"
+        size = sum(int(i.get("size") or 0) for i in done)
+        what = items[0].get("name") if len(items) == 1 else f"{len(items)} files"
+        when = time.strftime("%H:%M", time.localtime(batch["newest"])) if batch["newest"] else ""
+        detail = " · ".join(p for p in (hub.human_size(size) if done else "",
+                                        f"{failed} failed" if failed else "", when) if p)
+        return theme.kv(f"{arrow} {what}", detail, dim=True)

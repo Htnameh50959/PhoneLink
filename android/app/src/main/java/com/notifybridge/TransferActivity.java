@@ -340,7 +340,9 @@ public class TransferActivity extends Activity {
         } else if (list.isEmpty()) {
             title.setText("Transfers");
         } else {
-            title.setText((sending ? "Sending to " : "Receiving from ") + pc);
+            title.setText(sum.byComputer
+                    ? pc + (sending ? " is downloading from this phone" : " is uploading to this phone")
+                    : (sending ? "Sending to " : "Receiving from ") + pc);
         }
         if (req != null) {
             subtitle.setText("From " + req.from);

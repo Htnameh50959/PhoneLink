@@ -107,6 +107,8 @@ final class FastLink {
         volatile long startedAt, endedAt;
         /** Last time bytes moved (or the file was being checked/saved), for the stall watchdog. */
         volatile long movedAt;
+        /** Started by the computer from its file browser (it downloads or uploads): no notifications. */
+        volatile boolean byComputer;
         volatile State state = State.WAITING;
         volatile String error;
         volatile Uri savedAs;
@@ -134,6 +136,7 @@ final class FastLink {
         int batch, files, queued, active, reconnecting, done, failed, cancelled;
         long bytes, moved;
         boolean outgoing, running, asking;
+        boolean byComputer; // every file was asked for by the computer's file browser
         String current;   // a file moving now (or the last one that did)
         String phase;     // connecting step, before bytes move
 
@@ -144,7 +147,7 @@ final class FastLink {
         /** "5 selected · 2 transferring · 3 done · 1 failed" */
         String counts() {
             StringBuilder b = new StringBuilder();
-            b.append(files).append(outgoing ? " selected" : (files == 1 ? " file" : " files"));
+            b.append(files).append(outgoing && !byComputer ? " selected" : (files == 1 ? " file" : " files"));
             if (active > 0) b.append(" · ").append(active).append(" transferring");
             if (reconnecting > 0) b.append(" · ").append(reconnecting).append(" reconnecting");
             if (queued > 0) b.append(" · ").append(queued).append(" waiting");
@@ -284,14 +287,33 @@ final class FastLink {
             }
         }
         s.outgoing = s.files > 0 && out * 2 >= s.files;
+        boolean all = s.files > 0;
+        for (Transfer t : list) all &= t.byComputer;
+        s.byComputer = all;
         s.running = s.phase != null || s.asking || s.active + s.queued + s.reconnecting > 0;
         return s;
+    }
+
+    private volatile long lastFinishedAt;
+
+    /**
+     * The computer's file browser is downloading (outgoing) or uploading a file:
+     * show it in the app like any transfer, without notifications.
+     */
+    Transfer trackForComputer(String name, String mime, long size, long offset, boolean outgoing) {
+        Transfer t = track(name, mime, size, outgoing);
+        t.byComputer = true;
+        t.done = offset;
+        t.startedAt = SystemClock.elapsedRealtime();
+        t.state = Transfer.State.ACTIVE;
+        return t;
     }
 
     Transfer track(String name, String mime, long size, boolean outgoing) {
         boolean allDone = true;
         for (Transfer t : list) allDone &= t.finished();
-        if (allDone) {
+        // A queue sends one file after another: a short gap between them is the same batch.
+        if (allDone && SystemClock.elapsedRealtime() - lastFinishedAt > 4000) {
             list.clear();
             batch++;
             batchStartedAt = SystemClock.elapsedRealtime();
@@ -421,9 +443,13 @@ final class FastLink {
             t.state = ok ? Transfer.State.DONE : Transfer.State.FAILED;
             if (!ok) t.error = error != null ? error : "transfer failed";
         }
+        lastFinishedAt = SystemClock.elapsedRealtime();
         for (Transfer x : list) if (!x.finished()) return;
         // the whole batch is over
         phase = null;
+        boolean quiet = true;
+        for (Transfer x : list) quiet &= x.byComputer;
+        if (quiet) return; // the computer's own transfer: shown in the app only
         int failed = 0, cancelled = 0;
         long bytes = 0;
         for (Transfer x : list) {

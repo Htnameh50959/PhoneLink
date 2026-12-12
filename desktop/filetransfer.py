@@ -180,7 +180,19 @@ class TransferNode:
     # ----------------------------------------------------------- progress --
     def _begin(self, direction, peer, files, total):
         self.progress = {"direction": direction, "peer": peer, "files": files, "total": total,
-                         "done": 0, "started": time.time(), "finished": False, "failed": False}
+                         "done": 0, "started": time.time(), "finished": False, "failed": False,
+                         "files_done": 0, "current": ""}
+
+    def _current(self, name):
+        p = self.progress
+        if p and not p["finished"]:
+            p["current"] = name
+
+    def _file_done(self):
+        p = self.progress
+        if p:
+            with self.lock:
+                p["files_done"] = p.get("files_done", 0) + 1
 
     def _moved(self, n):
         p = self.progress
@@ -459,6 +471,7 @@ class TransferNode:
                 while chunk := prefix.read(CHUNK):
                     sha.update(chunk)
         started = time.time()
+        self._current(os.path.basename(f["path"]))
         with self.lock:
             self.busy += 1
         ok = False
@@ -503,6 +516,7 @@ class TransferNode:
         secs = max(0.001, time.time() - started)
         self.log(f"Transfer: received {os.path.basename(f['path'])}: {human(size)} "
                  f"in {secs:.1f}s ({size * 8 / secs / 1e6:.0f} Mbit/s)")
+        self._file_done()
         with self.lock:
             f["done"] = True
             finished = all(x["done"] for x in s.files.values())
@@ -615,7 +629,13 @@ class TransferNode:
             self._begin("send", peer.alias, len(tokens), total)
 
             def one(fid):
+                name = send_one(fid)
+                self._file_done()
+                return name
+
+            def send_one(fid):
                 f = files[fid]
+                self._current(f["fileName"])
                 last_error = None
                 for attempt in range(5):
                     if cancelled():

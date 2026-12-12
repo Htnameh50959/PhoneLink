@@ -255,13 +255,9 @@ public final class PcFilesActivity extends Activity {
             MAIN.removeCallbacks(hideBanner);
             liveShown = true;
         } else if (liveShown) {
+            // finished: just go away, no "last transfer" banner
             liveShown = false;
-            banner.setText((sum.failed > 0 ? "Finished with problems · " : "Finished · ") + sum.counts()
-                    + "\nTap for details");
-            banner.setClickable(true);
-            banner.setVisibility(View.VISIBLE);
-            MAIN.removeCallbacks(hideBanner);
-            MAIN.postDelayed(hideBanner, 6000);
+            banner.setVisibility(View.GONE);
         }
     }
 

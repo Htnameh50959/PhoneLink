@@ -561,9 +561,10 @@ public class MainActivity extends Activity {
     private void renderTransfers() {
         View card = findViewById(R.id.transferCard);
         FastLink.Summary sum = FastLink.get(this).summary();
-        boolean recent = sum.files > 0 || sum.asking || sum.phase != null;
-        card.setVisibility(recent ? View.VISIBLE : View.GONE);
-        if (!recent) return;
+        // Only while something is moving (or waiting to be accepted): no "last transfer" card.
+        boolean live = sum.running;
+        card.setVisibility(live ? View.VISIBLE : View.GONE);
+        if (!live) return;
         String pc = Prefs.deviceName(this);
         TextView title = findViewById(R.id.transferTitle);
         TextView counts = findViewById(R.id.transferCounts);
@@ -572,9 +573,9 @@ public class MainActivity extends Activity {
         if (sum.asking) {
             title.setText(pc + " wants to send you files · tap to accept");
         } else if (sum.running) {
-            title.setText((sum.outgoing ? "Sending to " : "Receiving from ") + pc + " · " + sum.percent() + "%");
-        } else {
-            title.setText(sum.failed > 0 ? "Last transfer finished with problems" : "Last transfer finished");
+            title.setText((sum.byComputer
+                    ? pc + (sum.outgoing ? " is downloading from this phone" : " is uploading to this phone")
+                    : (sum.outgoing ? "Sending to " : "Receiving from ") + pc) + " · " + sum.percent() + "%");
         }
         counts.setText(sum.counts());
         bar.setIndeterminate(sum.running && sum.moved == 0);

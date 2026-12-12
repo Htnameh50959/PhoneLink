@@ -11,6 +11,7 @@ import android.graphics.Bitmap;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
+import android.os.SystemClock;
 import android.os.Environment;
 import android.os.StatFs;
 import android.provider.CalendarContract;
@@ -233,8 +234,13 @@ final class PhoneApi {
             return;
         }
         long offset = q.containsKey("offset") ? Long.parseLong(q.get("offset")) : 0;
+        FastLink.Transfer t = shown(q, f.getName(), mime(f.getName()), f.length(), offset, true);
         try (InputStream in = new FileInputStream(f)) {
-            stream(out, in, f.length(), offset, mime(f.getName()));
+            stream(out, in, f.length(), offset, mime(f.getName()), t);
+            end(t, null);
+        } catch (IOException e) {
+            end(t, e);
+            throw e;
         }
     }
 
@@ -290,15 +296,24 @@ final class PhoneApi {
             return;
         }
         long written = 0;
+        FastLink.Transfer t = FastLink.get(ctx).trackForComputer(name, mime(name), size, offset, false);
         try (FileOutputStream o = new FileOutputStream(part, offset > 0)) {
             byte[] buf = new byte[BUF];
             while (length < 0 || written < length) {
+                if (t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled on the phone");
                 int n = in.read(buf, 0, (int) (length < 0 ? buf.length : Math.min(buf.length, length - written)));
                 if (n < 0) break;
                 o.write(buf, 0, n);
                 written += n;
+                t.done = offset + written;
+                t.movedAt = SystemClock.elapsedRealtime();
             }
+        } catch (IOException e) {
+            end(t, e);
+            throw e;
         }
+        if (part.length() >= size) end(t, null);
+        else end(t, new IOException("stopped at " + FastLink.size(part.length()) + ", will resume"));
         JSONObject j = new JSONObject();
         long have = part.length();
         j.put("received", have);
@@ -523,12 +538,18 @@ final class PhoneApi {
             return;
         }
         long offset = q.containsKey("offset") ? Long.parseLong(q.get("offset")) : 0;
+        FastLink.Transfer t = null;
         try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
             if (in == null) {
                 json(out, 404, msg("No such item"));
                 return;
             }
-            stream(out, in, size, offset, type);
+            t = shown(q, name, type, size, offset, true);
+            stream(out, in, size, offset, type, t);
+            end(t, null);
+        } catch (IOException e) {
+            end(t, e);
+            throw e;
         }
     }
 
@@ -538,6 +559,18 @@ final class PhoneApi {
         String name = FileTransfer.safeName(q.getOrDefault("name", "photo.jpg"));
         String type = mime(name);
         boolean video = type.startsWith("video/");
+        FastLink.Transfer t = FastLink.get(ctx).trackForComputer(name, type, Math.max(0, length), 0, false);
+        try {
+            mediaUploadInto(in, out, name, type, video, length, t);
+            end(t, null);
+        } catch (IOException | JSONException | RuntimeException e) {
+            end(t, e instanceof IOException ? (IOException) e : new IOException(e.getMessage()));
+            throw e;
+        }
+    }
+
+    private void mediaUploadInto(InputStream in, OutputStream out, String name, String type, boolean video,
+                                 long length, FastLink.Transfer t) throws IOException, JSONException {
         ContentResolver cr = ctx.getContentResolver();
         ContentValues v = new ContentValues();
         v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
@@ -556,7 +589,7 @@ final class PhoneApi {
             dir.mkdirs();
             File f = unique(dir, name);
             try (FileOutputStream o = new FileOutputStream(f)) {
-                copy(in, o, length);
+                copy(in, o, length, t);
             }
             MediaScannerConnection.scanFile(ctx, new String[]{f.getPath()}, null, null);
             json(out, 200, new JSONObject().put("complete", true).put("name", f.getName()));
@@ -568,7 +601,7 @@ final class PhoneApi {
         }
         try (OutputStream o = cr.openOutputStream(target)) {
             if (o == null) throw new IOException("no output");
-            copy(in, o, length);
+            copy(in, o, length, t);
         }
         v.clear();
         v.put(MediaStore.MediaColumns.IS_PENDING, 0);
@@ -713,8 +746,21 @@ final class PhoneApi {
         return t != null ? t : "application/octet-stream";
     }
 
-    private static void stream(OutputStream out, InputStream in, long size, long offset, String type)
-            throws IOException {
+    /** A transfer for the phone's transfer screen, when the computer asked for it to be shown. */
+    private FastLink.Transfer shown(Map<String, String> q, String name, String mime, long size, long offset,
+                                    boolean outgoing) {
+        if (!"1".equals(q.get("show"))) return null;
+        return FastLink.get(ctx).trackForComputer(name, mime, size, Math.max(0, offset), outgoing);
+    }
+
+    private void end(FastLink.Transfer t, IOException error) {
+        if (t == null || t.finished()) return;
+        if (error == null) t.done = t.size;
+        FastLink.get(ctx).finished(t, error == null, error != null ? "Stopped: " + error.getMessage() : null);
+    }
+
+    private static void stream(OutputStream out, InputStream in, long size, long offset, String type,
+                               FastLink.Transfer t) throws IOException {
         if (offset < 0 || offset > size) offset = 0;
         long skipped = 0;
         while (skipped < offset) {
@@ -725,16 +771,27 @@ final class PhoneApi {
         head(out, 200, type, size - skipped, "X-Size: " + size + "\r\nX-Offset: " + skipped + "\r\n");
         byte[] buf = new byte[BUF];
         long left = size - skipped;
+        if (t != null) t.done = skipped;
         while (left > 0) {
+            if (t != null && t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled on the phone");
             int n = in.read(buf, 0, (int) Math.min(buf.length, left));
             if (n < 0) break;
             out.write(buf, 0, n);
             left -= n;
+            if (t != null) {
+                t.done += n;
+                t.movedAt = SystemClock.elapsedRealtime();
+            }
         }
         out.flush();
+        if (left > 0) throw new IOException("file ended early");
     }
 
     private static void copy(InputStream in, OutputStream out, long length) throws IOException {
+        copy(in, out, length, null);
+    }
+
+    private static void copy(InputStream in, OutputStream out, long length, FastLink.Transfer t) throws IOException {
         byte[] buf = new byte[BUF];
         long done = 0;
         while (length < 0 || done < length) {
@@ -742,6 +799,10 @@ final class PhoneApi {
             if (n < 0) break;
             out.write(buf, 0, n);
             done += n;
+            if (t != null) {
+                t.done = done;
+                t.movedAt = SystemClock.elapsedRealtime();
+            }
         }
     }
 
