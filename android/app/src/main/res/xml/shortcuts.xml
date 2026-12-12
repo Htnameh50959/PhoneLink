@@ -1,14 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Long-press the PhoneLink icon: jump straight to sending or to the transfers. -->
+<!-- Long-press the PhoneLink icon. Launchers show the first four or five, so the
+     most used come first: connect, send, see transfers, the computer's files. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
-        android:shortcutId="send_photos"
+        android:shortcutId="connect"
         android:enabled="true"
-        android:icon="@drawable/sc_photos"
-        android:shortcutShortLabel="@string/sc_send_photos"
-        android:shortcutLongLabel="@string/sc_send_photos_long">
+        android:icon="@drawable/sc_connect"
+        android:shortcutShortLabel="@string/sc_connect"
+        android:shortcutLongLabel="@string/sc_connect">
         <intent
-            android:action="com.notifybridge.shortcut.SEND_PHOTOS"
+            android:action="com.notifybridge.shortcut.CONNECT"
             android:targetPackage="com.notifybridge"
             android:targetClass="com.notifybridge.MainActivity" />
     </shortcut>
@@ -17,7 +18,7 @@
         android:enabled="true"
         android:icon="@drawable/sc_files"
         android:shortcutShortLabel="@string/sc_send_files"
-        android:shortcutLongLabel="@string/sc_send_files_long">
+        android:shortcutLongLabel="@string/sc_send_files">
         <intent
             android:action="com.notifybridge.shortcut.SEND_FILES"
             android:targetPackage="com.notifybridge"
@@ -28,7 +29,7 @@
         android:enabled="true"
         android:icon="@drawable/sc_transfers"
         android:shortcutShortLabel="@string/sc_transfers"
-        android:shortcutLongLabel="@string/sc_transfers_long">
+        android:shortcutLongLabel="@string/sc_transfers">
         <intent
             android:action="com.notifybridge.shortcut.TRANSFERS"
             android:targetPackage="com.notifybridge"
@@ -39,9 +40,42 @@
         android:enabled="true"
         android:icon="@drawable/sc_computer"
         android:shortcutShortLabel="@string/sc_computer_files"
-        android:shortcutLongLabel="@string/sc_computer_files_long">
+        android:shortcutLongLabel="@string/sc_computer_files">
         <intent
             android:action="com.notifybridge.shortcut.COMPUTER_FILES"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="control_computer"
+        android:enabled="true"
+        android:icon="@drawable/sc_control"
+        android:shortcutShortLabel="@string/sc_control_computer"
+        android:shortcutLongLabel="@string/sc_control_computer">
+        <intent
+            android:action="com.notifybridge.shortcut.CONTROL_COMPUTER"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="share_screen"
+        android:enabled="true"
+        android:icon="@drawable/sc_screen"
+        android:shortcutShortLabel="@string/sc_share_screen"
+        android:shortcutLongLabel="@string/sc_share_screen">
+        <intent
+            android:action="com.notifybridge.shortcut.SHARE_SCREEN"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="send_photos"
+        android:enabled="true"
+        android:icon="@drawable/sc_photos"
+        android:shortcutShortLabel="@string/sc_send_photos"
+        android:shortcutLongLabel="@string/sc_send_photos">
+        <intent
+            android:action="com.notifybridge.shortcut.SEND_PHOTOS"
             android:targetPackage="com.notifybridge"
             android:targetClass="com.notifybridge.MainActivity" />
     </shortcut>

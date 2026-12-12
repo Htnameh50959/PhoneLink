@@ -1466,15 +1466,12 @@ final class FastLink {
                 title, text).setOngoing(false).setAutoCancel(true));
     }
 
+    /**
+     * A file arrived. No notification of its own: the one live transfer
+     * notification (progress, then "Done · N files") covers the whole batch, and
+     * the transfer screen opens each file.
+     */
     void received(Transfer t) {
-        if (t.savedAs == null) return;
-        Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(t.savedAs, t.mime)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        int id = notifId++;
-        post(id, builder(android.R.drawable.stat_sys_download_done, "Received from " + Prefs.deviceName(ctx), t.name)
-                .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(ctx, id, view,
-                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)));
     }
 
     // -------------------------------------------------------------- helpers --

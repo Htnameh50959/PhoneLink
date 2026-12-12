@@ -421,6 +421,20 @@ public class MainActivity extends Activity {
                 case "TRANSFERS":
                     startActivity(new Intent(this, TransferActivity.class));
                     break;
+                case "CONNECT":
+                    if (Prefs.deviceAddress(this) == null) {
+                        chooseDevice();
+                    } else {
+                        BluetoothSender.get(this).connectNow();
+                        toast("Connecting to " + Prefs.deviceName(this) + "…");
+                    }
+                    break;
+                case "CONTROL_COMPUTER":
+                    findViewById(R.id.rowRemote).performClick();
+                    break;
+                case "SHARE_SCREEN":
+                    findViewById(R.id.rowMirror).performClick();
+                    break;
                 case "COMPUTER_FILES":
                     if (Prefs.deviceAddress(this) == null) chooseDevice();
                     else startActivity(new Intent(this, PcFilesActivity.class));
