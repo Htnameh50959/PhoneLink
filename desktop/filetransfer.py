@@ -50,6 +50,10 @@ RECEIVE_DIR = os.path.expanduser("~/Downloads/Phone")
 ID_PATH = os.path.expanduser("~/.local/share/phone-notify/identity.json")
 
 
+# How long a send keeps retrying with nothing moving before it gives up.
+RESUME_WINDOW_S = 120
+
+
 def safe_name(name):
     name = os.path.basename((name or "").replace("\\", "/")).strip().replace("\x00", "")
     name = re.sub(r'[/\\:*?"<>|\r\n]+', "_", name)
@@ -74,6 +78,42 @@ def unique_path(folder, name):
         path = os.path.join(folder, f"{base} ({n}){ext}")
         n += 1
     return path
+
+
+def _part_meta(part):
+    try:
+        with open(part + ".json", encoding="utf-8") as handle:
+            meta = json.load(handle)
+        return meta if isinstance(meta, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _drop_part(path):
+    for p in (path + ".part", path + ".part.json"):
+        try:
+            os.unlink(p)
+        except OSError:
+            pass
+
+
+def resumable_path(folder, name, size, sha, sender):
+    """The path of an unfinished earlier attempt at this same file (connection
+    lost), so a resend continues where it stopped; None if there isn't one."""
+    base, ext = os.path.splitext(name)
+    for n in range(50):
+        path = os.path.join(folder, name if n == 0 else f"{base} ({n}){ext}")
+        part = path + ".part"
+        if not os.path.exists(part):
+            if not os.path.exists(path):
+                return None
+            continue
+        meta = _part_meta(part)
+        if (meta and not os.path.exists(path) and int(meta.get("size") or -1) == int(size)
+                and (meta.get("sha256") or "") == (sha or "") and meta.get("from") == sender
+                and os.path.getsize(part) <= int(size)):
+            return path
+    return None
 
 
 def human(n):
@@ -181,7 +221,14 @@ class TransferNode:
     def _begin(self, direction, peer, files, total):
         self.progress = {"direction": direction, "peer": peer, "files": files, "total": total,
                          "done": 0, "started": time.time(), "finished": False, "failed": False,
-                         "files_done": 0, "current": ""}
+                         "files_done": 0, "active": 0, "current": ""}
+
+    def _active(self, delta):
+        """How many files are moving right now (both directions), for the live cards."""
+        p = self.progress
+        if p:
+            with self.lock:
+                p["active"] = max(0, p.get("active", 0) + delta)
 
     def _current(self, name):
         p = self.progress
@@ -395,8 +442,12 @@ class TransferNode:
         self.on_activity()  # keep Wi-Fi Direct up while the Accept prompt waits
         with self.lock:
             s = self.session
-            if s and not s.cancelled and time.time() - s.last < 60:
+            same_sender = s and (s.info or {}).get("fingerprint") == info.get("fingerprint")
+            if s and not s.cancelled and time.time() - s.last < 60 and not same_sender:
                 return self._reply(h, 409, {"message": "Blocked by another session"})
+            if s and same_sender:
+                s.cancelled = True   # the phone came back after a drop: its parts are kept
+                self.session = None
         sender = info.get("alias") or ip
         total = sum(int(f.get("size") or 0) for f in files.values())
         if not self.is_partner(info.get("fingerprint")):
@@ -413,10 +464,22 @@ class TransferNode:
         os.makedirs(folder, exist_ok=True)
         accepted = {}
         with self.lock:
+            sender = info.get("fingerprint") or ip
             for fid, f in files.items():
                 name = safe_name(f.get("fileName"))
-                path = unique_path(folder, name)
-                open(path + ".part", "wb").close()  # claim the name for parallel uploads
+                sha = f.get("sha256") if isinstance(f.get("sha256"), str) else None
+                path = resumable_path(folder, name, int(f.get("size") or 0), sha, sender)
+                if path:
+                    self.log(f"Transfer: resuming {os.path.basename(path)} at "
+                             f"{human(os.path.getsize(path + '.part'))}")
+                else:
+                    path = unique_path(folder, name)
+                    open(path + ".part", "wb").close()  # claim the name for parallel uploads
+                try:
+                    with open(path + ".part.json", "w", encoding="utf-8") as meta:
+                        json.dump({"size": int(f.get("size") or 0), "sha256": sha or "", "from": sender}, meta)
+                except OSError:
+                    pass
                 accepted[str(fid)] = {**f, "token": secrets.token_hex(16), "path": path, "done": False}
             sid = secrets.token_hex(12)
             self.session = Session(sid, ip, accepted, info)
@@ -474,6 +537,7 @@ class TransferNode:
         self._current(os.path.basename(f["path"]))
         with self.lock:
             self.busy += 1
+        self._active(1)
         ok = False
         try:
             with open(part, "ab" if offset else "wb") as out:
@@ -499,9 +563,14 @@ class TransferNode:
                 self.log(f"Transfer: {os.path.basename(f['path'])} arrived damaged (checksum mismatch), discarded")
                 return self._reply(h, 422, {"message": "Checksum mismatch"})
             os.replace(part, f["path"])
+            try:
+                os.unlink(part + ".json")
+            except OSError:
+                pass
             ok = True
             self._reply(h, 200)
         finally:
+            self._active(-1)
             with self.lock:
                 self.busy -= 1
             if not ok and (s.cancelled or not os.path.exists(part)
@@ -538,11 +607,7 @@ class TransferNode:
                 self.session = None
                 for f in s.files.values():
                     if not f["done"]:
-                        for p in (f["path"] + ".part",):
-                            try:
-                                os.unlink(p)
-                            except OSError:
-                                pass
+                        _drop_part(f["path"])
         self._drain(h)
         self._reply(h, 200)
 
@@ -573,12 +638,7 @@ class TransferNode:
             for f in session.files.values():
                 if f["done"]:
                     continue
-                try:
-                    os.unlink(f["path"] + ".part")
-                except FileNotFoundError:
-                    pass
-                except OSError as error:
-                    self.log(f"Couldn't remove cancelled partial file: {error}")
+                _drop_part(f["path"])
             return True
 
     # ------------------------------------------------------------- client --
@@ -629,7 +689,11 @@ class TransferNode:
             self._begin("send", peer.alias, len(tokens), total)
 
             def one(fid):
-                name = send_one(fid)
+                self._active(1)
+                try:
+                    name = send_one(fid)
+                finally:
+                    self._active(-1)
                 self._file_done()
                 return name
 
@@ -637,7 +701,13 @@ class TransferNode:
                 f = files[fid]
                 self._current(f["fileName"])
                 last_error = None
-                for attempt in range(5):
+                moved_at = [time.time()]
+                attempt = 0
+                # Keep trying while the phone comes back (Wi-Fi Direct hiccup, phone
+                # asleep): each try resumes at the phone's offset. Give up only after
+                # RESUME_WINDOW_S with nothing moving.
+                while time.time() - moved_at[0] < RESUME_WINDOW_S:
+                    attempt += 1
                     if cancelled():
                         raise OSError("cancelled")
                     try:
@@ -667,6 +737,7 @@ class TransferNode:
                                         break
                                     c.send(chunk)
                                     self._moved(len(chunk))
+                                    moved_at[0] = time.time()
                                     self.on_activity()
                             r = c.getresponse()
                             raw = r.read()
@@ -679,8 +750,9 @@ class TransferNode:
                             c.close()
                     except (OSError, http.client.HTTPException, ValueError) as error:
                         last_error = error
-                        if attempt < 4:
-                            time.sleep(min(2 ** attempt, 8))
+                        if cancelled() or "403" in str(error):
+                            break
+                        time.sleep(min(2 ** min(attempt, 3), 8))
                 raise OSError(f"couldn't resume {f['fileName']}: {last_error}")
 
             sent, errors = [], []
@@ -692,10 +764,13 @@ class TransferNode:
                         errors.append(f"{files[fid]['fileName']}: {e}")
             self._end(failed=bool(errors))
             if errors:
-                try:
-                    self._request(peer, "POST", "/cancel", query={"sessionId": sid}, timeout=5)
-                except (OSError, http.client.HTTPException, ValueError):
-                    pass
+                if cancelled():
+                    # only a real cancel throws the phone's partial files away; after a
+                    # lost connection they stay, so sending again picks up from there
+                    try:
+                        self._request(peer, "POST", "/cancel", query={"sessionId": sid}, timeout=5)
+                    except (OSError, http.client.HTTPException, ValueError):
+                        pass
                 raise OSError("; ".join(errors[:3]))
             secs = max(0.001, time.time() - started)
             self.log(f"Transfer: sent {len(sent)} file(s), {human(total)} to {peer.alias} "

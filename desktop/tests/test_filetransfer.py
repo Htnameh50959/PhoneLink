@@ -100,3 +100,16 @@ def test_upload_offset_only_exposes_valid_partner_session(tmp_path):
         "sessionId": "sid", "fileId": "fid", "token": "token"
     })
     assert denied.code == 403
+
+
+def test_resumable_path_reuses_matching_partial(tmp_path):
+    import json as _json
+    from filetransfer import resumable_path
+    part = tmp_path / "video.mp4.part"
+    part.write_bytes(b"x" * 10)
+    (tmp_path / "video.mp4.part.json").write_text(_json.dumps({"size": 100, "sha256": "ab", "from": "fp"}))
+    assert resumable_path(str(tmp_path), "video.mp4", 100, "ab", "fp") == str(tmp_path / "video.mp4")
+    # a different file (size, hash or sender) never continues someone else's partial
+    assert resumable_path(str(tmp_path), "video.mp4", 101, "ab", "fp") is None
+    assert resumable_path(str(tmp_path), "video.mp4", 100, "cd", "fp") is None
+    assert resumable_path(str(tmp_path), "video.mp4", 100, "ab", "other") is None

@@ -15,6 +15,8 @@ public class AnswerReceiver extends BroadcastReceiver {
         String action = intent.getAction();
         if (FastLink.ACTION_KEEP_CONNECTION.equals(action)) {
             FastLink.get(context).restoreConnectedNotification();
+        } else if (FastLink.ACTION_CANCEL_TRANSFERS.equals(action)) {
+            FastLink.get(context).cancelAll();
         } else if (FastLink.ACTION_DISCONNECT.equals(action)) {
             FastLink.get(context).disconnectFromNotification();
         } else {

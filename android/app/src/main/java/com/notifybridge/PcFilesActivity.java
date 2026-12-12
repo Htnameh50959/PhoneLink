@@ -242,7 +242,7 @@ public final class PcFilesActivity extends Activity {
     private void renderTransferBanner() {
         if (banner == null) return;
         FastLink.Summary sum = FastLink.get(this).summary();
-        if (sum.running && (sum.files > 0 || sum.phase != null)) {
+        if ((sum.running || sum.settling) && (sum.files > 0 || sum.phase != null)) {
             String head = sum.asking ? Prefs.deviceName(this) + " wants to send files · tap to accept"
                     : (sum.outgoing ? "Uploading " : "Downloading ") + sum.percent() + "% · "
                     + FastLink.size(sum.moved) + " of " + FastLink.size(sum.bytes);

@@ -186,6 +186,7 @@ public class MainActivity extends Activity {
         stepComputer = new Step(3, "Your computer", v -> chooseDevice());
         stepWifi = new Step(4, "Fast transfers", v -> requestWifiPermission());
         FileTransfer.get(this).start();
+        BluetoothWatcher.register(this);
 
         findViewById(R.id.btnTest).setOnClickListener(v -> sendTest());
         findViewById(R.id.btnSendPhotos).setOnClickListener(v -> pickToSend(true));
@@ -562,7 +563,7 @@ public class MainActivity extends Activity {
         View card = findViewById(R.id.transferCard);
         FastLink.Summary sum = FastLink.get(this).summary();
         // Only while something is moving (or waiting to be accepted): no "last transfer" card.
-        boolean live = sum.running;
+        boolean live = sum.running || sum.settling;
         card.setVisibility(live ? View.VISIBLE : View.GONE);
         if (!live) return;
         String pc = Prefs.deviceName(this);

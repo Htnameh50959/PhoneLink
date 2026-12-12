@@ -113,6 +113,8 @@ final class FileTransfer {
         final String id, ip;
         final Map<String, In> files = new HashMap<>();
         volatile boolean cancelled;
+        /** Ended by a lost connection or a newer attempt: its partial files must stay. */
+        volatile boolean keepParts;
         volatile long last = SystemClock.elapsedRealtime();
 
         Session(String id, String ip) {
@@ -183,6 +185,7 @@ final class FileTransfer {
 
     synchronized void start() {
         if (server != null && !server.isClosed()) return;
+        pool.execute(this::cleanOldParts);
         for (int p = PORT; p <= PORT + 2; p++) {
             try {
                 ServerSocket s = new ServerSocket();
@@ -286,13 +289,23 @@ final class FileTransfer {
         if (old != null) {
             for (In pending : old.files.values()) oldBusy |= !pending.done;
         }
-        if (old != null && !old.cancelled && oldBusy
-                && SystemClock.elapsedRealtime() - old.last < 90_000) {
-            reply(out, 409, msg("Busy with another transfer"));
-            return;
+        if (old != null && !old.cancelled && oldBusy) {
+            // Only the paired computer gets here: it came back after a lost
+            // connection. Drop the old session but keep its partial files, so the
+            // same files continue where they stopped.
+            old.keepParts = true;
+            old.cancelled = true;
+            for (In pending : old.files.values()) {
+                if (!pending.transfer.finished()) {
+                    pending.transfer.state = FastLink.Transfer.State.CANCELED;
+                    pending.transfer.error = "Continued in a new attempt";
+                    pending.transfer.endedAt = SystemClock.elapsedRealtime();
+                }
+            }
         }
         seenPc(ip, info.optInt("port", PORT));
         Session s = new Session(randomHex(12), ip);
+        java.util.Set<String> usedKeys = new java.util.HashSet<>();
         JSONObject tokens = new JSONObject();
         for (Iterator<String> it = files.keys(); it.hasNext(); ) {
             String id = it.next();
@@ -312,8 +325,16 @@ final class FileTransfer {
             inFile.transfer = FastLink.get(ctx).track(name, mime, f.optLong("size"), false);
             File dir = new File(ctx.getCacheDir(), "phonelink-transfers");
             if (!dir.exists() && !dir.mkdirs()) throw new IOException("Couldn't create transfer cache");
-            inFile.partial = new File(dir, s.id + "-" + id + ".part");
-            try (OutputStream ignored = new java.io.FileOutputStream(inFile.partial, false)) {
+            // Named after the file itself (not this session): a resend after a lost
+            // connection finds what already arrived and continues from there.
+            String key = partKey(name, inFile.size, inFile.sha256);
+            if (!usedKeys.add(key)) key += "-" + id;   // the same file twice in one batch
+            inFile.partial = new File(dir, key + ".part");
+            if (!inFile.partial.isFile() || inFile.partial.length() > inFile.size) {
+                try (OutputStream ignored = new java.io.FileOutputStream(inFile.partial, false)) {
+                }
+            } else if (inFile.partial.length() > 0) {
+                inFile.transfer.done = inFile.partial.length();
             }
             s.files.put(id, inFile);
             tokens.put(id, inFile.token);
@@ -385,6 +406,9 @@ final class FileTransfer {
                 }
             }
         } catch (IOException e) {
+            if (s.keepParts) {
+                throw e; // a newer attempt carries on with this partial file
+            }
             if (s.cancelled || t.state == FastLink.Transfer.State.CANCELED) {
                 f.partial.delete();
                 f.done = true;
@@ -485,6 +509,36 @@ final class FileTransfer {
         for (In f : s.files.values()) {
             f.partial.delete();
             if (!f.transfer.finished()) FastLink.get(ctx).finished(f.transfer, false, "cancelled by the computer");
+        }
+    }
+
+    /** Partial-file name for one file: the same file from the same computer gets the same name. */
+    private String partKey(String name, long size, String sha) {
+        String id = Prefs.pcFingerprint(ctx) + "|" + name + "|" + size + "|" + (sha != null ? sha : "");
+        MessageDigest d = newSha256();
+        if (d == null) return safeName(name) + "-" + size;
+        return hex(d.digest(id.getBytes(StandardCharsets.UTF_8))).substring(0, 32);
+    }
+
+    /** Lost connection: forget the session, keep its partial files for a resend. */
+    void dropIncomingKeepParts() {
+        Session s = session;
+        if (s != null) {
+            s.keepParts = true;
+            s.cancelled = true;
+            session = null;
+        }
+    }
+
+    /** Partial files nobody came back for in a day. */
+    private void cleanOldParts() {
+        File dir = new File(ctx.getCacheDir(), "phonelink-transfers");
+        File[] parts = dir.listFiles();
+        if (parts == null) return;
+        long old = System.currentTimeMillis() - 24 * 3600_000L;
+        for (File f : parts) {
+            if (f.lastModified() < old) //noinspection ResultOfMethodCallIgnored
+                f.delete();
         }
     }
 
@@ -633,9 +687,11 @@ final class FileTransfer {
                 }
             }
             workers.shutdown();
-            boolean anyFailed = false;
-            for (FastLink.OutFile f : files) anyFailed |= f.transfer.state != FastLink.Transfer.State.DONE;
-            if (anyFailed) {
+            boolean userCancelled = false;
+            for (FastLink.OutFile f : files) userCancelled |= f.transfer.state == FastLink.Transfer.State.CANCELED;
+            // After a lost connection the computer keeps what arrived, so sending the
+            // same files again continues; only a real cancel throws it away.
+            if (userCancelled) {
                 try {
                     post(pc, "/cancel", null, "sessionId=" + sid, 3000);
                 } catch (IOException ignored) {

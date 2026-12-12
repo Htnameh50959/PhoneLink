@@ -297,6 +297,7 @@ final class PhoneApi {
         }
         long written = 0;
         FastLink.Transfer t = FastLink.get(ctx).trackForComputer(name, mime(name), size, offset, false);
+        batch(q);
         try (FileOutputStream o = new FileOutputStream(part, offset > 0)) {
             byte[] buf = new byte[BUF];
             while (length < 0 || written < length) {
@@ -750,7 +751,19 @@ final class PhoneApi {
     private FastLink.Transfer shown(Map<String, String> q, String name, String mime, long size, long offset,
                                     boolean outgoing) {
         if (!"1".equals(q.get("show"))) return null;
-        return FastLink.get(ctx).trackForComputer(name, mime, size, Math.max(0, offset), outgoing);
+        FastLink.Transfer t = FastLink.get(ctx).trackForComputer(name, mime, size, Math.max(0, offset), outgoing);
+        batch(q);
+        return t;
+    }
+
+    /** The computer's queue says how big the whole batch is (files and bytes). */
+    private void batch(Map<String, String> q) {
+        try {
+            FastLink.get(ctx).computerBatch(q.get("batch"),
+                    Integer.parseInt(q.getOrDefault("total", "0")),
+                    Long.parseLong(q.getOrDefault("total_bytes", "0")));
+        } catch (NumberFormatException ignored) {
+        }
     }
 
     private void end(FastLink.Transfer t, IOException error) {

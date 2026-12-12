@@ -10,6 +10,8 @@ public final class PhoneLinkBootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())
                 && Prefs.deviceAddress(context) != null) {
             NotificationForwarder.requestRebind(context);
+            BluetoothWatcher.register(context);
+            BluetoothSender.get(context).autoConnect();
         }
     }
 }

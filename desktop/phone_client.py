@@ -336,13 +336,13 @@ class PhoneClient:
         return done
 
     def upload(self, local, phone_dir, name=None, conflict="rename", progress=None,
-               interrupt=None, offset=0):
+               interrupt=None, offset=0, batch=None):
         """Stream a file into a phone folder, resuming at ``offset``.
         Returns the phone's reply ({"complete", "name", …})."""
         size = os.path.getsize(local)
         name = name or os.path.basename(local)
         params = {"dir": phone_dir, "name": name, "size": size, "offset": offset,
-                  "conflict": conflict}
+                  "conflict": conflict, **(batch or {})}
 
         def blocks():
             with open(local, "rb") as handle:
@@ -370,7 +370,7 @@ class PhoneClient:
             response.connection_ref.close()
         if response.status == 409 and "offset" in data:
             return self.upload(local, phone_dir, name, conflict, progress, interrupt,
-                               int(data["offset"]))
+                               int(data["offset"]), batch)
         if response.status >= 400:
             raise PhoneError(data.get("message") or f"The phone answered {response.status}",
                              response.status, data.get("permission"))
@@ -407,6 +407,10 @@ def _read_json(response):
 
 
 # ======================================================================= queue
+# Times a download/upload retries by itself after a lost connection.
+AUTO_RETRIES = 8
+
+
 class Job:
     FIELDS = ("id", "kind", "source", "target", "name", "size", "done", "state", "error",
               "verified", "note", "started", "finished")
@@ -592,6 +596,14 @@ class TransferQueue:
             if job.state in ("queued", "running", "paused", "failed"):
                 self.cancel(job.id)
 
+    def _batch_info(self):
+        """Told to the phone with each file, so its screen counts the same batch as ours."""
+        with self.lock:
+            batch = self.jobs[self.batch_from:]
+            key = f"{id(self) & 0xffffff:x}-{self.batch_from}"
+        size = sum(int(j.size or 0) for j in batch)
+        return {"show": 1, "batch": key, "total": max(1, len(batch)), "total_bytes": size}
+
     def summary(self):
         """The current batch at a glance: counts, bytes, speed, what's moving now."""
         with self.lock:
@@ -662,7 +674,22 @@ class TransferQueue:
                     job.state = "paused"
             except (PhoneError, OSError) as error:
                 job.error = str(error)
-                self._finish(job, "failed")
+                status = getattr(error, "status", None)
+                transient = status is None or status >= 500
+                job.retries = getattr(job, "retries", 0) + 1
+                if transient and job.retries <= AUTO_RETRIES and job.flag is None:
+                    # Connection lost (phone asleep, Bluetooth/Wi-Fi reconnecting): try
+                    # again by itself; the partial file makes it continue, not restart.
+                    job.note = f"Reconnecting… (try {job.retries} of {AUTO_RETRIES})"
+                    job.state = "paused"
+                    self.on_change()
+                    time.sleep(min(2 ** job.retries, 30))
+                    with self.lock:
+                        if job.state == "paused" and job.flag is None:
+                            job.state = "queued"
+                            self.wake.notify_all()
+                else:
+                    self._finish(job, "failed")
             job.flag = None
             self.on_change()
 
@@ -690,12 +717,12 @@ class TransferQueue:
             job.name = os.path.basename(dest)
         if media:
             _prefix, kind, media_id = job.source.split(":", 2)
-            self.client.download("media/file", {"kind": kind, "id": media_id, "show": 1}, dest,
+            self.client.download("media/file", {"kind": kind, "id": media_id, **self._batch_info()}, dest,
                                  job.progress, self._interrupt(job))
             job.verified = os.path.getsize(dest) == job.size if job.size else None
             job.note = "Size checked" if job.verified else ""
         else:
-            self.client.download("files/get", {"path": job.source, "show": 1}, dest, job.progress,
+            self.client.download("files/get", {"path": job.source, **self._batch_info()}, dest, job.progress,
                                  self._interrupt(job))
             phone_hash = phone_hash or self.client.hash(job.source)
             local_hash = sha256_file(dest)
@@ -710,7 +737,8 @@ class TransferQueue:
     def _upload(self, job):
         reply = self.client.upload(job.source, job.target, job.name, self.duplicates,
                                    job.progress, self._interrupt(job), offset=job.done if
-                                   job.state == "running" and job.done else 0)
+                                   job.state == "running" and job.done else 0,
+                                   batch=self._batch_info())
         if reply.get("skipped"):
             job.done, job.note = job.size, "Skipped: already on the phone"
             self._finish(job, "done")

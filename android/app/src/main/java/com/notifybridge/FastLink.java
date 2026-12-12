@@ -73,6 +73,7 @@ final class FastLink {
     static final String ACTION_KEEP_CONNECTION = "com.notifybridge.KEEP_CONNECTION";
     static final String ACTION_SEND_FILE = "com.notifybridge.SEND_FILE";
     static final String ACTION_DISCONNECT = "com.notifybridge.DISCONNECT";
+    static final String ACTION_CANCEL_TRANSFERS = "com.notifybridge.CANCEL_TRANSFERS";
     private static final long ANSWER_WAIT_S = 60;
     private static final int PROGRESS_ID = 4000;
     // The computer may try two bands, each a scan plus a join.
@@ -137,6 +138,7 @@ final class FastLink {
         long bytes, moved;
         boolean outgoing, running, asking;
         boolean byComputer; // every file was asked for by the computer's file browser
+        boolean settling;   // finished a moment ago; the next file of a queue may still come
         String current;   // a file moving now (or the last one that did)
         String phase;     // connecting step, before bytes move
 
@@ -290,16 +292,43 @@ final class FastLink {
         boolean all = s.files > 0;
         for (Transfer t : list) all &= t.byComputer;
         s.byComputer = all;
-        s.running = s.phase != null || s.asking || s.active + s.queued + s.reconnecting > 0;
+        long sinceFinish = SystemClock.elapsedRealtime() - lastFinishedAt;
+        boolean moving = s.active + s.queued + s.reconnecting > 0;
+        // Files the computer has queued but not started yet. Only while its queue is
+        // clearly still going, so a cancelled queue can't leave us "running" forever.
+        if (all && (moving || sinceFinish < SETTLE_MS)) {
+            if (compFiles > s.files) {
+                s.queued += compFiles - s.files;
+                s.files = compFiles;
+            }
+            if (compBytes > s.bytes) s.bytes = compBytes;
+        }
+        s.running = s.phase != null || s.asking || moving;
+        // just finished, and a queued next file may follow: keep cards steady
+        s.settling = !s.running && s.files > 0 && lastFinishedAt > 0 && sinceFinish < SETTLE_MS;
         return s;
     }
 
     private volatile long lastFinishedAt;
 
-    /**
-     * The computer's file browser is downloading (outgoing) or uploading a file:
-     * show it in the app like any transfer, without notifications.
-     */
+    // What the computer's queue said about the whole batch (files and bytes), so
+    // our count and percentage cover all of it, not just the files started so far.
+    private volatile String compBatch;
+    private volatile int compFiles;
+    private volatile long compBytes;
+
+    void computerBatch(String key, int files, long bytes) {
+        if (key == null || files <= 0) return;
+        if (!key.equals(compBatch)) {
+            compBatch = key;
+            compFiles = 0;
+            compBytes = 0;
+        }
+        compFiles = Math.max(compFiles, files);
+        compBytes = Math.max(compBytes, bytes);
+    }
+
+    /** The computer's file browser is downloading (outgoing) or uploading a file: show it like any transfer. */
     Transfer trackForComputer(String name, String mime, long size, long offset, boolean outgoing) {
         Transfer t = track(name, mime, size, outgoing);
         t.byComputer = true;
@@ -313,8 +342,11 @@ final class FastLink {
         boolean allDone = true;
         for (Transfer t : list) allDone &= t.finished();
         // A queue sends one file after another: a short gap between them is the same batch.
-        if (allDone && SystemClock.elapsedRealtime() - lastFinishedAt > 4000) {
+        if (allDone && SystemClock.elapsedRealtime() - lastFinishedAt > SETTLE_MS) {
             list.clear();
+            compBatch = null;
+            compFiles = 0;
+            compBytes = 0;
             batch++;
             batchStartedAt = SystemClock.elapsedRealtime();
         }
@@ -385,7 +417,8 @@ final class FastLink {
 
     private void watchLoop() {
         while (true) {
-            SystemClock.sleep(3000);
+            SystemClock.sleep(1000);
+            notifyLive();
             long now = SystemClock.elapsedRealtime();
             long lastIn = incomingAcceptedAt;
             boolean unfinishedIn = false;
@@ -395,8 +428,9 @@ final class FastLink {
                 lastIn = Math.max(lastIn, t.movedAt);
             }
             if (unfinishedIn && request == null && lastIn > 0 && now - lastIn > STALL_MS) {
-                String why = "Connection lost. Send it again from " + Prefs.deviceName(ctx);
-                FileTransfer.get(ctx).cancelIncomingLocally();
+                String why = "Connection lost · send again from " + Prefs.deviceName(ctx)
+                        + " to continue where it stopped";
+                FileTransfer.get(ctx).dropIncomingKeepParts();
                 for (Transfer t : list) {
                     if (!t.outgoing && !t.finished()) finished(t, false, why);
                 }
@@ -416,24 +450,68 @@ final class FastLink {
     void incomingStarted() {
         incomingAcceptedAt = SystemClock.elapsedRealtime();
         phase = null;
-        progress("Receiving from " + Prefs.deviceName(ctx), "Starting…", 0, true);
+        notifyLive();
     }
 
     void moved(int n) {
         long now = SystemClock.elapsedRealtime();
-        if (now - lastUi < 500) return;
+        if (now - lastUi < 1000) return;
         lastUi = now;
-        long total = 0, done = 0;
-        boolean out = false;
-        for (Transfer t : list) {
-            total += t.size;
-            done += t.state == Transfer.State.DONE ? t.size : t.done;
-            out |= t.outgoing;
+        notifyLive();
+    }
+
+    // ------------------------------------------------- live notification --
+
+    private long speedBytes = -1, speedAt;
+    private double speedBps;
+
+    /** Bytes per second over the last samples (0 until something moves). */
+    double speed() {
+        return speedBps;
+    }
+
+    /**
+     * The one transfer notification, kept in step with the app: what's moving,
+     * how many are selected / transferring / done, the current file and the speed.
+     */
+    synchronized void notifyLive() {
+        Summary s = summary();
+        if (!s.running || s.asking) return;
+        long now = SystemClock.elapsedRealtime();
+        if (speedBytes >= 0 && now - speedAt >= 700 && s.moved >= speedBytes) {
+            double inst = (s.moved - speedBytes) * 1000.0 / (now - speedAt);
+            speedBps = speedBps == 0 ? inst : speedBps * 0.6 + inst * 0.4;
         }
-        double secs = Math.max(0.001, (now - batchStartedAt) / 1000.0);
-        progress((out ? "Sending to " : "Receiving from ") + Prefs.deviceName(ctx),
-                size(done) + " of " + size(total) + " · " + String.format(Locale.US, "%.0f Mbit/s", done * 8 / secs / 1e6),
-                (int) (done * 100 / Math.max(1, total)), false);
+        if (speedBytes < 0 || now - speedAt >= 700) {
+            speedBytes = s.moved;
+            speedAt = now;
+        }
+        String pc = Prefs.deviceName(ctx);
+        String title = (s.byComputer
+                ? pc + (s.outgoing ? " is downloading from this phone" : " is uploading to this phone")
+                : (s.outgoing ? "Sending to " : "Receiving from ") + pc) + " · " + s.percent() + "%";
+        StringBuilder more = new StringBuilder(s.counts());
+        more.append("\n").append(size(s.moved)).append(" of ").append(size(s.bytes));
+        if (s.phase != null) {
+            more.append(" · ").append(s.phase);
+        } else if (speedBps > 1) {
+            more.append(" · ").append(String.format(Locale.US, speedBps >= 10 * 1048576 ? "%.0f MB/s" : "%.1f MB/s",
+                    speedBps / 1048576.0));
+            long left = (long) ((s.bytes - s.moved) / speedBps);
+            more.append(left < 1 ? " · almost done" : " · " + (left < 60 ? left + " s" : (left / 60) + " min") + " left");
+        }
+        if (s.current != null && s.phase == null) {
+            more.append("\n").append(s.reconnecting > 0 && s.active == 0 ? "Reconnecting · " : "Now: ").append(s.current);
+        }
+        Notification.Builder b = builder(s.outgoing ? android.R.drawable.stat_sys_upload : android.R.drawable.stat_sys_download,
+                title, s.counts())
+                .setStyle(new Notification.BigTextStyle().bigText(more.toString()))
+                .setOngoing(true)
+                .setProgress(100, s.percent(), s.phase != null && s.moved == 0)
+                .addAction(new Notification.Action.Builder(null, "Cancel",
+                        PendingIntent.getBroadcast(ctx, 77, new Intent(ctx, AnswerReceiver.class)
+                                .setAction(ACTION_CANCEL_TRANSFERS), PendingIntent.FLAG_IMMUTABLE)).build());
+        post(PROGRESS_ID, b);
     }
 
     void finished(Transfer t, boolean ok, String error) {
@@ -445,11 +523,28 @@ final class FastLink {
         }
         lastFinishedAt = SystemClock.elapsedRealtime();
         for (Transfer x : list) if (!x.finished()) return;
-        // the whole batch is over
         phase = null;
-        boolean quiet = true;
-        for (Transfer x : list) quiet &= x.byComputer;
-        if (quiet) return; // the computer's own transfer: shown in the app only
+        // A queue (the computer's downloads) starts the next file a moment later:
+        // wait before calling the batch done, so the notification doesn't flip
+        // between "Done" and progress.
+        final int b = batch;
+        final int n = list.size();
+        final Transfer last = t;
+        main.postDelayed(() -> {
+            if (batch != b || list.size() != n) return;
+            for (Transfer x : list) if (!x.finished()) return;
+            batchOver(last);
+        }, SETTLE_MS);
+    }
+
+    /** How long a finished batch waits for a follow-up file before it's "done". */
+    static final long SETTLE_MS = 4500;
+
+    private void batchOver(Transfer t) {
+        speedBytes = -1;
+        speedBps = 0;
+        boolean byComputer = true;
+        for (Transfer x : list) byComputer &= x.byComputer;
         int failed = 0, cancelled = 0;
         long bytes = 0;
         for (Transfer x : list) {
@@ -461,10 +556,12 @@ final class FastLink {
             cancelNotification();
         } else if (failed > 0) {
             done(failed + " of " + list.size() + " file" + (list.size() == 1 ? "" : "s") + " failed",
-                    t.error != null ? t.error : "", false);
+                    (list.size() - failed - cancelled) + " done · " + (t.error != null ? t.error : ""), false);
         } else {
-            done("Done · " + Prefs.deviceName(ctx), list.size() + " file" + (list.size() == 1 ? "" : "s")
-                    + " · " + size(bytes), true);
+            String files = list.size() + " file" + (list.size() == 1 ? "" : "s") + " · " + size(bytes);
+            done(byComputer ? Prefs.deviceName(ctx) + " finished · " + files : "Done · " + Prefs.deviceName(ctx),
+                    byComputer ? (list.get(0).outgoing ? "Downloaded from this phone" : "Uploaded to this phone")
+                            : files, true);
         }
     }
 
@@ -631,7 +728,7 @@ final class FastLink {
         }
         for (OutFile f : files) f.transfer = track(f.name, f.mime, f.size, true);
         phase = "Looking for " + Prefs.deviceName(ctx) + "…";
-        progress("Sending to " + Prefs.deviceName(ctx), phase, 0, true);
+        notifyLive();
         FileTransfer ft = FileTransfer.get(ctx);
         ft.start();
         new Thread(() -> {
@@ -1502,11 +1599,13 @@ final class FastLink {
 
     // -------------------------------------------------------------- helpers --
 
+    /** Same format as the computer (hub.human_size), so both screens show the same numbers. */
     static String size(long b) {
         if (b < 1024) return b + " B";
-        if (b < 1 << 20) return String.format(Locale.US, "%.0f KB", b / 1024.0);
+        if (b < 1 << 20) return String.format(Locale.US, "%.1f KB", b / 1024.0);
         if (b < 1L << 30) return String.format(Locale.US, "%.1f MB", b / 1048576.0);
-        return String.format(Locale.US, "%.2f GB", b / 1073741824.0);
+        if (b < 1L << 40) return String.format(Locale.US, "%.1f GB", b / 1073741824.0);
+        return String.format(Locale.US, "%.1f TB", b / 1099511627776.0);
     }
 
     static String guessMime(String name) {

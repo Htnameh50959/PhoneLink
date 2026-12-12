@@ -81,6 +81,7 @@ class PhoneStorageView(Gtk.Box):
         self._jobs_signature = None
         self._link_progress = None      # the receiver's Bluetooth/Wi-Fi transfer (phone-started)
         self._link_polling = False
+        self._link_seen = 0.0
         self._keepalive_at = 0
 
         toolbar = Gtk.Box(spacing=6, css_classes=["pl-toolbar"])
@@ -512,7 +513,15 @@ class PhoneStorageView(Gtk.Box):
 
         def done(progress):
             self._link_polling = False
-            self._link_progress = progress if progress and not progress.get("finished") else None
+            now = time.monotonic()
+            if progress and not progress.get("finished"):
+                self._link_progress, self._link_seen = progress, now
+            elif progress and self._link_progress:
+                self._link_progress = progress          # the final numbers, shown briefly
+            # Between two files (or a missed poll) nothing is "live" for a moment:
+            # keep the card steady instead of letting it blink away and back.
+            if self._link_progress and now - self._link_seen > 5:
+                self._link_progress = None
             return False
 
         threading.Thread(target=work, daemon=True).start()
@@ -521,7 +530,8 @@ class PhoneStorageView(Gtk.Box):
         self._poll_link()
         queue = self.queue
         link = self._link_progress
-        link_key = (link.get("done"), link.get("files_done"), link.get("current")) if link else None
+        link_key = (link.get("done"), link.get("files_done"), link.get("active"), link.get("current"),
+                    link.get("finished")) if link else None
         if queue is None:
             if link_key != self._jobs_signature:
                 self._jobs_signature = link_key
@@ -622,12 +632,18 @@ class PhoneStorageView(Gtk.Box):
             else f"{phone} is uploading to this computer"
         total, moved = int(p.get("total") or 0), int(p.get("done") or 0)
         pct = int(moved * 100 / total) if total else 0
+        if p.get("finished"):
+            verb = f"{phone} finished" + (" with problems" if p.get("failed") else "")
+            pct = 100 if not p.get("failed") else pct
         box.append(Gtk.Label(label=f"{verb} · {pct}%", xalign=0, wrap=True, css_classes=["heading"]))
         files, files_done = int(p.get("files") or 0), int(p.get("files_done") or 0)
-        moving = max(0, min(files - files_done, 3))
+        moving = int(p.get("active") or 0)            # files really moving right now
+        waiting = max(0, files - files_done - moving)
         parts = [f"{files} file{'s' if files != 1 else ''}"]
         if moving:
             parts.append(f"{moving} transferring")
+        if waiting and not p.get("finished"):
+            parts.append(f"{waiting} waiting")
         parts.append(f"{files_done} done")
         box.append(Gtk.Label(label=" · ".join(parts), xalign=0, css_classes=["accent"]))
         box.append(Gtk.ProgressBar(fraction=min(1.0, moved / total) if total else 0.0))

@@ -334,6 +334,9 @@ public class TransferActivity extends Activity {
             if (t.state == FastLink.Transfer.State.FAILED) failed++;
         }
 
+        // The computer's queue told us the whole batch: percent and counts cover all of it.
+        total = Math.max(total, sum.bytes);
+        if (sum.running && sum.queued > 0) running = true;
         boolean sending = outgoing * 2 >= list.size();
         if (req != null) {
             title.setText("Incoming files");

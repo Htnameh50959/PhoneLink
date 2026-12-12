@@ -195,13 +195,24 @@ final class BluetoothSender {
                     } catch (IOException | SecurityException e) {
                         closeSocket();
                         fail(e);
-                        backoff = Math.min(backoff * 2, 5 * 60_000);
+                        // don't wait minutes once the computer is back
+                        backoff = Math.min(backoff * 2, 60_000);
                     }
                 }
             }
         }, "bt-keeper");
         keeper.setDaemon(true);
         keeper.start();
+    }
+
+    /**
+     * Connect by ourselves (Bluetooth just came on, or the computer's link came
+     * up): only to the chosen computer, only if the person didn't disconnect.
+     */
+    void autoConnect() {
+        if (reconnectSuppressed || Prefs.deviceAddress(ctx) == null || !Prefs.backgroundConnection(ctx)
+                || state == State.CONNECTED) return;
+        connectNow(null);
     }
 
     /** Skip the 30-second wait and try right away (also connects with nothing queued). */
@@ -216,6 +227,8 @@ final class BluetoothSender {
     }
 
     void connectNow(Consumer<String> completion) {
+        boolean auto = completion == null && reconnectSuppressed;
+        if (auto) return; // autoConnect() must not undo "Disconnect"
         reconnectSuppressed = false;
         new Thread(() -> {
             String error = null;

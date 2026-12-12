@@ -137,6 +137,7 @@ public class NotificationForwarder extends NotificationListenerService {
     @Override
     public void onListenerConnected() {
         active = this;
+        BluetoothWatcher.register(this);   // reconnect by itself when Bluetooth comes on
         if (phoneState == null) {
             phoneState = new android.content.BroadcastReceiver() {
                 @Override

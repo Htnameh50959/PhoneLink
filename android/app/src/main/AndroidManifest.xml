@@ -204,6 +204,15 @@
 
         <receiver android:name=".AnswerReceiver" android:exported="false" />
 
+        <!-- The computer's Bluetooth link came up: connect without opening the app. -->
+        <receiver
+            android:name=".BluetoothWatcher"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".PhoneLinkBootReceiver"
             android:enabled="true"
