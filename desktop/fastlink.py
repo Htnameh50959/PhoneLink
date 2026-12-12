@@ -418,6 +418,9 @@ class Bridge:
             self._clipboard_from_phone(msg.get("text") or "", phone)
         elif t == "clipboard_image":
             self._clipboard_image_from_phone(msg, phone)
+        elif t == "transfer_pause":
+            # the phone paused or resumed: hold our sending too (no echo back)
+            self._set_paused(bool(msg.get("paused")), tell_phone=False)
         elif t == "p2p_failed":
             self.log(f"Phone couldn't join Wi-Fi Direct: {msg.get('error')}")
         elif t == "phone_status":
@@ -783,6 +786,17 @@ class Bridge:
         if not self._bt_send({"type": "ring_stop"}, phone):
             raise RuntimeError("Phone is not connected")
 
+    def _set_paused(self, paused, tell_phone=True):
+        """Pause/resume the transfer between phone and computer, on both sides."""
+        if paused:
+            self.node.paused.set()
+        else:
+            self.node.paused.clear()
+        self.log("Transfer paused" if paused else "Transfer resumed")
+        if tell_phone:
+            self._bt_send({"type": "transfer_pause", "paused": bool(paused)})
+        self._touch()
+
     def cancel_transfer(self):
         self.cancel_requested.set()
         incoming = self.node.cancel_incoming()
@@ -801,7 +815,7 @@ class Bridge:
         secs = max(0.001, (p.get("ended") or time.time()) - p["started"])
         mbit = p["done"] * 8 / secs / 1e6
         left = (p["total"] - p["done"]) * 8 / 1e6 / mbit if mbit > 0.1 else None
-        return {**p, "peer": self.phone.get("alias") or p["peer"],
+        return {**p, "peer": self.phone.get("alias") or p["peer"], "paused": self.node.paused.is_set(),
                 "speed": f"{mbit:.0f} Mbit/s" if mbit >= 10 else f"{mbit:.1f} Mbit/s",
                 "seconds_left": round(left) if left is not None else None}
 
@@ -1253,7 +1267,11 @@ class Bridge:
                             self.calls.request_log(req.get("phone"))
                         resp = {"ok": True, **self.calls.call_log(req.get("phone"))}
                     elif cmd == "cancel_transfer":
+                        self.node.paused.clear()
                         self.cancel_transfer()
+                        resp = {"ok": True}
+                    elif cmd == "pause_transfer":
+                        self._set_paused(bool(req.get("paused", True)))
                         resp = {"ok": True}
                     elif cmd == "select_phone":
                         self.select_phone(req.get("phone"))

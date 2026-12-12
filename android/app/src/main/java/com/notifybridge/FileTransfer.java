@@ -720,6 +720,11 @@ final class FileTransfer {
             // with nothing moving.
             for (int attempt = 0; attempt < 15; attempt++) {
                 if (t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled");
+                FastLink link = FastLink.get(ctx);
+                while (link.paused() && t.state != FastLink.Transfer.State.CANCELED) {
+                    SystemClock.sleep(300);        // Pause: hold, then resume from the offset
+                    lastProgressAt = SystemClock.elapsedRealtime();
+                }
                 HttpURLConnection c = null;
                 try {
                     JSONObject state = getUploadOffset(pc, sid, id, token);
@@ -750,6 +755,7 @@ final class FileTransfer {
                         long position = offset;
                         while (position < f.size) {
                             if (t.state == FastLink.Transfer.State.CANCELED) throw new IOException("cancelled");
+                            if (FastLink.get(ctx).paused()) throw new IOException("paused");
                             long remaining = f.size - position;
                             int n = in.read(buf, 0, (int) Math.min(buf.length, remaining));
                             if (n < 0) throw new IOException("file ended early");
@@ -769,6 +775,11 @@ final class FileTransfer {
                 } catch (IOException e) {
                     lastError = e;
                     if (e instanceof GiveUp || t.state == FastLink.Transfer.State.CANCELED) break;
+                    if (FastLink.get(ctx).paused()) {
+                        attempt--;                  // not a failure: wait at the top until Resume
+                        if (t.state == FastLink.Transfer.State.ACTIVE) t.state = FastLink.Transfer.State.WAITING;
+                        continue;
+                    }
                     long now = SystemClock.elapsedRealtime();
                     if (t.done > progressMark) {
                         progressMark = t.done;

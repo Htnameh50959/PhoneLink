@@ -74,6 +74,7 @@ final class FastLink {
     static final String ACTION_SEND_FILE = "com.notifybridge.SEND_FILE";
     static final String ACTION_DISCONNECT = "com.notifybridge.DISCONNECT";
     static final String ACTION_CANCEL_TRANSFERS = "com.notifybridge.CANCEL_TRANSFERS";
+    static final String ACTION_PAUSE_TRANSFERS = "com.notifybridge.PAUSE_TRANSFERS";
     private static final long ANSWER_WAIT_S = 60;
     private static final int PROGRESS_ID = 4000;
     // The computer may try two bands, each a scan plus a join.
@@ -139,6 +140,7 @@ final class FastLink {
         boolean outgoing, running, asking;
         boolean byComputer; // every file was asked for by the computer's file browser
         boolean settling;   // finished a moment ago; the next file of a queue may still come
+        boolean paused;     // held by Pause (here or on the computer)
         String current;   // a file moving now (or the last one that did)
         String phase;     // connecting step, before bytes move
 
@@ -304,12 +306,37 @@ final class FastLink {
             if (compBytes > s.bytes) s.bytes = compBytes;
         }
         s.running = s.phase != null || s.asking || moving;
+        s.paused = paused && s.running;
         // just finished, and a queued next file may follow: keep cards steady
         s.settling = !s.running && s.files > 0 && lastFinishedAt > 0 && sinceFinish < SETTLE_MS;
         return s;
     }
 
     private volatile long lastFinishedAt;
+
+    // ---------------------------------------------------------- pause --
+
+    private volatile boolean paused;
+
+    boolean paused() { return paused; }
+
+    /**
+     * Pause or resume the files moving between phone and computer. Each side
+     * holds what it is sending; the other side is told over Bluetooth, so pausing
+     * on either screen pauses both directions. Partial files stay, and Resume
+     * continues from where each file stopped.
+     */
+    void setPaused(boolean pause, boolean tellComputer) {
+        paused = pause;
+        if (tellComputer) {
+            try {
+                BluetoothSender.get(ctx).sendNow(new JSONObject().put("type", "transfer_pause").put("paused", pause));
+            } catch (JSONException ignored) {
+            }
+        }
+        for (Transfer t : list) if (!t.finished()) t.movedAt = SystemClock.elapsedRealtime();
+        notifyLive();
+    }
 
     // What the computer's queue said about the whole batch (files and bytes), so
     // our count and percentage cover all of it, not just the files started so far.
@@ -344,6 +371,7 @@ final class FastLink {
         // A queue sends one file after another: a short gap between them is the same batch.
         if (allDone && SystemClock.elapsedRealtime() - lastFinishedAt > SETTLE_MS) {
             list.clear();
+            paused = false;
             compBatch = null;
             compFiles = 0;
             compBytes = 0;
@@ -427,6 +455,7 @@ final class FastLink {
                 unfinishedIn = true;
                 lastIn = Math.max(lastIn, t.movedAt);
             }
+            if (paused) lastIn = now;  // held on purpose, not stalled
             if (unfinishedIn && request == null && lastIn > 0 && now - lastIn > STALL_MS) {
                 String why = "Connection lost · send again from " + Prefs.deviceName(ctx)
                         + " to continue where it stopped";
@@ -490,6 +519,7 @@ final class FastLink {
         String title = (s.byComputer
                 ? pc + (s.outgoing ? " is downloading from this phone" : " is uploading to this phone")
                 : (s.outgoing ? "Sending to " : "Receiving from ") + pc) + " · " + s.percent() + "%";
+        if (s.paused) title = "Paused · " + title;
         StringBuilder more = new StringBuilder(s.counts());
         more.append("\n").append(size(s.moved)).append(" of ").append(size(s.bytes));
         if (s.phase != null) {
@@ -508,6 +538,9 @@ final class FastLink {
                 .setStyle(new Notification.BigTextStyle().bigText(more.toString()))
                 .setOngoing(true)
                 .setProgress(100, s.percent(), s.phase != null && s.moved == 0)
+                .addAction(new Notification.Action.Builder(null, s.paused ? "Resume" : "Pause",
+                        PendingIntent.getBroadcast(ctx, 78, new Intent(ctx, AnswerReceiver.class)
+                                .setAction(ACTION_PAUSE_TRANSFERS), PendingIntent.FLAG_IMMUTABLE)).build())
                 .addAction(new Notification.Action.Builder(null, "Cancel",
                         PendingIntent.getBroadcast(ctx, 77, new Intent(ctx, AnswerReceiver.class)
                                 .setAction(ACTION_CANCEL_TRANSFERS), PendingIntent.FLAG_IMMUTABLE)).build());
@@ -567,6 +600,7 @@ final class FastLink {
 
     /** Stop everything that hasn't finished. */
     void cancelAll() {
+        paused = false;
         for (Transfer t : list) {
             if (t.finished()) continue;
             t.state = Transfer.State.CANCELED;
@@ -909,6 +943,9 @@ final class FastLink {
                 break;
             case "transfer_cancel":
                 cancelAll();
+                break;
+            case "transfer_pause":
+                setPaused(msg.optBoolean("paused"), false);
                 break;
             case "remote_status":
                 RemoteControl.get(ctx).onStatus(msg);

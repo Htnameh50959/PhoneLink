@@ -199,6 +199,7 @@ class TransferNode:
         self.session = None                   # one incoming session at a time
         self.lock = threading.Lock()
         self.busy = 0                         # transfers in progress (both ways)
+        self.paused = threading.Event()       # set: hold the files we're sending (Pause)
         self.progress = None                  # the batch moving now (for the island and the window)
         self.mcast = None
         self.routes = {}                      # (method, path) → handler(h, query, ip), e.g. the screen stream
@@ -219,6 +220,7 @@ class TransferNode:
 
     # ----------------------------------------------------------- progress --
     def _begin(self, direction, peer, files, total):
+        self.paused.clear()   # a new batch never starts paused
         self.progress = {"direction": direction, "peer": peer, "files": files, "total": total,
                          "done": 0, "started": time.time(), "finished": False, "failed": False,
                          "files_done": 0, "active": 0, "current": ""}
@@ -464,11 +466,11 @@ class TransferNode:
         os.makedirs(folder, exist_ok=True)
         accepted = {}
         with self.lock:
-            sender = info.get("fingerprint") or ip
+            sender_id = info.get("fingerprint") or ip
             for fid, f in files.items():
                 name = safe_name(f.get("fileName"))
                 sha = f.get("sha256") if isinstance(f.get("sha256"), str) else None
-                path = resumable_path(folder, name, int(f.get("size") or 0), sha, sender)
+                path = resumable_path(folder, name, int(f.get("size") or 0), sha, sender_id)
                 if path:
                     self.log(f"Transfer: resuming {os.path.basename(path)} at "
                              f"{human(os.path.getsize(path + '.part'))}")
@@ -477,7 +479,7 @@ class TransferNode:
                     open(path + ".part", "wb").close()  # claim the name for parallel uploads
                 try:
                     with open(path + ".part.json", "w", encoding="utf-8") as meta:
-                        json.dump({"size": int(f.get("size") or 0), "sha256": sha or "", "from": sender}, meta)
+                        json.dump({"size": int(f.get("size") or 0), "sha256": sha or "", "from": sender_id}, meta)
                 except OSError:
                     pass
                 accepted[str(fid)] = {**f, "token": secrets.token_hex(16), "path": path, "done": False}
@@ -710,6 +712,9 @@ class TransferNode:
                     attempt += 1
                     if cancelled():
                         raise OSError("cancelled")
+                    while self.paused.is_set() and not cancelled():
+                        time.sleep(0.3)            # Pause: hold here, resume from the offset
+                        moved_at[0] = time.time()
                     try:
                         state = self._request(
                             peer, "GET", "/offset",
@@ -732,6 +737,8 @@ class TransferNode:
                                 while True:
                                     if cancelled():
                                         raise OSError("cancelled")
+                                    if self.paused.is_set():
+                                        raise OSError("paused")
                                     chunk = src.read(CHUNK)
                                     if not chunk:
                                         break
@@ -752,6 +759,9 @@ class TransferNode:
                         last_error = error
                         if cancelled() or "403" in str(error):
                             break
+                        if self.paused.is_set():
+                            attempt = 0
+                            continue               # not a failure: wait above until Resume
                         time.sleep(min(2 ** min(attempt, 3), 8))
                 raise OSError(f"couldn't resume {f['fileName']}: {last_error}")
 

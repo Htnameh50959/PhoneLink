@@ -46,7 +46,7 @@ public class TransferActivity extends Activity {
     private LinearLayout requestCard, overallCard;
     private ProgressBar overall;
     private LinearLayout rows;
-    private Button action;
+    private Button action, pauseButton;
     private final Map<Integer, Row> rowViews = new HashMap<>();
 
     // smoothed speed
@@ -111,7 +111,10 @@ public class TransferActivity extends Activity {
             String d;
             switch (t.state) {
                 case WAITING:
-                    if (t.reconnecting()) {
+                    if (FastLink.get(TransferActivity.this).paused() && t.startedAt > 0) {
+                        d = FastLink.size(t.done) + " of " + FastLink.size(t.size) + " · Paused";
+                        tint = R.color.warn;
+                    } else if (t.reconnecting()) {
                         d = FastLink.size(t.done) + " of " + FastLink.size(t.size) + " · Reconnecting…";
                         tint = R.color.warn;
                     } else {
@@ -268,8 +271,20 @@ public class TransferActivity extends Activity {
         action.setTextSize(16);
         action.setStateListAnimator(null);
         action.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        // Pause / Resume: both sides hold what they send, and continue from where each file stopped
+        pauseButton = pill("Pause", false);
+        pauseButton.setTextSize(16);
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        pl.topMargin = dp(24);
+        content.addView(pauseButton, pl);
+        pauseButton.setOnClickListener(v -> {
+            FastLink link = FastLink.get(this);
+            link.setPaused(!link.paused(), true);
+            render();
+        });
+
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
-        al.topMargin = dp(24);
+        al.topMargin = dp(12);
         content.addView(action, al);
     }
 
@@ -422,6 +437,14 @@ public class TransferActivity extends Activity {
             r.update(t, req != null);
         }
 
+        // the computer's own downloads are paused on the computer
+        pauseButton.setVisibility(running && req == null && !sum.byComputer && sum.phase == null
+                ? View.VISIBLE : View.GONE);
+        pauseButton.setText(sum.paused ? "Resume" : "Pause");
+        if (sum.paused) {
+            subtitle.setText("Paused · tap Resume to continue where it stopped");
+            leftText.setText("paused");
+        }
         if (running) {
             action.setText("Cancel");
             action.setBackgroundResource(R.drawable.btn_tonal);

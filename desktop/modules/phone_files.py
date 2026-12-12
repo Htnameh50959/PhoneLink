@@ -531,7 +531,7 @@ class PhoneStorageView(Gtk.Box):
         queue = self.queue
         link = self._link_progress
         link_key = (link.get("done"), link.get("files_done"), link.get("active"), link.get("current"),
-                    link.get("finished")) if link else None
+                    link.get("finished"), link.get("paused")) if link else None
         if queue is None:
             if link_key != self._jobs_signature:
                 self._jobs_signature = link_key
@@ -635,7 +635,20 @@ class PhoneStorageView(Gtk.Box):
         if p.get("finished"):
             verb = f"{phone} finished" + (" with problems" if p.get("failed") else "")
             pct = 100 if not p.get("failed") else pct
-        box.append(Gtk.Label(label=f"{verb} · {pct}%", xalign=0, wrap=True, css_classes=["heading"]))
+        elif p.get("paused"):
+            verb = f"Paused · {verb}"
+        top = Gtk.Box(spacing=6)
+        top.append(Gtk.Label(label=f"{verb} · {pct}%", xalign=0, wrap=True, hexpand=True,
+                             css_classes=["heading"]))
+        if not p.get("finished"):
+            paused = bool(p.get("paused"))
+            top.append(theme.button(
+                icon_name="media-playback-start-symbolic" if paused else "media-playback-pause-symbolic",
+                css="flat", tooltip="Resume" if paused else "Pause",
+                on_click=lambda _b: self._link_control({"cmd": "pause_transfer", "paused": not paused})))
+            top.append(theme.button(icon_name="process-stop-symbolic", css="flat", tooltip="Cancel",
+                                    on_click=lambda _b: self._link_control({"cmd": "cancel_transfer"})))
+        box.append(top)
         files, files_done = int(p.get("files") or 0), int(p.get("files_done") or 0)
         moving = int(p.get("active") or 0)            # files really moving right now
         waiting = max(0, files - files_done - moving)
@@ -657,6 +670,10 @@ class PhoneStorageView(Gtk.Box):
         if p.get("current"):
             box.append(Gtk.Label(label=f"Now: {p['current']}", xalign=0, ellipsize=3, css_classes=["pl-dim"]))
         return box
+
+    def _link_control(self, request):
+        threading.Thread(target=lambda: hub.control(request), daemon=True).start()
+        self._jobs_signature = None   # redraw on the next tick
 
     def _failed_row(self, job):
         row = Gtk.Box(spacing=6, css_classes=["pl-row"])

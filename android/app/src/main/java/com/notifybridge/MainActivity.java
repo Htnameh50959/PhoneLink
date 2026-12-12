@@ -578,6 +578,7 @@ public class MainActivity extends Activity {
                     ? pc + (sum.outgoing ? " is downloading from this phone" : " is uploading to this phone")
                     : (sum.outgoing ? "Sending to " : "Receiving from ") + pc) + " · " + sum.percent() + "%");
         }
+        if (sum.paused) title.setText("Paused · " + title.getText());
         counts.setText(sum.counts());
         bar.setIndeterminate(sum.running && sum.moved == 0);
         bar.setProgress(sum.bytes > 0 ? (int) (sum.moved * 1000 / sum.bytes) : 0);
