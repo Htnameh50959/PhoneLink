@@ -183,6 +183,8 @@ final class FastLink {
 
     private volatile Request request;
     private volatile int batch;
+    /** Wall-clock id of the current batch, for the saved history. */
+    private volatile long batchWall = System.currentTimeMillis();
 
     private static FastLink instance;
 
@@ -372,6 +374,7 @@ final class FastLink {
         if (allDone && SystemClock.elapsedRealtime() - lastFinishedAt > SETTLE_MS) {
             list.clear();
             paused = false;
+            batchWall = System.currentTimeMillis();
             compBatch = null;
             compFiles = 0;
             compBytes = 0;
@@ -555,6 +558,10 @@ final class FastLink {
             if (!ok) t.error = error != null ? error : "transfer failed";
         }
         lastFinishedAt = SystemClock.elapsedRealtime();
+        if (!"Continued in a new attempt".equals(t.error)) {
+            final long id = batchWall;
+            new Thread(() -> TransferHistory.add(ctx, t, id), "history").start();
+        }
         for (Transfer x : list) if (!x.finished()) return;
         phase = null;
         // A queue (the computer's downloads) starts the next file a moment later:

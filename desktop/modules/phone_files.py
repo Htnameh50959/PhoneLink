@@ -82,6 +82,7 @@ class PhoneStorageView(Gtk.Box):
         self._link_progress = None      # the receiver's Bluetooth/Wi-Fi transfer (phone-started)
         self._link_polling = False
         self._link_seen = 0.0
+        self._incoming = None       # files the phone wants to send: Accept / Decline here
         self._keepalive_at = 0
 
         toolbar = Gtk.Box(spacing=6, css_classes=["pl-toolbar"])
@@ -509,10 +510,12 @@ class PhoneStorageView(Gtk.Box):
         def work():
             status = hub.control({"cmd": "status"}, timeout=2)
             progress = status.get("progress") if status.get("ok") else None
-            GLib.idle_add(done, progress)
+            asking = hub.control({"cmd": "incoming_request"}, timeout=2)
+            GLib.idle_add(done, progress, asking.get("request") if asking.get("ok") else None)
 
-        def done(progress):
+        def done(progress, request=None):
             self._link_polling = False
+            self._incoming = request
             now = time.monotonic()
             if progress and not progress.get("finished"):
                 self._link_progress, self._link_seen = progress, now
@@ -532,11 +535,15 @@ class PhoneStorageView(Gtk.Box):
         link = self._link_progress
         link_key = (link.get("done"), link.get("files_done"), link.get("active"), link.get("current"),
                     link.get("finished"), link.get("paused")) if link else None
+        incoming = self._incoming
+        link_key = (link_key, incoming["id"] if incoming else None)
         if queue is None:
             if link_key != self._jobs_signature:
                 self._jobs_signature = link_key
                 while (child := self.jobs_box.get_first_child()) is not None:
                     self.jobs_box.remove(child)
+                if incoming:
+                    self.jobs_box.append(self._incoming_card(incoming))
                 if link:
                     self.jobs_box.append(self._link_card(link))
             return True
@@ -563,6 +570,8 @@ class PhoneStorageView(Gtk.Box):
         while (child := self.jobs_box.get_first_child()) is not None:
             self.jobs_box.remove(child)
         summary = queue.summary()
+        if incoming:
+            self.jobs_box.append(self._incoming_card(incoming))
         if link:
             self.jobs_box.append(self._link_card(link))
         # One live card for the whole batch, not a row per file.
@@ -669,6 +678,35 @@ class PhoneStorageView(Gtk.Box):
         box.append(Gtk.Label(label=detail, xalign=0, css_classes=["pl-dim"], wrap=True))
         if p.get("current"):
             box.append(Gtk.Label(label=f"Now: {p['current']}", xalign=0, ellipsize=3, css_classes=["pl-dim"]))
+        return box
+
+    def _incoming_card(self, request):
+        """The phone wants to send files: Accept / Decline right here (like the phone app)."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["pl-row", "card"])
+        names = request.get("names") or []
+        count = request.get("files") or len(names)
+        what = names[0] if count == 1 and names else f"{count} files"
+        box.append(Gtk.Label(label=f"{request.get('sender') or 'Your phone'} wants to send you {what}",
+                             xalign=0, wrap=True, css_classes=["heading"]))
+        box.append(Gtk.Label(label=f"{hub.human_size(request.get('total') or 0)} · "
+                                   f"{count} file{'s' if count != 1 else ''}",
+                             xalign=0, wrap=True, css_classes=["pl-dim"]))
+        if count > 1:
+            listing = "\n".join(names[:5]) + (f"\n+{count - 5} more" if count > 5 else "")
+            box.append(Gtk.Label(label=listing, xalign=0, ellipsize=3, css_classes=["pl-dim"]))
+        buttons = Gtk.Box(spacing=8, homogeneous=True, margin_top=4)
+
+        def answer(accept):
+            self._incoming = None
+            self._jobs_signature = None
+            self._link_control({"cmd": "answer_transfer", "id": request["id"], "accept": accept})
+        decline = Gtk.Button(label="Decline", css_classes=["destructive-action"])
+        decline.connect("clicked", lambda _b: answer(False))
+        accept = Gtk.Button(label="Accept", css_classes=["suggested-action"])
+        accept.connect("clicked", lambda _b: answer(True))
+        buttons.append(decline)
+        buttons.append(accept)
+        box.append(buttons)
         return box
 
     def _link_control(self, request):

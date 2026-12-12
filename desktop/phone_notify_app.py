@@ -12,6 +12,7 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 
 import gi
 
@@ -203,6 +204,10 @@ class Window(Adw.ApplicationWindow):
         self._navigate_buttons("home")
         self.refresh()
         GLib.timeout_add_seconds(2, self._tick)
+        # Accept / Decline for files from the phone, inside the window (like the phone app)
+        self._asking = None
+        self._ask_polling = False
+        GLib.timeout_add(1000, self._poll_incoming)
 
     # ------------------------------------------------------------------- rail
     def _build_sidebar(self):
@@ -709,6 +714,29 @@ class Window(Adw.ApplicationWindow):
     def _tick(self):
         self.refresh()
         return GLib.SOURCE_CONTINUE
+
+    # ------------------------------------------------------ incoming files
+    def _poll_incoming(self):
+        if not self._ask_polling:
+            self._ask_polling = True
+
+            def work():
+                reply = hub.control({"cmd": "incoming_request"}, timeout=2)
+                GLib.idle_add(self._show_incoming, reply.get("request") if reply.get("ok") else None)
+            threading.Thread(target=work, daemon=True).start()
+        return GLib.SOURCE_CONTINUE
+
+    def _show_incoming(self, request):
+        """Files from the phone: open File EasyShare, where its Transfers panel asks."""
+        self._ask_polling = False
+        if request is None:
+            self._asking = None
+            return False
+        if self._asking != request["id"]:
+            self._asking = request["id"]
+            self.navigate("files")
+            self.present()
+        return False
 
     # ------------------------------------------------------------- persistence
     def _restore_geometry(self):

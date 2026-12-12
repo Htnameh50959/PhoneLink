@@ -200,6 +200,8 @@ class TransferNode:
         self.lock = threading.Lock()
         self.busy = 0                         # transfers in progress (both ways)
         self.paused = threading.Event()       # set: hold the files we're sending (Pause)
+        self.pending = None                   # an Accept / Decline question waiting
+        self.ui_polled = 0.0                  # when the PhoneLink window last asked for it
         self.progress = None                  # the batch moving now (for the island and the window)
         self.mcast = None
         self.routes = {}                      # (method, path) → handler(h, query, ip), e.g. the screen stream
@@ -492,19 +494,59 @@ class TransferNode:
         return self._reply(h, 200, {"sessionId": sid, "files": {k: v["token"] for k, v in accepted.items()}})
 
     def _ask(self, sender, names, total):
-        """Accept / Decline as a notification (the island shows it open, with both buttons)."""
+        """Accept / Decline, in the PhoneLink window (it polls ``pending_request``)
+        and as a notification for when the window is closed. First answer wins;
+        no answer in a minute means no."""
         what = names[0] if len(names) == 1 else f"{len(names)} files"
         listing = "\n".join(names[:4]) + (f"\n+{len(names) - 4} more" if len(names) > 4 else "")
+        req = {"id": secrets.token_hex(6), "sender": sender, "names": list(names[:50]),
+               "files": len(names), "total": total, "event": threading.Event(), "answer": None,
+               "expires": time.time() + 60}
+        self.pending = req
+        proc = None
+        time.sleep(1.5)   # give the PhoneLink window a moment to pick it up
+        self.log(f"Transfer: asking about {what} from {sender}"
+                 + (" in the PhoneLink window" if time.time() - self.ui_polled < 3 else " (notification)"))
         try:
-            r = subprocess.run(
+            if time.time() - self.ui_polled < 3 or req["event"].is_set():
+                raise OSError("asked in the PhoneLink window")
+            proc = subprocess.Popen(
                 ["notify-send", "--app-name", "PhoneLink", "--icon", "document-send",
                  "--urgency", "critical", "--expire-time", "60000",
                  "-A", "decline=Decline", "-A", "accept=Accept", "--wait",
                  f"{sender} wants to send you {what}", f"{human(total)}\n{listing}"],
-                capture_output=True, text=True, timeout=62)
-            return r.stdout.strip() == "accept"
-        except (OSError, subprocess.TimeoutExpired):
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+
+            def read_choice():
+                choice = (proc.stdout.readline() or "").strip()
+                if choice in ("accept", "decline"):
+                    self.answer_request(req["id"], choice == "accept")
+            threading.Thread(target=read_choice, daemon=True).start()
+        except OSError:
+            pass
+        req["event"].wait(60)
+        self.pending = None
+        if proc and proc.poll() is None:
+            proc.terminate()   # answered in the window: take the notification away
+        return bool(req["answer"])
+
+    def pending_request(self):
+        """The Accept / Decline question waiting now (for the window), or None."""
+        self.ui_polled = time.time()   # the window is open and asks itself
+        req = self.pending
+        if not req or req["event"].is_set():
+            return None
+        return {k: req[k] for k in ("id", "sender", "names", "files", "total")} | {
+            "seconds_left": max(0, int(req["expires"] - time.time()))}
+
+    def answer_request(self, request_id, accept):
+        req = self.pending
+        if not req or req["id"] != request_id or req["event"].is_set():
             return False
+        req["answer"] = bool(accept)
+        req["event"].set()
+        self.log(f"Transfer: {'accepted' if accept else 'declined'} files from {req['sender']}")
+        return True
 
     def _upload(self, h, ip, q):
         with self.lock:

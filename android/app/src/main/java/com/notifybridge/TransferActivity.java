@@ -47,6 +47,10 @@ public class TransferActivity extends Activity {
     private ProgressBar overall;
     private LinearLayout rows;
     private Button action, pauseButton;
+    private LinearLayout historyBox;
+    private TextView historyLabel;
+    private long historyAt;
+    private String historyShown = "";
     private final Map<Integer, Row> rowViews = new HashMap<>();
 
     // smoothed speed
@@ -286,6 +290,34 @@ public class TransferActivity extends Activity {
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
         al.topMargin = dp(12);
         content.addView(action, al);
+
+        // Saved history: one line per batch, kept after the app closes
+        LinearLayout hh = new LinearLayout(this);
+        hh.setOrientation(LinearLayout.HORIZONTAL);
+        hh.setGravity(Gravity.CENTER_VERTICAL);
+        historyLabel = text(12, R.color.text2, true);
+        historyLabel.setText("HISTORY");
+        historyLabel.setLetterSpacing(0.08f);
+        hh.addView(historyLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView clear = text(13, R.color.accent, true);
+        clear.setText("Clear");
+        clear.setPadding(dp(12), dp(8), dp(8), dp(8));
+        clear.setOnClickListener(v -> {
+            TransferHistory.clear(this);
+            historyAt = 0;
+            render();
+        });
+        hh.addView(clear);
+        LinearLayout.LayoutParams hl = wrapWide();
+        hl.topMargin = dp(28);
+        hl.setMarginStart(dp(8));
+        content.addView(hh, hl);
+        historyBox = new LinearLayout(this);
+        historyBox.setOrientation(LinearLayout.VERTICAL);
+        historyBox.setBackgroundResource(R.drawable.card);
+        LinearLayout.LayoutParams hbl = wrapWide();
+        hbl.topMargin = dp(8);
+        content.addView(historyBox, hbl);
     }
 
     @Override
@@ -445,6 +477,7 @@ public class TransferActivity extends Activity {
             subtitle.setText("Paused · tap Resume to continue where it stopped");
             leftText.setText("paused");
         }
+        renderHistory();
         if (running) {
             action.setText("Cancel");
             action.setBackgroundResource(R.drawable.btn_tonal);
@@ -455,6 +488,57 @@ public class TransferActivity extends Activity {
             action.setBackgroundResource(R.drawable.btn_primary);
             action.setTextColor(color(R.color.on_accent));
             action.setOnClickListener(v -> finish());
+        }
+    }
+
+    /** Batches from the saved history (read at most every few seconds). */
+    private void renderHistory() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - historyAt < 3000) return;
+        historyAt = now;
+        List<TransferHistory.Batch> batches = TransferHistory.batches(this, 20);
+        StringBuilder key = new StringBuilder();
+        for (TransferHistory.Batch b : batches) key.append(b.id).append(':').append(b.files).append(b.done).append(';');
+        if (key.toString().equals(historyShown)) return;
+        historyShown = key.toString();
+        historyBox.removeAllViews();
+        if (batches.isEmpty()) {
+            TextView none = text(14, R.color.text2, false);
+            none.setText("Finished transfers show up here.");
+            none.setPadding(dp(20), dp(16), dp(20), dp(16));
+            historyBox.addView(none);
+            return;
+        }
+        String pc = Prefs.deviceName(this);
+        java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(this);
+        java.text.DateFormat day = android.text.format.DateFormat.getMediumDateFormat(this);
+        for (TransferHistory.Batch b : batches) {
+            if (historyBox.getChildCount() > 0) {
+                View d = new View(this);
+                d.setBackgroundColor(color(R.color.divider));
+                historyBox.addView(d, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+            }
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(18), dp(12), dp(18), dp(12));
+            TextView what = text(15, R.color.text, true);
+            what.setSingleLine(true);
+            what.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            String files = b.files == 1 ? b.firstName : b.files + " files";
+            String dir = b.byComputer ? (b.outgoing ? pc + " downloaded " : pc + " uploaded ")
+                    : (b.outgoing ? "Sent " : "Received ");
+            what.setText((b.outgoing ? "↑ " : "↓ ") + dir + files);
+            row.addView(what);
+            TextView detail = text(12.5f, b.failed > 0 ? R.color.bad : R.color.text2, false);
+            boolean today = android.text.format.DateUtils.isToday(b.at);
+            StringBuilder dt = new StringBuilder(FastLink.size(b.bytes));
+            if (b.failed > 0) dt.append(" · ").append(b.failed).append(" failed");
+            if (b.cancelled > 0) dt.append(" · ").append(b.cancelled).append(" cancelled");
+            dt.append(" · ").append(today ? "" : day.format(new java.util.Date(b.at)) + " ")
+                    .append(time.format(new java.util.Date(b.at)));
+            detail.setText(dt.toString());
+            row.addView(detail);
+            historyBox.addView(row);
         }
     }
 

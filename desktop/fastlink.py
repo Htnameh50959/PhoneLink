@@ -594,7 +594,11 @@ class Bridge:
             if not self._bt_send({"type": "api_key_request"}, device["id"]):
                 raise RuntimeError("Phone is not connected")
             if not waiter.wait(timeout):
-                raise RuntimeError("The phone app did not answer; update PhoneLink on the phone")
+                # usually PhoneLink on the phone was just (re)starting: ask once more
+                self._bt_send({"type": "api_key_request"}, device["id"])
+                if not waiter.wait(timeout):
+                    raise RuntimeError("The phone didn't answer yet. Open PhoneLink on the phone "
+                                       "or try again in a moment")
             api = device.get("api") or {}
         settings = load_settings()
         force_tunnel = allow_tunnel and not wifi_direct and bool(settings.get("phone_api_force_tunnel"))
@@ -1270,6 +1274,10 @@ class Bridge:
                         self.node.paused.clear()
                         self.cancel_transfer()
                         resp = {"ok": True}
+                    elif cmd == "incoming_request":
+                        resp = {"ok": True, "request": self.node.pending_request()}
+                    elif cmd == "answer_transfer":
+                        resp = {"ok": self.node.answer_request(req.get("id"), bool(req.get("accept")))}
                     elif cmd == "pause_transfer":
                         self._set_paused(bool(req.get("paused", True)))
                         resp = {"ok": True}
