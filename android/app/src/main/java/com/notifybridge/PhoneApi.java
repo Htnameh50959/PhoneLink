@@ -234,6 +234,10 @@ final class PhoneApi {
             return;
         }
         long offset = q.containsKey("offset") ? Long.parseLong(q.get("offset")) : 0;
+        if (!FastLink.get(ctx).askToDownload(f.getName(), mime(f.getName()), f.length())) {
+            json(out, 403, msg("Download declined on phone"));
+            return;
+        }
         FastLink.Transfer t = shown(q, f.getName(), mime(f.getName()), f.length(), offset, true);
         try (InputStream in = new FileInputStream(f)) {
             stream(out, in, f.length(), offset, mime(f.getName()), t);
@@ -539,6 +543,10 @@ final class PhoneApi {
             return;
         }
         long offset = q.containsKey("offset") ? Long.parseLong(q.get("offset")) : 0;
+        if (!FastLink.get(ctx).askToDownload(name, type, size)) {
+            json(out, 403, msg("Download declined on phone"));
+            return;
+        }
         FastLink.Transfer t = null;
         try (InputStream in = ctx.getContentResolver().openInputStream(uri)) {
             if (in == null) {

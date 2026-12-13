@@ -166,12 +166,18 @@ final class FastLink {
     static final class Request {
         final String from;
         final List<Transfer> files;
+        final boolean downloadRequest;
         final CountDownLatch answered = new CountDownLatch(1);
         volatile boolean accepted;
 
         Request(String from, List<Transfer> files) {
+            this(from, files, false);
+        }
+
+        Request(String from, List<Transfer> files, boolean downloadRequest) {
             this.from = from;
             this.files = files;
+            this.downloadRequest = downloadRequest;
         }
 
         long bytes() {
@@ -697,13 +703,24 @@ final class FastLink {
     boolean askToReceive(String from, List<Transfer> files) {
         if (takePulls(files)) return true;
         Request r = new Request(from, files);
+        return awaitAnswer(r, ANSWER_WAIT_S);
+    }
+
+    /** Ask the phone owner before the computer downloads a file from the phone. */
+    synchronized boolean askToDownload(String name, String mime, long size) {
+        Transfer file = new Transfer(name, mime, size, true);
+        Request r = new Request(Prefs.deviceName(ctx), java.util.Collections.singletonList(file), true);
+        return awaitAnswer(r, ANSWER_WAIT_S - 10);
+    }
+
+    private boolean awaitAnswer(Request r, long waitSeconds) {
         request = r;
         phase = null;
         postRequest(r);
         showInApp();
         boolean answered;
         try {
-            answered = r.answered.await(ANSWER_WAIT_S, TimeUnit.SECONDS);
+            answered = r.answered.await(waitSeconds, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             answered = false;
         }
@@ -712,7 +729,7 @@ final class FastLink {
         if (nm != null) nm.cancel(REQUEST_ID);
         boolean ok = answered && r.accepted;
         if (!ok) {
-            for (Transfer t : files) {
+            for (Transfer t : r.files) {
                 t.state = Transfer.State.CANCELED;
                 t.error = answered ? "Declined" : "Not accepted in time";
                 t.endedAt = SystemClock.elapsedRealtime();
@@ -740,8 +757,10 @@ final class FastLink {
         Intent screen = new Intent(ctx, TransferActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Notification.Builder b = new Notification.Builder(ctx, REQUESTS)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle(r.from + " wants to send you " + what)
-                .setContentText(size(r.bytes()) + " · tap Accept to start")
+                .setContentTitle(r.downloadRequest ? r.from + " wants to download " + what
+                        : r.from + " wants to send you " + what)
+                .setContentText(r.downloadRequest ? size(r.bytes()) + " · tap Accept to send"
+                        : size(r.bytes()) + " · tap Accept to start")
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
                 .setTimeoutAfter(ANSWER_WAIT_S * 1000)

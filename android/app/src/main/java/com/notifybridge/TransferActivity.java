@@ -364,9 +364,14 @@ public class TransferActivity extends Activity {
         overallCard.setVisibility(req != null ? View.GONE : View.VISIBLE);
         action.setVisibility(req != null ? View.GONE : View.VISIBLE);
         if (req != null) {
-            requestText.setText(req.from + " wants to send you " + req.files.size() + " file"
-                    + (req.files.size() == 1 ? "" : "s") + " (" + FastLink.size(req.bytes()) + ").\n"
-                    + "They'll be saved in Download/PhoneLink.");
+            if (req.downloadRequest) {
+                requestText.setText(req.from + " wants to download " + req.files.get(0).name + " ("
+                        + FastLink.size(req.bytes()) + ").\nAccept to send this file to your computer.");
+            } else {
+                requestText.setText(req.from + " wants to send you " + req.files.size() + " file"
+                        + (req.files.size() == 1 ? "" : "s") + " (" + FastLink.size(req.bytes()) + ").\n"
+                        + "They'll be saved in Download/PhoneLink.");
+            }
         }
 
         long total = 0, done = 0;

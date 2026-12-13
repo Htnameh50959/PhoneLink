@@ -627,6 +627,16 @@
                         style="@style/RowSwitch"
                         android:contentDescription="Sync image clipboard" />
                 </LinearLayout>
+
+                <Button
+                    android:id="@+id/btnSendClipboard"
+                    style="@style/RowButton"
+                    android:layout_width="match_parent"
+                    android:layout_marginStart="16dp"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginEnd="16dp"
+                    android:layout_marginBottom="12dp"
+                    android:text="Send clipboard to computer" />
             </LinearLayout>
 
             <View style="@style/Divider" />

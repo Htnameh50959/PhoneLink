@@ -189,6 +189,7 @@ public class MainActivity extends Activity {
         BluetoothWatcher.register(this);
 
         findViewById(R.id.btnTest).setOnClickListener(v -> sendTest());
+        findViewById(R.id.btnSendClipboard).setOnClickListener(v -> sendPhoneClipboard());
         findViewById(R.id.btnSendPhotos).setOnClickListener(v -> pickToSend(true));
         findViewById(R.id.btnSendFiles).setOnClickListener(v -> pickToSend(false));
         findViewById(R.id.btnTransfers).setOnClickListener(v ->
@@ -397,6 +398,40 @@ public class MainActivity extends Activity {
         handlePickFilesIntent();
     }
 
+    private void sendPhoneClipboard() {
+        if (!Prefs.clipboardText(this)) {
+            toast("Turn on Sync text clipboard first");
+            return;
+        }
+        if (Prefs.deviceAddress(this) == null) {
+            toast("Choose your computer in PhoneLink first");
+            chooseDevice();
+            return;
+        }
+        try {
+            android.content.ClipboardManager clipboard =
+                    getSystemService(android.content.ClipboardManager.class);
+            if (clipboard == null || !clipboard.hasPrimaryClip()) {
+                toast("Nothing to send from the clipboard");
+                return;
+            }
+            android.content.ClipData clip = clipboard.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) {
+                toast("Nothing to send from the clipboard");
+                return;
+            }
+            CharSequence text = clip.getItemAt(0).coerceToText(this);
+            if (text == null || text.toString().trim().isEmpty()) {
+                toast("Clipboard has no text to send");
+                return;
+            }
+            FastLink.get(this).sendClipboard(text.toString());
+            toast("Clipboard sent to " + Prefs.deviceName(this));
+        } catch (SecurityException e) {
+            toast("Android blocked clipboard access. Copy the text again, then retry.");
+        }
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -418,6 +453,9 @@ public class MainActivity extends Activity {
                     break;
                 case "SEND_FILES":
                     handler.post(() -> pickToSend(false));
+                    break;
+                case "SEND_CLIPBOARD":
+                    handler.post(this::sendPhoneClipboard);
                     break;
                 case "TRANSFERS":
                     startActivity(new Intent(this, TransferActivity.class));

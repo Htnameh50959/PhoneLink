@@ -25,6 +25,17 @@
             android:targetClass="com.notifybridge.MainActivity" />
     </shortcut>
     <shortcut
+        android:shortcutId="send_clipboard"
+        android:enabled="true"
+        android:icon="@drawable/ic_clipboard"
+        android:shortcutShortLabel="@string/sc_send_clipboard"
+        android:shortcutLongLabel="@string/sc_send_clipboard">
+        <intent
+            android:action="com.notifybridge.shortcut.SEND_CLIPBOARD"
+            android:targetPackage="com.notifybridge"
+            android:targetClass="com.notifybridge.MainActivity" />
+    </shortcut>
+    <shortcut
         android:shortcutId="transfers"
         android:enabled="true"
         android:icon="@drawable/sc_transfers"

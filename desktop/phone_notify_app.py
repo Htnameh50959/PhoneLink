@@ -113,6 +113,7 @@ class Window(Adw.ApplicationWindow):
         self.compact = False
         self.device_windows = {}    # device key -> DeviceWindow
         self.pages = {}
+        self._pending_workspace_loads = {}
         self.current = "home"
         self.collapsed = preference(self.database, "sidebar_collapsed", "0") == "1"
         self._phone_signature = None
@@ -472,6 +473,7 @@ class Window(Adw.ApplicationWindow):
 
     # -------------------------------------------------------------- navigation
     def navigate(self, item_id, label=None):
+        defer_workspace = False
         if item_id == "home":
             self.stack.set_visible_child_name("home")
             if label is None:
@@ -484,18 +486,20 @@ class Window(Adw.ApplicationWindow):
                 label = "All features"
         else:
             if item_id not in self.pages:
-                page = make_workspace(item_id, self)
-                self.pages[item_id] = page
-                # Pages scroll vertically: a tall page must never push the window
-                # past the monitor (the Devices page alone is ~1200 px tall).
-                holder = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
-                                            vexpand=True, hexpand=True)
-                holder.set_child(page)
-                self.stack.add_named(holder, item_id)
-                page.on_tick(hub.status())
+                if item_id not in self._pending_workspace_loads:
+                    # Draw a useful placeholder before constructing a page. Some
+                    # first visits build large GTK trees or load local state.
+                    holder = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER,
+                                                vexpand=True, hexpand=True)
+                    holder.set_child(self._workspace_loading(_label_for(item_id)))
+                    self.stack.add_named(holder, item_id)
+                    token = object()
+                    self._pending_workspace_loads[item_id] = (holder, token)
+                    GLib.timeout_add(100, self._load_workspace, item_id, token)
+                defer_workspace = True
             self.stack.set_visible_child_name(item_id)
-            page = self.pages[item_id]
-            page.on_show()
+            if not defer_workspace:
+                self.pages[item_id].on_show()
             if label is None:
                 label = _label_for(item_id)
         self.current = item_id
@@ -507,6 +511,47 @@ class Window(Adw.ApplicationWindow):
             set_preference(self.database, "notifications_seen",
                            datetime.datetime.now().isoformat(timespec="seconds"))
             self._update_notification_button()
+
+    def _workspace_loading(self, title):
+        center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18,
+                         halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER,
+                         hexpand=True, vexpand=True)
+        card = theme.panel(spacing=16, width=440)
+        card.set_margin_top(24)
+        card.set_margin_bottom(24)
+        card.set_margin_start(24)
+        card.set_margin_end(24)
+
+        heading = Gtk.Box(spacing=12, valign=Gtk.Align.CENTER)
+        spinner = Gtk.Spinner(spinning=True)
+        heading.append(spinner)
+        heading.append(Gtk.Label(label=f"Loading {title}…", css_classes=["pl-section-title"],
+                                 xalign=0, hexpand=True))
+        card.append(heading)
+        for width in (340, 285, 220):
+            bar = Gtk.Box(css_classes=["pl-skeleton"])
+            bar.set_size_request(width, 13)
+            bar.set_halign(Gtk.Align.START)
+            card.append(bar)
+        center.append(card)
+        return center
+
+    def _load_workspace(self, item_id, token):
+        pending = self._pending_workspace_loads.get(item_id)
+        if pending is None or pending[1] is not token:
+            return GLib.SOURCE_REMOVE
+        if self.current != item_id:
+            self.stack.remove(pending[0])
+            self._pending_workspace_loads.pop(item_id, None)
+            return GLib.SOURCE_REMOVE
+
+        page = make_workspace(item_id, self)
+        self.pages[item_id] = page
+        page.on_tick(hub.status())
+        page.on_show()
+        pending[0].set_child(page)
+        self._pending_workspace_loads.pop(item_id, None)
+        return GLib.SOURCE_REMOVE
 
     # ------------------------------------------------------------------ toast
     def toast(self, message):

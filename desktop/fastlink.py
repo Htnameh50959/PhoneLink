@@ -20,7 +20,7 @@ Files and clipboard between the computer and the phone.
                           over Bluetooth like the rest of remote control
 
 The desktop apps (PhoneLink window, Files "Send to phone", phone_send.py,
-the Custom Island extension) talk to the receiver over a Unix socket.
+the desktop Shell extension) talk to the receiver over a Unix socket.
 """
 
 import json
@@ -197,7 +197,6 @@ class Bridge:
         self.pc_files = PcFiles(log=log, send=self._bt_send, policy=self.remote.policy,
                                 send_files=self.send_files, expect_upload=self._expect_upload)
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
-        threading.Thread(target=self._report_progress, name="progress", daemon=True).start()
         threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
         threading.Thread(target=self._ping_loop, name="link-ping", daemon=True).start()
 
@@ -810,7 +809,7 @@ class Bridge:
 
     # ------------------------------------------------------------ progress --
     def progress(self):
-        """The batch moving now, with speed, for the island and the window (None when idle)."""
+        """The batch moving now, with speed, for the transfer window (None when idle)."""
         p = self.node.progress
         if not p:
             return None
@@ -822,28 +821,6 @@ class Bridge:
         return {**p, "peer": self.phone.get("alias") or p["peer"], "paused": self.node.paused.is_set(),
                 "speed": f"{mbit:.0f} Mbit/s" if mbit >= 10 else f"{mbit:.1f} Mbit/s",
                 "seconds_left": round(left) if left is not None else None}
-
-    def _report_progress(self):
-        """Show the transfer in the island while it runs (Custom Island's Transfer method)."""
-        last_sent = None
-        while True:
-            time.sleep(0.7)
-            p = self.progress()
-            if not p:
-                last_sent = None
-                continue
-            key = (p["started"], p["finished"])
-            if p["finished"] and last_sent == key:
-                continue  # the final state was shown once
-            last_sent = key
-            state = {k: p[k] for k in ("direction", "peer", "files", "total", "done", "finished", "failed", "speed")}
-            try:
-                subprocess.run(["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
-                                "--object-path", "/in/staad/CustomIsland",
-                                "--method", "in.staad.CustomIsland.Transfer", json.dumps(state)],
-                               capture_output=True, timeout=3)
-            except (OSError, subprocess.TimeoutExpired):
-                pass
 
     # --------------------------------------------------------- Wi-Fi Direct --
     def _offer(self, phone=None, force=False):

@@ -209,7 +209,7 @@ class Calls:
         ringing = call["state"] == "ringing"
         if ringing:
             body = " · ".join(x for x in (call["detail"], call["app"]) if x)
-            # Answer last: the island (and GNOME) make the last button the main one.
+            # Answer last so GNOME makes it the main button.
             actions = ["default", "Open", "decline", "Decline"]
             if call.get("can_silence") and not call.get("silenced"):
                 actions += ["silence", "Silence"]
@@ -220,8 +220,7 @@ class Calls:
             body = call["app"]
             actions = ["default", "Open", "hangup", "Hang up"]
             urgency = 1
-        # A fresh notification for every change, never an in-place update: the
-        # Custom Island keeps showing an updated one's old text, and holds on to it.
+        # A fresh notification for every change, so call state updates are visible.
         if call["id"]:
             self._close(call["id"])
         call["id"] = self._notify(0, self._summary(call), body, actions, urgency,

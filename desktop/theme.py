@@ -220,6 +220,11 @@ headerbar.pl-headerbar {{
 .pl-dim {{
     color: {text_dim};
 }}
+.pl-skeleton {{
+    background-color: {surface_alt};
+    border-radius: 7px;
+    min-height: 13px;
+}}
 .pl-mono {{
     font-family: monospace;
     font-size: 11px;

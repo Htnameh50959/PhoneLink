@@ -24,7 +24,7 @@ against the sources under `desktop/` and `android/app/src/`.
 ### 1.2 Process and data flow
 
 ```text
-Android (NotificationForwarder, CallRelay, ClipboardReceiver, FileTransfer, FastLink)
+Android (NotificationForwarder, CallRelay, FileTransfer, FastLink)
     │  Bluetooth RFCOMM (JSON messages, one per line)
     ▼
 desktop/phone_notify_receiver.py  ── spawns ──► desktop/phone_screen.py  (GTK window, H.264 via GStreamer)
@@ -78,13 +78,13 @@ Phase 2 (below) fixed all five. No working backend behaviour was removed.
 | Feature | Where |
 |---|---|
 | Notification forwarding with per-notification payload, app label and device name | `NotificationForwarder.java` → `phone_notify_receiver.show()` |
-| Notification history log + desktop popups (`notify-send` / Custom Island) | `notification_popups.py`, `LOG_PATH` |
+| Notification history log + desktop popups (`notify-send`) | `notification_popups.py`, `LOG_PATH` |
 | Filters: allowed apps, blocked keywords, quiet hours (incl. across midnight), one-hour mute, canned replies | `notification_policy.py` |
 | Notification actions: open, dismiss, inline reply (only where Android exposes them) | `fastlink._control_client` + `NotificationForwarder.RemoteActions` |
 | OTP detection with clipboard copy and 60 s expiry, redacted in history | `phone_notify_receiver.show()` |
 | Trusted-device pinning and unknown-device rejection | `store.py`, `trusted.json`, `--trust` / `--qr-scan` |
 | Multi-phone tracking and active-phone selection | `fastlink.Bridge.phone_devices`, `select_phone` |
-| Text and image clipboard transport (PNG/JPEG/WebP ≤ 1 MB) | `fastlink.send_clipboard*`, `ClipboardReceiver` |
+| Clipboard transport (PNG/JPEG/WebP ≤ 1 MB) | `fastlink.send_clipboard*`, Android share flow |
 | Phone → PC and PC → phone file transfer, 3 concurrent, resume from offset, cancel, destination folder | `filetransfer.py`, `phone_send.py`, `FileTransfer.java` |
 | Wi-Fi Direct group management through a privileged helper | `p2p_helper.py`, `notifybridge-p2p.service` |
 | Phone ring / stop ring / media play-pause-next-previous / open URL / share status | `fastlink` commands, `RemoteActivity` |
@@ -102,7 +102,7 @@ Phase 2 (below) fixed all five. No working backend behaviour was removed.
 | Session authentication | Trusted-Bluetooth-address pinning + one-time tokens for Wi-Fi Direct and screen streams | No per-session key exchange, no replay window, no forward secrecy |
 | Multiple devices | Transport and selection are real; the desktop now lists and selects phones | No independent window per phone; no per-device settings |
 | File management | Transfer and receipt work; Phase 2 added browsing/search/sort/delete of received files | No remote browsing of phone folders, no rename/new folder/upload targets on the phone |
-| Clipboard | Bidirectional text/image transport | No history UI before Phase 2 (now local); phone → PC still needs Island on Android 10+ |
+| Clipboard | Computer → phone sync; phone → computer text via Android share flow | Android blocks background clipboard reads; phone clipboard monitoring is not supported |
 | Task handoff | URL and text handoff work and are recorded | No document/photo/state payloads, no app-specific continuation |
 | Photo backup | None | No incremental engine, album model or backup ledger |
 | Notes and calendar | Phase 2 delivers a local-only workspace | No phone sync, no conflict resolution |

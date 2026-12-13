@@ -4,6 +4,7 @@
     <string name="phone_control_description">Lets your computer use this phone while PhoneLink shows its screen there: clicks become taps, the mouse wheel scrolls, and typing goes into the focused text box. Nothing happens unless this phone is sharing its screen with your computer.</string>
     <string name="sc_connect">Connect</string>
     <string name="sc_send_files">Send files</string>
+    <string name="sc_send_clipboard">Send clipboard</string>
     <string name="sc_transfers">Transfers</string>
     <string name="sc_computer_files">Computer files</string>
     <string name="sc_control_computer">Control PC</string>

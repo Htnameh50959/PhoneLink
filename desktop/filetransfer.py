@@ -202,7 +202,7 @@ class TransferNode:
         self.paused = threading.Event()       # set: hold the files we're sending (Pause)
         self.pending = None                   # an Accept / Decline question waiting
         self.ui_polled = 0.0                  # when the PhoneLink window last asked for it
-        self.progress = None                  # the batch moving now (for the island and the window)
+        self.progress = None                  # the batch moving now (for the transfer window)
         self.mcast = None
         self.routes = {}                      # (method, path) → handler(h, query, ip), e.g. the screen stream
         self.expected = {}                    # fingerprint → (folder, until): an upload the phone asked for

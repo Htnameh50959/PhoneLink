@@ -68,11 +68,6 @@ public class NotificationForwarder extends NotificationListenerService {
     public void onNotificationPosted(StatusBarNotification sbn) {
         Notification n = sbn.getNotification();
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
-        // The Island app's "Only in the island" mode removes an app's notification and
-        // puts a quiet copy of it back in the panel. The original was already sent,
-        // so sending the copy too shows the same notification twice ("Island (phone)").
-        if ("com.staad.island".equals(sbn.getPackageName())
-                && "shade_copies".equals(n.getChannelId())) return;
         // Calls get their own message (Answer / Decline on the computer), never a plain notification.
         if (CallRelay.isCall(n)) {
             // Our own "wants to send you files" prompt uses the call category to ring; it isn't a call.

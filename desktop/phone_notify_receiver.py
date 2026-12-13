@@ -217,20 +217,12 @@ def close_notification(phone, key):
 
 
 def set_desktop_clipboard(text):
-    """Put text from the phone on this computer's clipboard (through the Custom Island extension)."""
-    try:
-        r = subprocess.run(
-            ["gdbus", "call", "--session", "--dest", "org.gnome.Shell",
-             "--object-path", "/in/staad/CustomIsland",
-             "--method", "in.staad.CustomIsland.SetClipboard", text],
-            capture_output=True, text=True, timeout=5)
-        if r.returncode == 0:
-            return
-        log(f"Island clipboard: {r.stderr.strip()[:200]}")
-    except (OSError, subprocess.TimeoutExpired) as e:
-        log(f"Island clipboard: {e}")
+    """Put text from the phone on this computer's clipboard."""
     if shutil.which("wl-copy"):
         subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
+    elif shutil.which("xclip"):
+        subprocess.run(["xclip", "-selection", "clipboard", "-in"],
+                       input=text, text=True, timeout=5, check=False)
 
 
 def handle_connection(fd, device_name, device_addr=None, secret=None):
