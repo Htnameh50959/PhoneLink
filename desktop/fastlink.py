@@ -43,6 +43,7 @@ from terminal import Terminals
 from pc_files import PcFiles
 import api_tunnel
 import clipboard_filter
+import screen_lock
 import hub
 import quality
 import session as sessions
@@ -187,6 +188,7 @@ class Bridge:
                                  on_activity=self._touch)
         self.node.start()
         self.remote = Remote(log=log, send=self._bt_send, touch=self._touch, set_clipboard=set_clipboard)
+        self.stay_awake = screen_lock.StayAwake(log)
         self.remote.name_for = self._alias_for
         self.node.routes[("GET", API + "/screen")] = self.remote.serve_screen
         self.node.routes[("POST", API + "/mirror")] = self.remote.serve_mirror
@@ -212,6 +214,7 @@ class Bridge:
             self.bt = link
             self.bt_links[id(link)] = link
         self.remote.phone_name = link.name
+        self._update_stay_awake()
         # Tell the phone who we are and where to find us for file transfers.
         self._send_hello(link)
 
@@ -264,6 +267,7 @@ class Bridge:
                 epoch = self.connection_epoch
             else:
                 epoch = None
+        self._update_stay_awake()
         if phone_id and device_removed:
             self.calls.end_phone(phone_id)
         self.tunnel.fail_all(phone_id if device_removed else None)
@@ -274,19 +278,24 @@ class Bridge:
             threading.Thread(target=self._lock_after_disconnect, args=(epoch,),
                              name="walk-away-lock", daemon=True).start()
 
+    def _update_stay_awake(self):
+        """No idle suspend while a phone is connected (setting), so it can still
+        reach, and unlock, the computer after the screen locks."""
+        def wanted():
+            with self.lock:
+                connected = bool(self.bt_links)
+            return connected and bool(load_settings().get("stay_awake_with_phone", True))
+        threading.Thread(target=self.stay_awake.update, args=(wanted,), name="stay-awake", daemon=True).start()
+
     def _lock_after_disconnect(self, epoch):
         time.sleep(5)
         with self.lock:
             if self.bt is not None or self.connection_epoch != epoch:
                 return
         try:
-            result = subprocess.run(["loginctl", "lock-session"], capture_output=True,
-                                    text=True, timeout=5)
-        except (OSError, subprocess.TimeoutExpired) as error:
+            screen_lock.lock()
+        except Exception as error:  # noqa: BLE001 - GLib.Error or no graphical session
             self.log(f"Walk-away lock failed: {error}")
-            return
-        if result.returncode:
-            self.log(f"Walk-away lock failed: {result.stderr.strip()[:200]}")
 
     # ------------------------------------------------------ link quality --
     def note_rx(self, link):

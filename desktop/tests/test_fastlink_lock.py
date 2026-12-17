@@ -1,6 +1,4 @@
 import threading
-from types import SimpleNamespace
-
 import fastlink
 
 
@@ -26,15 +24,11 @@ def test_disconnect_locks_current_session(monkeypatch):
     bridge.connection_epoch = 12
     bridge.log = lambda message: None
     monkeypatch.setattr(fastlink.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(
-        fastlink.subprocess,
-        "run",
-        lambda command, **_kwargs: calls.append(command) or SimpleNamespace(returncode=0, stderr=""),
-    )
+    monkeypatch.setattr(fastlink.screen_lock, "lock", lambda: calls.append("lock"))
 
     bridge._lock_after_disconnect(12)
 
-    assert calls == [["loginctl", "lock-session"]]
+    assert calls == ["lock"]
 
 
 def test_reconnection_cancels_pending_lock(monkeypatch):
@@ -45,7 +39,7 @@ def test_reconnection_cancels_pending_lock(monkeypatch):
     bridge.connection_epoch = 13
     bridge.log = lambda message: None
     monkeypatch.setattr(fastlink.time, "sleep", lambda _seconds: None)
-    monkeypatch.setattr(fastlink.subprocess, "run", lambda *args, **kwargs: calls.append(args))
+    monkeypatch.setattr(fastlink.screen_lock, "lock", lambda: calls.append("lock"))
 
     bridge._lock_after_disconnect(12)
 

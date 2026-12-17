@@ -73,3 +73,9 @@ def test_power_errors_reach_the_phone(monkeypatch):
 def test_terminal_permission_defaults_on():
     assert remote_policy({})["terminal"] is True
     assert remote_policy({"remote": {"terminal": False}})["terminal"] is False
+
+
+def test_unlock_from_phone_is_allowed_by_default_and_can_be_turned_off():
+    from remote import remote_policy
+    assert remote_policy({})["unlock"] is True
+    assert remote_policy({"remote": {"unlock": False}})["unlock"] is False

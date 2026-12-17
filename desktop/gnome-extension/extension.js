@@ -34,6 +34,9 @@ const TILES = [
 ];
 // What still works without a connected phone.
 const OFFLINE_OK = new Set(['received', 'mute', 'calls']);
+// What the menu keeps on the lock screen: nothing that opens a window (it can't
+// show over the lock screen) or sends this computer's files or clipboard.
+const LOCKED_OK = new Set(['ring', 'mute']);
 const RING_S = 30;   // how long "Find phone" stays lit (the phone stops by itself too)
 
 export default class PhoneLinkExtension extends Extension {
@@ -61,6 +64,12 @@ export default class PhoneLinkExtension extends Extension {
         });
 
         this._startWatchers();
+        // "session-modes" keeps the extension on while the screen is locked, so the
+        // phone's call, Find phone, mute and media stay in the top bar there.
+        this._sessionModeId = Main.sessionMode.connect('updated', () => {
+            this._indicator?.menu.close();
+            this._render();
+        });
         this._refresh();
         this._panelTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
             this._refresh();
@@ -69,6 +78,10 @@ export default class PhoneLinkExtension extends Extension {
     }
 
     disable() {
+        if (this._sessionModeId) {
+            Main.sessionMode.disconnect(this._sessionModeId);
+            this._sessionModeId = null;
+        }
         this._stopWatchers();
         this._fastPoll(false);
         if (this._panelTimer) {
@@ -156,6 +169,7 @@ export default class PhoneLinkExtension extends Extension {
         settings.add_style_class_name('pl-settings');
         settings.connect('activate', () => this._action('page:settings'));
         menu.addMenuItem(settings);
+        this._settingsItem = settings;
     }
 
     // A menu row that holds our own widgets rather than one text label.
@@ -251,6 +265,8 @@ export default class PhoneLinkExtension extends Extension {
 
     // Runs action.py for what needs a dialog or a settings change.
     _action(action) {
+        if (this._locked() && action !== 'mute' && action !== 'unmute')
+            return;   // its window would open behind the lock screen
         try {
             GLib.spawn_async(null, ['/usr/bin/python3', `${this.path}/action.py`, action], null,
                 GLib.SpawnFlags.SEARCH_PATH, null);
@@ -372,8 +388,13 @@ export default class PhoneLinkExtension extends Extension {
             }
         }
 
+        const locked = this._locked();
+        this._cardButton.visible = !locked;
+        this._settingsItem.visible = !locked;
+
         // tiles
         for (const [id, button] of Object.entries(this._tiles)) {
+            button.visible = !locked || LOCKED_OK.has(id);
             const usable = !!phone || OFFLINE_OK.has(id);
             button.reactive = usable;
             button.opacity = usable ? 255 : 110;
@@ -386,6 +407,10 @@ export default class PhoneLinkExtension extends Extension {
         this._tiles.ring.child.get_last_child().text = this._ringing() ? 'Stop ringing' : 'Find phone';
         this._tiles.mute.child.get_last_child().text = this._muted() ? 'Muted 1 h' : 'Mute alerts';
         this._mediaItem.visible = !!phone;
+    }
+
+    _locked() {
+        return Main.sessionMode.isLocked;
     }
 
     _toggleClass(actor, name, on) {
@@ -515,6 +540,8 @@ export default class PhoneLinkExtension extends Extension {
     }
 
     _pollClipboard() {
+        if (this._locked())
+            return;   // nothing new is copied here while locked
         if (!this._conf.clipboard_auto_sync) {
             this._lastClip = null;
             return;
@@ -531,7 +558,7 @@ export default class PhoneLinkExtension extends Extension {
 
     _pollEdge() {
         const collab = this._conf.collab || {};
-        if (!collab.edge)
+        if (!collab.edge || this._locked())
             return;
         const now = GLib.get_monotonic_time() / 1000;
         if (now < this._edgeCooldown)

@@ -2,6 +2,11 @@ package com.notifybridge;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.content.Intent;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -91,6 +96,10 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     // power page
     private TextView battery;
     private TextView[] screenRow;
+    private TextView[] lockRow;
+    /** The computer's lock screen as last reported: null until it says. */
+    private Boolean pcLocked;
+    private static final int REQ_CONFIRM_UNLOCK = 4101;
     private LinearLayout commandList;
     private String shownCommands = "";
 
@@ -112,7 +121,6 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         motionPointerSensitivity = getMotionPointerSensitivity();
         sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
         gyroscope = sensorManager == null ? null : sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
 
         root = new LinearLayout(this);
@@ -355,20 +363,6 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(subtitle);
         header.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
-        if (Prefs.remoteURL(this)) {
-            TextView openUrl = text(13, R.color.on_accent, true);
-            openUrl.setText("URL");
-            openUrl.setGravity(Gravity.CENTER);
-            openUrl.setMinWidth(dp(48));
-            openUrl.setMinimumHeight(dp(48));
-            openUrl.setPadding(dp(10), 0, dp(10), 0);
-            openUrl.setBackground(round(color(R.color.accent), 12));
-            openUrl.setClickable(true);
-            openUrl.setFocusable(true);
-            openUrl.setContentDescription("Open URL on computer");
-            openUrl.setOnClickListener(v -> showUrlDialog());
-            header.addView(openUrl, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        }
         root.addView(header);
     }
 
@@ -431,6 +425,13 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     private void updateStream() {
+        // Stay awake only while watching the computer's screen or presenting slides
+        // (no touches for minutes). Elsewhere the phone sleeps and locks as usual.
+        if (resumed && (tab == SCREEN || tab == SLIDES)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
         if (stream == null) return;
         if (resumed && tab == SCREEN && Prefs.remoteScreen(this)) {
             stream.start(screenQuality());
@@ -974,7 +975,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
 
         LinearLayout power = card();
         screenRow = powerRow(power, "Screen off", "Only the display: music and downloads carry on", "screen_toggle", null);
-        powerRow(power, "Lock", "Locks the screen", "lock", null);
+        lockRow = powerRow(power, "Lock", "Locks the screen", "lock_toggle", null);
         powerRow(power, "Sleep", "Suspends the computer", "suspend", "Put the computer to sleep?");
         powerRow(power, "Restart", "Unsaved work in open apps may be lost", "reboot", "Restart the computer?");
         powerRow(power, "Shut down", "Unsaved work in open apps may be lost", "poweroff", "Shut the computer down?");
@@ -1198,10 +1199,64 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         }
         if ("open-url".equals(action)) {
             showUrlDialog();
+        } else if ("lock_toggle".equals(action)) {
+            if (Boolean.TRUE.equals(pcLocked)) confirmThenUnlock();
+            else {
+                rc.command("power", "lock");
+                toast("Lock…");
+            }
         } else {
             rc.command("power", action);
             toast(title + "…");
         }
+    }
+
+    /**
+     * Unlocking the computer skips its password, so the phone's owner proves it's
+     * them first: fingerprint / face, or the phone's PIN, pattern or password.
+     */
+    private void confirmThenUnlock() {
+        KeyguardManager km = getSystemService(KeyguardManager.class);
+        if (km == null || !km.isDeviceSecure()) {
+            toast("Set a screen lock on this phone first: unlocking the computer needs it");
+            return;
+        }
+        String title = "Unlock " + Prefs.deviceName(this);
+        if (Build.VERSION.SDK_INT >= 30) {
+            BiometricPrompt prompt = new BiometricPrompt.Builder(this)
+                    .setTitle(title)
+                    .setSubtitle("Confirm it's you")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
+                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                    .build();
+            prompt.authenticate(new CancellationSignal(), getMainExecutor(),
+                    new BiometricPrompt.AuthenticationCallback() {
+                        @Override
+                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                            sendUnlock();
+                        }
+                    });
+        } else {
+            @SuppressWarnings("deprecation")
+            Intent confirm = km.createConfirmDeviceCredentialIntent(title, "Confirm it's you");
+            if (confirm == null) sendUnlock();  // isDeviceSecure() said yes: shouldn't happen
+            else startActivityForResult(confirm, REQ_CONFIRM_UNLOCK);
+        }
+    }
+
+    private void sendUnlock() {
+        if (!rc.connected()) {
+            toast("Not connected to " + Prefs.deviceName(this));
+            return;
+        }
+        rc.command("power", "unlock");
+        toast("Unlocking…");
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_CONFIRM_UNLOCK && resultCode == RESULT_OK) sendUnlock();
     }
 
     /** Show a dialog asking the user for a URL, then send open-url command. */
@@ -1326,6 +1381,12 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             screenRow[0].setText(on ? "Screen off" : "Screen on");
             screenRow[1].setText(on ? "Only the display: music and downloads carry on"
                     : "The display is off. Tap to turn it back on (a touch on the touchpad does too)");
+        }
+        if (!s.isNull("locked") && s.has("locked")) {
+            pcLocked = s.optBoolean("locked");
+            lockRow[0].setText(pcLocked ? "Unlock" : "Lock");
+            lockRow[1].setText(pcLocked ? "The screen is locked. Unlock it with your fingerprint or PIN"
+                    : "Locks the screen");
         }
         JSONObject bat = s.optJSONObject("battery");
         battery.setText(bat == null ? "Plugged in"

@@ -4,5 +4,6 @@
   "description": "PhoneLink shortcuts in the GNOME top bar, clipboard sync and shared mouse",
   "version": 4,
   "settings-schema": "org.gnome.shell.extensions.phone-link",
+  "session-modes": ["user", "unlock-dialog"],
   "shell-version": ["45", "46", "47", "48"]
 }

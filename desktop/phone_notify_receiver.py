@@ -31,6 +31,7 @@ import discovery
 from fastlink import Bridge, BtLink
 from notification_policy import load_settings, should_forward
 from notification_popups import NotificationPopups
+import screen_lock
 import session as session_layer
 from store import load_trusted, save_trusted
 
@@ -216,13 +217,46 @@ def close_notification(phone, key):
         popups.close(phone, key)
 
 
+_held_clip = None  # copied on the phone while the screen was locked
+
+
 def set_desktop_clipboard(text):
-    """Put text from the phone on this computer's clipboard."""
-    if shutil.which("wl-copy"):
-        subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
-    elif shutil.which("xclip"):
-        subprocess.run(["xclip", "-selection", "clipboard", "-in"],
-                       input=text, text=True, timeout=5, check=False)
+    """Put text from the phone on this computer's clipboard.
+
+    On Wayland a client can set the clipboard only with a focused window, and the
+    lock screen has the focus: wl-copy would wait and give up. Hold the text until
+    the screen is unlocked instead, so pasting after unlocking gives the copy."""
+    global _held_clip
+    if screen_lock.is_locked():
+        _held_clip = text
+        log("Screen is locked: the phone's copy goes on the clipboard when it's unlocked")
+        return
+    try:
+        if shutil.which("wl-copy"):
+            subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
+        elif shutil.which("xclip"):
+            subprocess.run(["xclip", "-selection", "clipboard", "-in"],
+                           input=text, text=True, timeout=5, check=False)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"Couldn't set the clipboard: {error}")
+
+
+def _lock_changed(locked):
+    """Tell the phone (its Remote PC shows Lock or Unlock), and on unlock give the
+    clipboard the copy made meanwhile."""
+    if bridge is not None:
+        bridge.remote.on_command({"cmd": "status"})
+    if not locked:
+        _release_held_clip()
+
+
+def _release_held_clip():
+    global _held_clip
+    text, _held_clip = _held_clip, None
+    if text is not None:
+        # a moment for the desktop to take focus back from the lock screen
+        GLib.timeout_add(800, lambda: (threading.Thread(target=set_desktop_clipboard, args=(text,),
+                                                        daemon=True).start(), False)[1])
 
 
 def handle_connection(fd, device_name, device_addr=None, secret=None):
@@ -517,6 +551,7 @@ def main():
     except dbus.DBusException as e:
         log(f"Desktop notification service unavailable: {e.get_dbus_message()}")
     log(f"Desktop apps talk to the receiver on {bridge.serve_control()}")
+    screen_lock.on_change(_lock_changed)
 
     # Publish _phonelink._tcp so the phone can find this computer by name on the
     # local network. Bluetooth remains the transport; this only saves typing an

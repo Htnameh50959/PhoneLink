@@ -39,6 +39,7 @@ from concurrent.futures import ThreadPoolExecutor
 import gi
 from gi.repository import Gio, GLib
 from mirror_sessions import MirrorSessions
+import screen_lock
 from url_utils import validate_http_url
 
 try:
@@ -85,7 +86,7 @@ COMMAND_PERMISSION = {"media": "media", "volume": "media", "brightness": "media"
                       "power": "power", "run": "commands"}
 CONFIRM_POWER = ("logout", "suspend", "poweroff", "reboot")
 POWER_WORDS = {"logout": "Sign out", "suspend": "Sleep", "poweroff": "Shut down", "reboot": "Restart",
-               "lock": "Lock", "screen_off": "Screen off", "screen_on": "Screen on",
+               "lock": "Lock", "unlock": "Unlock", "screen_off": "Screen off", "screen_on": "Screen on",
                "screen_toggle": "Screen off/on", "open-url": "Open link", "bluetooth": "Bluetooth"}
 
 
@@ -99,7 +100,7 @@ def remote_policy(settings):
     """The phone's permissions on this computer, with safe defaults."""
     policy = {"pointer": True, "keyboard": True, "screen": True, "media": True, "power": True,
               "commands": True, "terminal": True, "files": True, "privacy": False,
-              "timeout_s": 180, "confirm_power": False}
+              "timeout_s": 180, "confirm_power": False, "unlock": True}
     policy.update((settings or {}).get("remote") or {})
     try:
         policy["timeout_s"] = min(max(int(policy["timeout_s"]), 30), 3600)
@@ -428,16 +429,18 @@ class Remote:
                 self._brightness(action, msg.get("value"))
             elif cmd == "power":
                 self._power(action, msg.get("value"))
-                if action != "screen_toggle":
+                if action not in ("screen_toggle", "lock", "unlock"):
                     return
             elif cmd == "run":
                 self._run(msg.get("index"), msg.get("name"))
             elif cmd != "status":
                 return
-            if cmd in ("media", "volume", "brightness", "power"):
+            if cmd == "power" and action in ("lock", "unlock"):
+                time.sleep(1.0)   # the lock screen takes a moment to come or go
+            elif cmd in ("media", "volume", "brightness", "power"):
                 time.sleep(0.25)  # let the player / mixer catch up before reporting
             self.send({"type": "remote_status", **self.status()}, phone)
-        except (GLib.Error, OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
+        except (GLib.Error, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError) as e:
             self.log(f"Remote {cmd} {action or ''}: {e}")
             self._tell(phone, error=f"{POWER_WORDS.get(action, cmd.capitalize())} didn't work: {_brief(e)}")
 
@@ -469,7 +472,8 @@ class Remote:
         return {"volume": vol, "muted": muted, "brightness": self._get_brightness(),
                 "battery": self._battery(), "player": self._player_status(),
                 "commands": [c["name"] for c in self._commands()],
-                "screen": Gst is not None, "display_on": self._display_is_on()}
+                "screen": Gst is not None, "display_on": self._display_is_on(),
+                "locked": screen_lock.is_locked()}
 
     # media ---------------------------------------------------------------
     def _players(self):
@@ -645,11 +649,13 @@ class Remote:
         elif action == "screen_toggle":
             self._power("screen_on" if self._display_is_on() is False else "screen_off")
         elif action == "lock":
-            try:
-                self.bus.call_sync("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver",
-                                   "Lock", None, None, 0, 3000, None)
-            except GLib.Error:
-                subprocess.run(["loginctl", "lock-sessions"], timeout=5, check=False)
+            screen_lock.lock()
+        elif action == "unlock":
+            # The phone asked for its owner's fingerprint / PIN first; the link is a
+            # bonded (encrypted) Bluetooth connection. The computer can turn this off.
+            if not self.policy().get("unlock", True):
+                raise RuntimeError("Unlocking from the phone is turned off on the computer")
+            screen_lock.unlock()
         elif action == "bluetooth":
             self._toggle_bluetooth()
         elif action == "open-url":
