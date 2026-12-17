@@ -40,8 +40,9 @@ public final class PhoneControlService extends AccessibilityService {
     private static volatile boolean collab;
     private android.view.View cursor;
 
-    static void setCollab(boolean on) {
+    static void setCollab(Context c, boolean on) {
         collab = on;
+        use(c, "collab", on);
         PhoneControlService s = instance;
         if (s != null) s.main.post(() -> {
             if (!on) s.hideCursor();
@@ -115,26 +116,91 @@ public final class PhoneControlService extends AccessibilityService {
         instance = this;
     }
 
+    // ------------------------------------------------- on only while in use --
+    //
+    // Payment and banking apps warn about ("risky app") any app whose Accessibility
+    // service is on, because scammers use such services to control phones remotely.
+    // So when PhoneLink may switch the service itself (WRITE_SECURE_SETTINGS, granted
+    // once over USB:
+    //     adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS
+    // ) it is on only while the computer is actually controlling the phone (screen
+    // mirror with control, shared mouse) and switched off again shortly after.
+
+    private static final long IDLE_OFF_MS = 10_000;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final java.util.Set<String> sessions =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static volatile Context appCtx;
+    private static final Runnable settle = () -> {
+        Context c = appCtx;
+        if (c != null) repair(c);
+    };
+
+    /** PhoneLink can switch the service on and off itself (WRITE_SECURE_SETTINGS granted). */
+    static boolean canSwitch(Context c) {
+        return c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** Control from the computer works now, or will as soon as a session starts. */
+    static boolean available(Context c) {
+        return Prefs.controlWanted(c) && (enabled() || canSwitch(c));
+    }
+
+    /** PhoneLink may open a screen from the background (Android 10+ restriction). */
+    static boolean canOpenScreens(Context c) {
+        return (enabled() && Prefs.controlWanted(c)) || Settings.canDrawOverlays(c);
+    }
+
+    /** A control session ({@code why}) started or ended. */
+    static void use(Context c, String why, boolean on) {
+        appCtx = c.getApplicationContext();
+        if (on) sessions.add(why); else sessions.remove(why);
+        MAIN.removeCallbacks(settle);
+        if (on) MAIN.post(settle); else MAIN.postDelayed(settle, IDLE_OFF_MS);
+    }
+
     /**
-     * vivo's i Manager keeps switching third-party Accessibility services off. With
-     * WRITE_SECURE_SETTINGS granted once over USB
-     *     adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS
-     * PhoneLink switches this one back on (only if you turned it on and didn't turn
-     * it off from PhoneLink's own row). Called every 30 s while the notification
-     * listener runs, and when the app is opened.
+     * Put the service in the state it should be in: on during a control session,
+     * off otherwise. vivo's i Manager also switches it off; during a session it is
+     * switched back on. Called every 30 s while the notification listener runs,
+     * when the app is opened, and when a session starts or ends. Does nothing
+     * without WRITE_SECURE_SETTINGS (then it's up to Settings › Accessibility).
      */
     static void repair(Context c) {
-        if (allowed(c) || !Prefs.controlWanted(c)) return;
-        if (c.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        appCtx = c.getApplicationContext();
+        if (!canSwitch(c)) return;
+        boolean need = Prefs.controlWanted(c) && !sessions.isEmpty();
+        if (need != allowed(c)) setAllowed(c, need);
+    }
+
+    private static void setAllowed(Context c, boolean on) {
         try {
-            String cur = Settings.Secure.getString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-            String me = new ComponentName(c, PhoneControlService.class).flattenToString();
-            String list = TextUtils.isEmpty(cur) ? me : cur + ":" + me;
-            Settings.Secure.putString(c.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list);
-            Settings.Secure.putInt(c.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 1);
-            android.util.Log.i("PhoneLinkControl", "Accessibility was turned off; switched it back on");
-        } catch (SecurityException ignored) {
+            android.content.ContentResolver cr = c.getContentResolver();
+            String cur = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            ComponentName me = new ComponentName(c, PhoneControlService.class);
+            StringBuilder list = new StringBuilder();
+            if (!TextUtils.isEmpty(cur)) {
+                for (String s : cur.split(":")) {
+                    if (s.isEmpty() || me.equals(ComponentName.unflattenFromString(s))) continue;
+                    if (list.length() > 0) list.append(':');
+                    list.append(s);
+                }
+            }
+            if (on) {
+                if (list.length() > 0) list.append(':');
+                list.append(me.flattenToString());
+            }
+            Settings.Secure.putString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, list.toString());
+            if (on) {
+                Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            } else if (list.length() == 0) {
+                Settings.Secure.putInt(cr, Settings.Secure.ACCESSIBILITY_ENABLED, 0);
+            }
+            android.util.Log.i("PhoneLinkControl", on ? "Control session: Accessibility on"
+                    : "No control session: Accessibility off");
+        } catch (SecurityException e) {
+            android.util.Log.w("PhoneLinkControl", "Couldn't switch Accessibility", e);
         }
     }
 

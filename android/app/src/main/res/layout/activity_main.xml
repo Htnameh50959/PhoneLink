@@ -306,6 +306,33 @@
                 android:singleLine="true"
                 android:textColor="@color/text2"
                 android:textSize="12.5sp" />
+
+            <!-- Incoming request: answer right here, not only in the notification -->
+            <LinearLayout
+                android:id="@+id/transferAsk"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:orientation="horizontal"
+                android:visibility="gone">
+
+                <Button
+                    android:id="@+id/btnTransferDecline"
+                    style="@style/RowButton"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="Decline" />
+
+                <Button
+                    android:id="@+id/btnTransferAccept"
+                    style="@style/RowButton"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/btn_primary"
+                    android:textColor="@color/on_accent"
+                    android:text="Accept" />
+            </LinearLayout>
         </LinearLayout>
 
         <TextView
@@ -626,6 +653,18 @@
                         android:id="@+id/swClipboardImage"
                         style="@style/RowSwitch"
                         android:contentDescription="Sync image clipboard" />
+                </LinearLayout>
+
+                <View style="@style/Divider.Full" />
+
+                <LinearLayout style="@style/Row">
+                    <LinearLayout style="@style/RowText">
+                        <TextView style="@style/RowTitle" android:text="Phone to computer, automatic" />
+                        <TextView
+                            android:id="@+id/clipboardAutoSub"
+                            style="@style/RowSub"
+                            android:text="Off" />
+                    </LinearLayout>
                 </LinearLayout>
 
                 <Button

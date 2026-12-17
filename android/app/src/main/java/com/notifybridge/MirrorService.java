@@ -165,6 +165,7 @@ public final class MirrorService extends Service {
 
         }, main);
         instance = this;
+        PhoneControlService.use(this, "mirror", true); // clicks from the computer during the mirror
         NotificationManager nm0 = getSystemService(NotificationManager.class);
         if (nm0 != null) nm0.cancel(ASK_ID);
         worker = new Thread(this::run, "mirror");
@@ -176,6 +177,7 @@ public final class MirrorService extends Service {
     public void onDestroy() {
         stopped = true;
         instance = null;
+        PhoneControlService.use(this, "mirror", false);
         closeSocket();
         if (worker != null) worker.interrupt();
         if (display != null) display.release();
@@ -380,7 +382,7 @@ public final class MirrorService extends Service {
         JSONObject info = new JSONObject();
         try {
             info.put("w", w).put("h", h).put("control",
-                    PhoneControlService.enabled() && Prefs.controlWanted(this));
+                    PhoneControlService.available(this));
             info.put("fps", fps).put("bitrate", bitrate).put("preset", preset)
                     .put("max_short", maxShort).put("adaptive", adaptive);
         } catch (JSONException ignored) {
@@ -518,7 +520,7 @@ public final class MirrorService extends Service {
     static void ask(Context c) {
         if (!Prefs.screenSharing(c)) return;
         if (running()) return;
-        if (PhoneControlService.enabled() && Prefs.controlWanted(c)) {
+        if (PhoneControlService.canOpenScreens(c)) {
             try {
                 start(c);
                 return;

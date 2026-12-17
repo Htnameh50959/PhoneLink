@@ -84,7 +84,7 @@ public final class AccessActivity extends Activity {
                 () -> startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
                         Uri.parse("package:" + getPackageName()))));
         row("Control from computer", "Clicks and typing from the computer, second screen and shared mouse",
-                PhoneControlService.enabled() && Prefs.controlWanted(this),
+                PhoneControlService.available(this),
                 () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
     }
 

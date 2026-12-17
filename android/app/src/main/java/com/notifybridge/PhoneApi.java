@@ -130,7 +130,7 @@ final class PhoneApi {
                 && granted(Manifest.permission.WRITE_CALENDAR));
         perms.put("camera", granted(Manifest.permission.CAMERA));
         perms.put("rotate", Build.VERSION.SDK_INT < 23 || android.provider.Settings.System.canWrite(ctx));
-        perms.put("control", PhoneControlService.enabled() && Prefs.controlWanted(ctx));
+        perms.put("control", PhoneControlService.available(ctx));
         j.put("permissions", perms);
         File root = root();
         StatFs fs = new StatFs(root.getPath());

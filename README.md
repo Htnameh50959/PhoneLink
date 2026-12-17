@@ -91,7 +91,7 @@ The phone app's **Features** section gives each capability its own on/off switch
 | Computer controls | Open links on computer | Lets the phone send an `http`/`https` link to the computer's browser. |
 | Computer controls | Custom computer commands | Runs commands configured by the user on the computer. |
 | Phone controls | Share phone screen | Allows starting a phone-screen stream to the computer; Android still asks for confirmation. |
-| Phone controls | Control phone from computer | Allows remote touch, scrolling and typing; requires enabling PhoneLink in Accessibility settings. |
+| Phone controls | Control phone from computer | Allows remote touch, scrolling and typing; requires Accessibility; with the `WRITE_SECURE_SETTINGS` grant PhoneLink turns it on only during a control session. |
 | Phone controls | Ring phone remotely | Allows the computer to ring or stop ringing the phone. |
 | Phone controls | Control phone media | Allows playback controls from the computer. |
 | Phone controls | Open links on phone | Allows the computer to open web links on the phone. |
@@ -107,10 +107,10 @@ Keep the phone and computer paired and connected before testing. In the phone ap
 | Category | How to use and safely test |
 |---|---|
 | **Notifications & calls** | Turn on **Forward notifications**, then tap **Send test** on the app's main screen; the test notification should appear on the computer. To test real notification forwarding, create a harmless notification on the phone. For **Ongoing notifications**, start a music playback or download and confirm its ongoing notification appears. Test **Open**, **Dismiss**, **Reply**, and **Open notification links** with a non-sensitive notification that offers the relevant action; replies only work for apps that expose Android inline replies, and link opening needs a web link in the notification. For **Calls on computer**, grant the requested phone/call permissions and test only with a consenting caller or a test call; the computer should show the call and available controls. **Share verification codes** can expose sensitive codes to the paired computer, so leave it off unless you need it and do not test it with a real login code. |
-| **Clipboard sync** | Enable **Sync text clipboard** or **Sync image clipboard**, then copy harmless sample text or an image on one device and paste on the other. On Android, background clipboard access is restricted; share text to PhoneLink manually. Image sync supports PNG, JPEG, and WebP up to 1 MB. |
+| **Clipboard sync** | Enable **Sync text clipboard** or **Sync image clipboard**, then copy harmless sample text or an image on one device and paste on the other. Phone → computer is automatic after the one-time USB setup under "Sending files and the clipboard". Image sync supports PNG, JPEG, and WebP up to 1 MB. |
 | **File transfer** | Enable the direction you need. To send from the phone, use Android Share and choose **PhoneLink**; to receive, send a small, non-private test file from the computer. Check the destination in `~/Downloads/Phone` on the computer or **Download/PhoneLink** on the phone. Computer-to-phone transfers also need the PC Wi-Fi Direct helper installed. The phone's **Transfers** screen can show or cancel active transfers. |
 | **Computer controls** | Open **Remote control** on the phone. **Touchpad**, **Keyboard**, **Screen**, **Media**, and **Slides** use their matching tabs; first test pointer and typing in a harmless text editor, screen viewing with no private content visible, media with a disposable audio/video track, and slides with a test presentation. **Open URL on computer** sends a safe `https://` link to the computer browser. **Power** controls and **Custom commands** can cause significant changes on the computer: do not use restart, shut down, sign out, or an unfamiliar command as a test. Custom commands only work when configured on the computer in `~/.config/phone-notify/commands.json`. Remote desktop controls require a supported GNOME session. |
-| **Phone controls** | **Share phone screen**: start a screen-sharing request from the computer and approve Android's screen-capture prompt on the phone. **Control phone from computer**: enable PhoneLink under Android Accessibility settings, then test touch or typing only on a harmless screen; the Android service may remain enabled in system settings while PhoneLink blocks its own controls when the switch is off. **Ring phone remotely**: start ringing from the computer and use its stop control. **Control phone media**: play a test track and use the computer's media controls. **Open links on phone**: send a safe `https://` link from the computer and confirm Android opens it. **Share phone status**: check the computer's Phone section for battery, charging, and signal. |
+| **Phone controls** | **Share phone screen**: start a screen-sharing request from the computer and approve Android's screen-capture prompt on the phone. **Control phone from computer**: enable PhoneLink under Android Accessibility settings, then test touch or typing only on a harmless screen; without the `WRITE_SECURE_SETTINGS` grant the Android service stays enabled in system settings (PhoneLink blocks its own controls when the switch is off); with it, PhoneLink turns the service on only during a control session. **Ring phone remotely**: start ringing from the computer and use its stop control. **Control phone media**: play a test track and use the computer's media controls. **Open links on phone**: send a safe `https://` link from the computer and confirm Android opens it. **Share phone status**: check the computer's Phone section for battery, charging, and signal. |
 | **History** | Turn on **Recently sent list**, send the test notification, and confirm it appears in the phone app's **Recently sent** section. Turn the switch off to hide the list and clear its recent entries. |
 
 #### Test results so far
@@ -123,7 +123,19 @@ The Android debug build and installation succeeded. In the connected test setup,
 |---|---|
 | Phone → PC | Share any files or photos to **PhoneLink** ("Send to computer"). They arrive in `~/Downloads/Phone`. |
 | PC → phone | **Send files** in the PhoneLink window, right-click → **Scripts → Send to phone** in Files, or `desktop/phone_send.py FILE...`. They arrive in **Download/PhoneLink** on the phone. |
-| Clipboard | Copy on the computer and paste on the phone. Android restricts background clipboard access; share text to PhoneLink to send it from the phone to the computer. Switch it off in the phone app. |
+| Clipboard | Copy on one device and paste on the other. Phone → computer is automatic after the one-time setup below; without it, it works only while PhoneLink is open (or with **Send clipboard to computer** / the share sheet). Switch it off in the phone app. |
+
+**One-time phone setup over USB** (Android 10+ hides copies from apps in the background):
+
+```sh
+adb shell pm grant com.notifybridge android.permission.READ_LOGS              # notice copies in any app
+adb shell appops set com.notifybridge SYSTEM_ALERT_WINDOW allow               # read them without a tap
+adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS  # Accessibility only during control
+```
+
+Open PhoneLink once afterwards; Android 13+ asks to allow log access (answer **Allow**; it asks again after a reboot or when the app is restarted). Android 12+ shows a short "PhoneLink pasted from your clipboard" note on each copy it sends.
+
+**Payment apps ("risky app" warning).** UPI and banking apps warn about any app whose Accessibility service is on. With `WRITE_SECURE_SETTINGS` granted, PhoneLink turns its Accessibility service on only while the computer controls the phone (mirror with control, shared mouse) and turns it off 10 s after. Payment apps will still warn during a mirror or control session, and that warning is correct. Without that grant, the service stays on as long as you leave it on in Settings › Accessibility, so turn it off there when you aren't using control.
 
 Like LocalSend, every file travels on a connection of its own, three at a time, so several files share the link's full speed and notifications never wait behind a big file.
 

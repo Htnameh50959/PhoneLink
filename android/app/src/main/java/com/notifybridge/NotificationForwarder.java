@@ -155,6 +155,7 @@ public class NotificationForwarder extends NotificationListenerService {
         // This service lives as long as notification access is on: keep the link to the computer up.
         BluetoothSender.get(this).keepConnected();
         FileTransfer.get(this).start(); // the computer can send us files
+        ClipboardWatcher.get(this).start(false); // copied on the phone → computer
     }
 
     private final android.os.Handler guard = new android.os.Handler(android.os.Looper.getMainLooper());

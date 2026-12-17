@@ -244,13 +244,20 @@ final class FastLink {
         }
     }
 
-    /** Open the transfer screen if PhoneLink is on screen (else the notification does it). */
+    /** Open the Accept / Decline screen: in PhoneLink if it is open, over other apps if allowed; else the notification. */
     private void showInApp() {
         main.post(() -> {
             android.app.Activity a = resumed;
-            if (a == null || a instanceof TransferActivity) return;
+            if (a instanceof TransferActivity) return;
             try {
-                a.startActivity(new Intent(a, TransferActivity.class));
+                if (a != null) {
+                    a.startActivity(new Intent(a, TransferActivity.class));
+                } else if (PhoneControlService.canOpenScreens(ctx)) {
+                    // In another app: pop the Accept / Decline screen up over it
+                    // (allowed with "Display over other apps").
+                    ctx.startActivity(new Intent(ctx, TransferActivity.class)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
             } catch (RuntimeException ignored) {
             }
         });
@@ -1011,10 +1018,10 @@ final class FastLink {
                 ExtensionActivity.close();
                 break;
             case "collab_start":
-                PhoneControlService.setCollab(true);
+                PhoneControlService.setCollab(ctx, true);
                 break;
             case "collab_stop":
-                PhoneControlService.setCollab(false);
+                PhoneControlService.setCollab(ctx, false);
                 break;
             case "mirror_stop":
                 main.post(() -> ctx.stopService(new android.content.Intent(ctx, MirrorService.class)));
@@ -1256,8 +1263,9 @@ final class FastLink {
         try {
             // Leave any old group first: a phone runs one at a time.
             p2p.removeGroup(channel, new WifiP2pManager.ActionListener() {
-                @Override public void onSuccess() { createGroup(config); }
-                @Override public void onFailure(int reason) { createGroup(config); }
+                // The old group takes a moment to go; asking at once often gets BUSY.
+                @Override public void onSuccess() { main.postDelayed(() -> createGroup(config, 0), 500); }
+                @Override public void onFailure(int reason) { createGroup(config, 0); }
             });
         } catch (SecurityException e) {
             hostFailed("Allow Nearby devices for PhoneLink on the phone");
@@ -1266,13 +1274,40 @@ final class FastLink {
 
     @android.annotation.TargetApi(29)
     @SuppressWarnings("MissingPermission")
-    private void createGroup(WifiP2pConfig config) {
+    private void createGroup(WifiP2pConfig config, int attempt) {
         try {
             p2p.createGroup(channel, config, new WifiP2pManager.ActionListener() {
                 @Override public void onSuccess() { main.postDelayed(() -> reportGroup(0), 300); }
                 @Override public void onFailure(int reason) {
-                    hostFailed(reason == WifiP2pManager.P2P_UNSUPPORTED ? "This phone has no Wi-Fi Direct"
-                            : "Turn on the phone's Wi-Fi (it doesn't need to join a network) and try again");
+                    android.util.Log.w("PhoneLink", "Wi-Fi Direct group failed, reason " + reason
+                            + " (try " + (attempt + 1) + ")");
+                    if (reason == WifiP2pManager.P2P_UNSUPPORTED) {
+                        hostFailed("This phone has no Wi-Fi Direct");
+                        return;
+                    }
+                    android.net.wifi.WifiManager wifi = ctx.getSystemService(android.net.wifi.WifiManager.class);
+                    if (wifi != null && !wifi.isWifiEnabled()) {
+                        hostFailed("Turn on the phone's Wi-Fi (it doesn't need to join a network) and try again");
+                        return;
+                    }
+                    // BUSY / ERROR: a scan, an old group or the hotspot still holds Wi-Fi Direct. Retry.
+                    if (attempt < 4) {
+                        if (attempt == 1) {
+                            try {
+                                p2p.stopPeerDiscovery(channel, null);
+                                p2p.cancelConnect(channel, null);
+                                p2p.removeGroup(channel, null);
+                            } catch (SecurityException ignored) {
+                            }
+                        }
+                        main.postDelayed(() -> createGroup(config, attempt + 1), 1200L * (attempt + 1));
+                        return;
+                    }
+                    hostFailed(reason == WifiP2pManager.BUSY
+                            ? "Wi-Fi Direct is busy on the phone. Turn off the hotspot and other "
+                                    + "Wi-Fi Direct / Nearby Share use, then try again"
+                            : "Wi-Fi Direct failed on the phone. Turn Wi-Fi off and on, "
+                                    + "make sure the hotspot is off, then try again");
                 }
             });
         } catch (SecurityException e) {
@@ -1458,6 +1493,7 @@ final class FastLink {
             }
             published = true;
             Uri clipUri = uri;
+            ClipboardWatcher.get(ctx).setByUs();
             main.post(() -> {
                 ClipboardManager manager = ctx.getSystemService(ClipboardManager.class);
                 if (manager != null) {
@@ -1495,6 +1531,7 @@ final class FastLink {
         if (text == null || text.isEmpty() || !Prefs.clipboardText(ctx)) return;
         lastFromComputer = text;
         lastFromComputerAt = SystemClock.elapsedRealtime();
+        ClipboardWatcher.get(ctx).setByUs();
         main.post(() -> {
             ClipboardManager cm = ctx.getSystemService(ClipboardManager.class);
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("From " + Prefs.deviceName(ctx), text));

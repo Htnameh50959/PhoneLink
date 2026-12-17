@@ -199,6 +199,7 @@ class Bridge:
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
         threading.Thread(target=self._ping_loop, name="link-ping", daemon=True).start()
+        threading.Thread(target=self._watch_ips, name="ip-watch", daemon=True).start()
 
     def _touch(self):
         self.last_activity = time.time()
@@ -212,13 +213,34 @@ class Bridge:
             self.bt_links[id(link)] = link
         self.remote.phone_name = link.name
         # Tell the phone who we are and where to find us for file transfers.
+        self._send_hello(link)
+
+    def _send_hello(self, link, ips=None):
         try:
             link.send({"type": "pc_hello", "protocol": sessions.PROTOCOL_VERSION,
                        "auth": "hmac-sha256", "fingerprint": self.node.me.fingerprint,
                        "port": self.node.me.port, "alias": self.node.me.alias,
-                       "ips": local_ips()})
+                       "ips": ips if ips is not None else local_ips()})
         except OSError:
             pass
+
+    def _watch_ips(self):
+        """Joining another Wi-Fi (the phone's hotspot, say) after Bluetooth connected
+        changes this computer's address. Tell the phones the new one, or the screen
+        and files look for us at the old address and fall back to Wi-Fi Direct."""
+        last = sorted(local_ips())
+        while True:
+            time.sleep(3)
+            now = sorted(local_ips())
+            if now == last:
+                continue
+            last = now
+            with self.lock:
+                links = list({id(l): l for l in self.bt_links.values()}.values())
+            if links:
+                self.log(f"Network changed ({', '.join(now) or 'no address'}): telling the phone")
+            for link in links:
+                self._send_hello(link, now)
 
     def bt_detached(self, link):
         with self.lock:

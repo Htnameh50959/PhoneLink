@@ -50,6 +50,7 @@ public final class ConnectionService extends Service {
         }
         // Make sure the phone reconnects even if this service is the only thing left.
         BluetoothSender.get(this).keepConnected();
+        ClipboardWatcher.get(this).start(false); // copied on the phone → computer
     }
 
     @Override

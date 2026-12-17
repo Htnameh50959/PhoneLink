@@ -255,7 +255,7 @@ public final class ExtensionActivity extends Activity {
         Intent open = new Intent(c, ExtensionActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(EXTRA_W, m.optInt("width", 0)).putExtra(EXTRA_H, m.optInt("height", 0))
                 .putExtra(EXTRA_FPS, m.optInt("fps", 30)).putExtra(EXTRA_PORTRAIT, m.optBoolean("portrait"));
-        if (PhoneControlService.enabled() && Prefs.controlWanted(c)) {
+        if (PhoneControlService.canOpenScreens(c)) {
             try {
                 c.startActivity(open);
                 return;

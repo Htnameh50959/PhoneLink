@@ -50,6 +50,15 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"
         tools:ignore="ProtectedPermissions" />
 
+    <!-- Notice text copied in other apps (ClipboardWatcher): Android logs that it kept the
+         change from us. Only after: adb shell pm grant com.notifybridge android.permission.READ_LOGS -->
+    <uses-permission android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
+    <!-- Open the invisible clipboard reader (and the mirror / camera prompts) from the
+         background without an Accessibility service. Grant: Settings › Display over other
+         apps, or adb shell appops set com.notifybridge SYSTEM_ALERT_WINDOW allow -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Answer / decline phone calls from the computer (when the dialer's notification has no buttons) -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Call a number from the computer -->
@@ -86,6 +95,15 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- Holds focus for a moment to read the clipboard (Android 10+), then closes -->
+        <activity
+            android:name=".ClipboardActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.notifybridge.clipboard"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".QrScannerActivity"

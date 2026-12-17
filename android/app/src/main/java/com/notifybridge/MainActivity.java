@@ -194,6 +194,14 @@ public class MainActivity extends Activity {
         findViewById(R.id.btnSendFiles).setOnClickListener(v -> pickToSend(false));
         findViewById(R.id.btnTransfers).setOnClickListener(v ->
                 startActivity(new Intent(this, TransferActivity.class)));
+        findViewById(R.id.btnTransferAccept).setOnClickListener(v -> {
+            FastLink.get(this).answer(true);
+            renderTransfers();
+        });
+        findViewById(R.id.btnTransferDecline).setOnClickListener(v -> {
+            FastLink.get(this).answer(false);
+            renderTransfers();
+        });
         findViewById(R.id.transferCard).setOnClickListener(v ->
                 startActivity(new Intent(this, TransferActivity.class)));
         findViewById(R.id.rowRemote).setOnClickListener(v -> {
@@ -324,8 +332,11 @@ public class MainActivity extends Activity {
                 (button, on) -> Prefs.setNotificationLinks(this, on));
         bindFeatureSwitch(R.id.swShareCodes, Prefs.shareVerificationCodes(this),
                 (button, on) -> Prefs.setShareVerificationCodes(this, on));
-        bindFeatureSwitch(R.id.swClipboardText, Prefs.clipboardText(this),
-                (button, on) -> Prefs.setClipboardText(this, on));
+        bindFeatureSwitch(R.id.swClipboardText, Prefs.clipboardText(this), (button, on) -> {
+            Prefs.setClipboardText(this, on);
+            ClipboardWatcher.get(this).start(true);
+            refresh();
+        });
         bindFeatureSwitch(R.id.swClipboardImage, Prefs.clipboardImage(this),
                 (button, on) -> Prefs.setClipboardImage(this, on));
         bindFeatureSwitch(R.id.swSendFiles, Prefs.sendFiles(this), (button, on) -> {
@@ -369,9 +380,10 @@ public class MainActivity extends Activity {
         });
         bindFeatureSwitch(R.id.swPhoneControl, Prefs.controlWanted(this), (button, on) -> {
             Prefs.setControlWanted(this, on);
-            if (on && !PhoneControlService.allowed(this)) {
+            if (on && !PhoneControlService.canSwitch(this) && !PhoneControlService.allowed(this)) {
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
             }
+            PhoneControlService.repair(this);
             refresh();
         });
         bindFeatureSwitch(R.id.swPhoneRing, Prefs.phoneRing(this), (button, on) -> {
@@ -455,7 +467,9 @@ public class MainActivity extends Activity {
                     handler.post(() -> pickToSend(false));
                     break;
                 case "SEND_CLIPBOARD":
-                    handler.post(this::sendPhoneClipboard);
+                    // read from a screen that has focus (Android 10+ rule)
+                    startActivity(new Intent(this, ClipboardActivity.class)
+                            .putExtra(ClipboardActivity.EXTRA_MANUAL, true));
                     break;
                 case "TRANSFERS":
                     startActivity(new Intent(this, TransferActivity.class));
@@ -534,6 +548,8 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         PhoneControlService.repair(this);
+        // Visible: Android may ask once to allow reading the log (copies in other apps).
+        ClipboardWatcher.get(this).start(true);
         // The app is visible now (allowed to start a foreground service): keep the
         // link, and the "Connected" notice, alive after the app is closed again.
         if (BluetoothSender.get(this).state() == BluetoothSender.State.CONNECTED) {
@@ -603,6 +619,7 @@ public class MainActivity extends Activity {
         // Only while something is moving (or waiting to be accepted): no "last transfer" card.
         boolean live = sum.running || sum.settling;
         card.setVisibility(live ? View.VISIBLE : View.GONE);
+        findViewById(R.id.transferAsk).setVisibility(live && sum.asking ? View.VISIBLE : View.GONE);
         if (!live) return;
         String pc = Prefs.deviceName(this);
         TextView title = findViewById(R.id.transferTitle);
@@ -610,7 +627,11 @@ public class MainActivity extends Activity {
         TextView detail = findViewById(R.id.transferDetail);
         android.widget.ProgressBar bar = findViewById(R.id.transferBar);
         if (sum.asking) {
-            title.setText(pc + " wants to send you files · tap to accept");
+            FastLink.Request req = FastLink.get(this).pendingRequest();
+            String what = req == null ? "files" : req.files.size() == 1 ? req.files.get(0).name
+                    : req.files.size() + " files";
+            title.setText(req != null && req.downloadRequest
+                    ? pc + " wants to download " + what : pc + " wants to send you " + what);
         } else if (sum.running) {
             title.setText((sum.byComputer
                     ? pc + (sum.outgoing ? " is downloading from this phone" : " is uploading to this phone")
@@ -659,10 +680,23 @@ public class MainActivity extends Activity {
 
         ((TextView) findViewById(R.id.mirrorTitle)).setText(MirrorService.running()
                 ? "Stop showing this screen" : "Show this screen on computer");
-        ((TextView) findViewById(R.id.phoneControlSub)).setText(PhoneControlService.allowed(this)
-                ? (Prefs.controlWanted(this) ? "On: clicks, scrolling and typing from the computer"
-                        : "Off in PhoneLink; Accessibility access remains enabled")
+        ((TextView) findViewById(R.id.phoneControlSub)).setText(PhoneControlService.canSwitch(this)
+                ? (Prefs.controlWanted(this)
+                        ? "On: Accessibility turns on only while the computer controls the phone"
+                        : "Off")
+                : PhoneControlService.allowed(this)
+                ? (Prefs.controlWanted(this)
+                        ? "On, always. Payment apps may warn while Accessibility stays on"
+                        : "Off in PhoneLink; turn off PhoneLink in Accessibility too")
                 : (Prefs.controlWanted(this) ? "Turn on PhoneLink in Accessibility" : "Off"));
+        ClipboardWatcher clip = ClipboardWatcher.get(this);
+        ((TextView) findViewById(R.id.clipboardAutoSub)).setText(!Prefs.clipboardText(this)
+                ? "Turn on Sync text clipboard"
+                : !clip.canHearCopies()
+                ? "Only while PhoneLink is open. For copies in any app, allow log access (see README)"
+                : clip.canReadWithoutTap()
+                ? "On: text copied in any app goes to the computer"
+                : "On: a notification asks you to tap to send each copy");
         boolean sendFiles = Prefs.sendFiles(this);
         findViewById(R.id.btnSendPhotos).setEnabled(sendFiles);
         findViewById(R.id.btnSendFiles).setEnabled(sendFiles);

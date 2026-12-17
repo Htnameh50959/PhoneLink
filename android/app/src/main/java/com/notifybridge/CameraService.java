@@ -427,7 +427,7 @@ public final class CameraService extends Service {
         configure(config);
         if (running()) return;
         Intent open = new Intent(c, CameraActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (PhoneControlService.enabled() && Prefs.controlWanted(c)) {
+        if (PhoneControlService.canOpenScreens(c)) {
             try {
                 c.startActivity(open);
                 return;
