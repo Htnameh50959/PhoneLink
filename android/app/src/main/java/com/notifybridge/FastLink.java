@@ -804,7 +804,8 @@ final class FastLink {
                 for (OutFile f : files) f.sha256 = FileTransfer.sha256(f);
             }, "hash-files");
             hashing.start();
-            FileTransfer.Peer pc = ft.findPc(1500);
+            FileTransfer.Peer pc = RemoteLink.get(ctx).peer(false);
+            if (pc == null) pc = ft.findPc(1500);
             if (pc == null && !allCancelled(files)) pc = viaWifiDirect("files", () -> phase != null);
             if (pc != null && hashing.isAlive()) {
                 phase = "Checking files…";
@@ -851,6 +852,8 @@ final class FastLink {
         FileTransfer ft = FileTransfer.get(ctx);
         ft.start();
         joinError = null;
+        FileTransfer.Peer away = RemoteLink.get(ctx).peer(true);
+        if (away != null) return away;
         FileTransfer.Peer pc = ft.findPc(1500);
         if (pc != null || !wanted.getAsBoolean()) return pc;
         return viaWifiDirect(reason, wanted);
@@ -917,6 +920,9 @@ final class FastLink {
                 break;
             case "session_reconnect":
                 main.post(() -> BluetoothSender.get(ctx).reconnectNow());
+                break;
+            case "remote_access":   // how to reach the computer over the internet later
+                RemoteLink.get(ctx).onInvitation(msg);
                 break;
             case "p2p_offer":
                 main.post(() -> join(msg));
@@ -1558,8 +1564,9 @@ final class FastLink {
      */
     private void notifyConnected() {
         String name = Prefs.deviceName(ctx);
-        if (name.equals(lastConnectedName) && connectedNotificationShown) {
-            return; // already showing this connection
+        if (name.equals(lastConnectedName) && connectedNotificationShown && ConnectionService.running()) {
+            postConnectionNotification();   // it may say "Reconnecting"
+            return;
         }
         lastConnectedName = name;
         connectedNotificationShown = true;
@@ -1619,7 +1626,8 @@ final class FastLink {
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         return new Notification.Builder(ctx, CONNECTION_CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle("Connected to " + name)
+                .setContentTitle((BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED
+                        ? "Connected to " : "Reconnecting to ") + name)
                 .setContentText("PhoneLink is connected to your computer.")
                 .setCategory(Notification.CATEGORY_STATUS)
                 .setOngoing(true)
@@ -1649,6 +1657,10 @@ final class FastLink {
 
     /** The Bluetooth link to the computer is gone: stop showing the connection notification. */
     void clearConnectedNotification() {
+        if (RemoteLink.get(ctx).holding()) {   // the other route is up, or being tried
+            if (ConnectionService.running()) postConnectionNotification();
+            return;
+        }
         ConnectionService.stop(ctx);
         connectedNotificationShown = false;
         lastConnectedName = "";

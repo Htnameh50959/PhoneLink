@@ -11,3 +11,6 @@ __pycache__/
 *.pyc
 NotifyBridge.apk
 .venv/
+# Wrangler build output
+.wrangler/
+node_modules/

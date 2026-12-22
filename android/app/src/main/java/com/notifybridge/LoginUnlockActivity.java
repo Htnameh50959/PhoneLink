@@ -130,10 +130,63 @@ public class LoginUnlockActivity extends Activity {
                         : "Locked. Confirm it's you.");
                 main.post(() -> confirm(this::approve));
             } catch (IOException e) {
+                if (RemoteLink.get(this).configured()) {
+                    startOverInternet();
+                    return;
+                }
                 show(e.getMessage());
                 offerAction("Try again", this::start);
             }
         });
+    }
+
+    // ------------------------------------------------- over the internet --
+    // Out of Bluetooth range: unlocks a locked session (not the login screen, where
+    // nobody is signed in and PhoneLink isn't running).
+
+    /** Background thread. */
+    private void startOverInternet() {
+        show("Not in Bluetooth range. Connecting over the internet…");
+        RemoteControl rc = RemoteControl.get(this);
+        int before = rc.statusVersion();
+        if (!waitFor(20, () -> rc.connected() && rc.statusVersion() != before)) {
+            String why = RemoteLink.get(this).error();
+            show(why != null ? why : "Couldn't reach " + Prefs.deviceName(this));
+            offerAction("Try again", this::start);
+        } else if (!rc.status().optBoolean("locked")) {
+            show(Prefs.deviceName(this) + " is already unlocked.");
+        } else {
+            show("Locked. Confirm it's you.");
+            main.post(() -> confirm(this::unlockOverInternet));
+        }
+    }
+
+    private void unlockOverInternet() {
+        show("Unlocking…");
+        background(() -> {
+            RemoteControl rc = RemoteControl.get(this);
+            // confirming can take longer than the link stays open unused
+            if (waitFor(15, rc::connected)) rc.command("power", "unlock");
+            if (waitFor(8, () -> rc.status() != null && !rc.status().optBoolean("locked"))) {
+                show("Unlocked.");
+                main.postDelayed(this::finish, 1500);
+            } else {
+                JSONObject s = rc.status();
+                show(s == null ? "The computer didn't answer" : s.optString("error", "The computer didn't unlock"));
+                offerAction("Try again", this::start);
+            }
+        });
+    }
+
+    /** Keep the internet link wanted and wait until it's so; false when time runs out or we're closed. */
+    private boolean waitFor(int seconds, java.util.function.BooleanSupplier check) {
+        long end = android.os.SystemClock.elapsedRealtime() + seconds * 1000L;
+        while (!isDestroyed() && android.os.SystemClock.elapsedRealtime() < end) {
+            if (check.getAsBoolean()) return true;
+            RemoteLink.get(this).want();
+            android.os.SystemClock.sleep(200);
+        }
+        return false;
     }
 
     private void enroll() {

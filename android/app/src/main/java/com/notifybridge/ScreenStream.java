@@ -118,7 +118,8 @@ final class ScreenStream {
         while (live(gen)) {
             RemoteControl rc = RemoteControl.get(ctx);
             if (!rc.connected()) {
-                listener.onState("Connecting to " + pc + " over Bluetooth…");
+                listener.onState("Connecting to " + pc + "…");
+                RemoteLink.get(ctx).want();
                 BluetoothSender.get(ctx).connectNow();
                 pause(gen, 2000);
                 continue;
@@ -128,7 +129,8 @@ final class ScreenStream {
                 pause(gen, 1500);
                 continue;
             }
-            listener.onState("Finding " + pc + " on Wi-Fi…");
+            boolean away = RemoteLink.get(ctx).active();
+            listener.onState(away ? "Reaching " + pc + " over the internet…" : "Finding " + pc + " on Wi-Fi…");
             FileTransfer.Peer peer = FastLink.get(ctx).reachComputer(() -> live(gen));
             if (!live(gen)) break;
             if (peer == null) {
@@ -138,7 +140,7 @@ final class ScreenStream {
                 continue;
             }
             listener.onState("Starting the picture…");
-            watch(gen, peer, token, quality);
+            watch(gen, peer, token, quality, away);
             fps = 0;
             lagMs = -1;
             if (live(gen)) pause(gen, 800);
@@ -146,14 +148,16 @@ final class ScreenStream {
         if (gen == generation) listener.onState(null);
     }
 
-    private void watch(int gen, FileTransfer.Peer peer, String token, Quality q) {
+    private void watch(int gen, FileTransfer.Peer peer, String token, Quality q, boolean away) {
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(peer.base() + "/screen?token=" + token + "&w=" + q.width
-                    + "&q=" + q.jpeg + "&fps=" + q.fps + (q.fullColour ? "&chroma=444" : "")
+            // Over the internet: a picture a mobile connection can carry without falling behind.
+            String size = away ? (q == Quality.FAST ? "&w=960&q=45&fps=8" : "&w=1280&q=55&fps=8")
+                    : "&w=" + q.width + "&q=" + q.jpeg + "&fps=" + q.fps + (q.fullColour ? "&chroma=444" : "");
+            c = (HttpURLConnection) new URL(peer.base() + "/screen?token=" + token + size
                     + extraQuery).openConnection();
             c.setConnectTimeout(4000);
-            c.setReadTimeout(8000);
+            c.setReadTimeout(away ? 20_000 : 8000);
             c.setUseCaches(false);
             conn = c;
             if (!live(gen)) return;

@@ -93,6 +93,17 @@ SECTIONS = [
         "sudo bash desktop/login/uninstall.sh",
     ], [("Set up on this phone", "phone:login_unlock"), ("1. Install", "pc:login_install"),
       ("2. Register the phone", "pc:login_enroll"), ("3. Turn on at login", "pc:login_pam")]),
+    ("Reach the computer from anywhere", "network-wireless-symbolic", [
+        "PhoneLink stays connected over the internet when the phone is out of Bluetooth range, even "
+        "with the app closed. Phone notifications and Wi-Fi Direct wait until it's nearby again.",
+        "One-time setup in a terminal on the computer: npx wrangler login (a free Cloudflare account, "
+        "no domain needed), then ./setup.sh remote",
+        "Open PhoneLink on the phone once near the computer: it gets its key over Bluetooth.",
+        "The computer must be on, awake and online. Settings › Internet access can keep it awake "
+        "while plugged in.",
+        "Everything is encrypted between the phone and the computer. Cloudflare can't read it.",
+        "Lost the phone? Turn Internet access off, or forget the phone on the computer's Devices page.",
+    ], [("Open Remote control", "phone:remote"), ("Internet access settings", "pc:internet_settings")]),
     ("If something isn't working", "help-browser-symbolic", [
         "Check the receiver: systemctl --user status phone-notify.service (or turn it on in the "
         "computer's Notifications page).",

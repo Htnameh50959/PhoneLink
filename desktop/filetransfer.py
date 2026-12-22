@@ -349,6 +349,8 @@ class TransferNode:
 
     def _remember(self, ip, info):
         p = Peer(ip, info)
+        if ip.startswith("127."):
+            return p   # through the internet relay: not an address to look for it at later
         with self.peers_changed:
             self.peers[p.fingerprint] = p
             self.peers_changed.notify_all()

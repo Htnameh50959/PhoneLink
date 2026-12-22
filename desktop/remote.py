@@ -239,6 +239,7 @@ class Remote:
         self.tokens_changed = threading.Condition()
         self.screen_off = False             # we turned the display off ("Screen off" on the phone)
         self.work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-cmd")
+        self.input_error_at = 0.0
         self.phone_name = None              # fallback title for a phone-screen window
         self.name_for = lambda _phone: None # phone id -> display name (set by the bridge)
         self.token_phone = {}               # screen token -> phone id that sent it
@@ -337,7 +338,9 @@ class Remote:
             elif e == "text":
                 self._type(s, str(msg.get("text") or "")[:2000])
         except (GLib.Error, ValueError, TypeError) as err:
-            self.log(f"Remote input: {err}")
+            if time.time() - self.input_error_at > 10:   # not once per finger movement
+                self.input_error_at = time.time()
+                self.log(f"Remote input: {err}")
             with self.lock:
                 if self.session and "not found" in str(err).lower():
                     self.session.closed = True  # recreate next time
@@ -774,6 +777,8 @@ class Remote:
             else:
                 s = self._session()
         except GLib.Error as e:
+            if screen_lock.is_locked():   # GNOME shares nothing while locked
+                return self._refuse(h, 503, "The computer is locked. Unlock it in the Power tab.")
             return self._refuse(h, 503, f"Can't capture the screen: {e.message}")
         if s.node is None:
             return self._refuse(h, 503, "GNOME did not start the screen stream")
@@ -810,7 +815,9 @@ class Remote:
                 h.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
                 # Keep at most a couple of frames in flight: on a slow link we'd rather
                 # skip frames than build up seconds of lag in a large send buffer.
-                h.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 192 * 1024)
+                # Through the internet relay (this computer itself) even less: it waits for the phone.
+                h.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF,
+                                        16 * 1024 if ip.startswith("127.") else 192 * 1024)
             except OSError:
                 pass
             pipe.set_state(Gst.State.PLAYING)

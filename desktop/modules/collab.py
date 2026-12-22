@@ -485,7 +485,7 @@ class DevicesPage(Page):
     def _row_detail(row):
         if row["online"]:
             phone = row["phone"] or {}
-            parts = ["Connected"]
+            parts = ["Internet" if phone.get("route") == "internet" else "Bluetooth"]
             report = phone.get("status") or {}
             if report.get("battery") not in (None, ""):
                 parts.append(hub.battery_text(report).split(" ·")[0])
@@ -634,7 +634,7 @@ class DevicesPage(Page):
         report = phone["status"]
         session_info = phone.get("session") or {}
         link = phone.get("link") or {}
-        self.device_state.set_label("Connected over Bluetooth"
+        self.device_state.set_label(hub.route_text(phone)
                                     + (f" · {current['phone_name']}"
                                        if current["phone_name"] != current["name"] else ""))
         self.hero_pill_row.append(theme.pill("Connected", "good"))

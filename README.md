@@ -23,10 +23,10 @@ Your Android phone's notifications on your Linux PC, over Bluetooth. No internet
 
 ```sh
 ./setup.sh            # every step below, asking before each
-./setup.sh --help     # or only some: app phone clipboard wifi webcam login
+./setup.sh --help     # or only some: app phone clipboard wifi webcam login remote
 ```
 
-It installs the PC side, the phone app, the phone's one-time permissions, the Wi-Fi Direct helper, the webcam device and login-screen unlock. Each step can be run again. The same steps are buttons in **PhoneLink › Setup guide** on the phone and **Settings › Setup guide** on the PC. The manual steps follow.
+It installs the PC side, the phone app, the phone's one-time permissions, the Wi-Fi Direct helper, the webcam device, login-screen unlock and internet access. Each step can be run again. The same steps are buttons in **PhoneLink › Setup guide** on the phone and **Settings › Setup guide** on the PC. The manual steps follow.
 
 ### 1. Pair the phone and the PC
 

@@ -33,6 +33,7 @@ from notification_policy import load_settings, should_forward
 from notification_popups import NotificationPopups
 import screen_lock
 import session as session_layer
+import remote_access
 from store import load_trusted, save_trusted
 
 # Must match BluetoothSender.SERVICE_UUID in the Android app.
@@ -259,6 +260,49 @@ def _release_held_clip():
                                                         daemon=True).start(), False)[1])
 
 
+def deliver(msg, phone, phone_id, link):
+    """A message from an authenticated phone, by either route."""
+    t = msg.get("type")
+    if t == "notification":
+        msg["device"] = phone
+        msg["phone_id"] = phone_id or phone
+        show(msg, phone_id or phone)
+    elif t == "notification_removed":
+        close_notification(phone_id or phone, msg.get("key"))
+    elif t == "notification_action_result":
+        if not msg.get("ok"):
+            log(f"Couldn't {msg.get('action', 'act on')} notification: {msg.get('error', 'unknown error')}")
+    else:
+        bridge.on_bt_message(msg, phone, link)
+
+
+# The phone's internet link (remote_access.py): it has proved its key already.
+def internet_opened(link):
+    connected[link] = link.name
+    write_state()
+    bridge.bt_attached(link)
+    session_ledger.record(link.address, link.name, "connected", "internet")
+    log(f"Connected over the internet: {link.name}")
+
+
+def internet_message(msg, link):
+    bridge.note_rx(link)
+    if msg.get("type") == "hello":
+        bridge.on_phone_hello(msg, link)
+        connected[link] = link.name
+        write_state()
+        return
+    deliver(msg, link.name, getattr(link, "phone_id", None), link)
+
+
+def internet_closed(link):
+    bridge.bt_detached(link)
+    connected.pop(link, None)
+    write_state()
+    session_ledger.record(link.address, link.name, "disconnected", "internet")
+    log(f"Disconnected (internet): {link.name}")
+
+
 def handle_connection(fd, device_name, device_addr=None, secret=None):
     phone = device_name
     conn_id = object()
@@ -331,6 +375,8 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
                     except OSError:
                         pass
                     log(f"Session key verified with {phone}")
+                    link.trusted = True
+                    bridge.invite(link)
                     continue
                 if t == "hello":
                     phone_id = bridge.on_phone_hello(msg, link)  # transfer identity and route
@@ -338,23 +384,15 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
                     connected[conn_id] = phone
                     write_state()
                     log(f"Phone says hello: {phone}")
+                    link.trusted = verified
+                    bridge.invite(link)
                     continue
                 if not verified:
                     if not warned:
                         warned = True
                         log(f"Holding messages from {phone} until it proves the session key")
                     continue
-                if t == "notification":
-                    msg["device"] = phone
-                    msg["phone_id"] = phone_id or phone
-                    show(msg, phone_id or phone)
-                elif t == "notification_removed":
-                    close_notification(phone_id or phone, msg.get("key"))
-                elif t == "notification_action_result":
-                    if not msg.get("ok"):
-                        log(f"Couldn't {msg.get('action', 'act on')} notification: {msg.get('error', 'unknown error')}")
-                else:
-                    bridge.on_bt_message(msg, phone, link)
+                deliver(msg, phone, phone_id, link)
     except OSError as error:
         reason = str(error)
         log(f"Connection error ({device_name}): {error}")
@@ -488,6 +526,7 @@ def main():
         phones = load_trusted(TRUST_PATH)
         phones.pop(args.forget.upper(), None)
         save_trusted(TRUST_PATH, phones)
+        remote_access.Store().forget(address=args.forget)   # its internet key too
         print(f"Forgot {args.forget.upper()}")
         return
     if args.list_trusted:
@@ -566,6 +605,7 @@ def main():
         log(f"LAN discovery is off: {advertiser.error or adapter_error}")
     bridge.discovery_status = advertiser.status()
     bridge.ledger = session_ledger
+    bridge.start_internet(internet_opened, internet_message, internet_closed)
     try:
         import sync_engine
         bridge.sync = sync_engine.SyncWorker(bridge, log, os.path.join(DATA_DIR, "workspaces.sqlite3"),

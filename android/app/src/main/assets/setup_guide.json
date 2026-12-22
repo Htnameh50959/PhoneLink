@@ -148,6 +148,23 @@
     ]
   },
   {
+    "title": "Reach the computer from anywhere",
+    "steps": [
+      "PhoneLink stays connected over the internet when the phone is out of Bluetooth range, even with the app closed. Phone notifications and Wi-Fi Direct wait until it's nearby again.",
+      "One-time setup in a terminal on the computer: npx wrangler login (a free Cloudflare account, no domain needed), then ./setup.sh remote",
+      "Open PhoneLink on the phone once near the computer: it gets its key over Bluetooth.",
+      "The computer must be on, awake and online. Settings › Internet access can keep it awake while plugged in.",
+      "Everything is encrypted between the phone and the computer. Cloudflare can't read it.",
+      "Lost the phone? Turn Internet access off, or forget the phone on the computer's Devices page."
+    ],
+    "actions": [
+      {
+        "label": "Open Remote control",
+        "action": "remote"
+      }
+    ]
+  },
+  {
     "title": "If something isn't working",
     "steps": [
       "Check the receiver: systemctl --user status phone-notify.service (or turn it on in the computer's Notifications page).",

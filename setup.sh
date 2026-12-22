@@ -3,7 +3,7 @@
 #
 #   ./setup.sh            asks before each step
 #   ./setup.sh --yes      every step, no questions (sudo still asks for your password)
-#   ./setup.sh STEP...    only those steps: app phone clipboard wifi webcam login
+#   ./setup.sh STEP...    only those steps: app phone clipboard wifi webcam login remote
 #
 # Steps
 #   app        the computer side: receiver, PhoneLink in the app menu, top-bar menu (no sudo)
@@ -13,6 +13,8 @@
 #   wifi       Wi-Fi Direct helper for fast file transfers (sudo)
 #   webcam     phone as webcam: virtual camera device (sudo)
 #   login      unlock at the login screen from the phone (sudo; asks before touching login)
+#   remote     reach this computer over the internet (free Cloudflare account, no sudo or domain;
+#              log in first: npx wrangler login)
 #
 # Every step can run again safely. The same steps are buttons in PhoneLink ›
 # Settings › Setup guide (computer) and Setup guide (phone).
@@ -25,13 +27,13 @@ STEPS=()
 for arg in "$@"; do
     case "$arg" in
         -y|--yes) YES=1 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-        app|phone|clipboard|wifi|webcam|login) STEPS+=("$arg") ;;
+        -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+        app|phone|clipboard|wifi|webcam|login|remote) STEPS+=("$arg") ;;
         *) echo "Unknown step: $arg (see ./setup.sh --help)" >&2; exit 2 ;;
     esac
 done
 if [ ${#STEPS[@]} -eq 0 ]; then
-    STEPS=(app phone clipboard wifi webcam login)
+    STEPS=(app phone clipboard wifi webcam login remote)
     PICKED=0
 else
     PICKED=1
@@ -141,7 +143,30 @@ step_login() {
     note "login: service installed, not on at the login screen yet (./setup.sh login)"
 }
 
-[ "$PICKED" -eq 0 ] && echo "PhoneLink setup: six steps; each asks first. Run any step again later: ./setup.sh STEP"
+step_remote() {
+    bold "7. Reach this computer over the internet"
+    echo "  Stay connected when the phone is out of Bluetooth range."
+    ask "Set up internet access through Cloudflare?" || { note "remote: skipped"; return; }
+    /usr/bin/python3 -c 'import websockets, cryptography' 2>/dev/null || {
+        warn "Needed first: sudo apt install python3-websockets python3-cryptography"; note "remote: FAILED"; return; }
+    if ! grep -q '"relay"' "$HOME/.local/share/phone-notify/remote.json" 2>/dev/null; then
+        bash "$DIR/cloudflare/deploy.sh" || {
+            warn "Couldn't set up the relay. Log in with: npx wrangler login, then ./setup.sh remote"
+            note "remote: FAILED"; return; }
+    fi
+    /usr/bin/python3 - "$DIR/desktop" <<'PY' || { note "remote: FAILED"; return; }
+import sys
+sys.path.insert(0, sys.argv[1])
+from notification_policy import load_settings, save_settings
+settings = load_settings()
+settings["remote_access"] = True
+save_settings(settings)
+PY
+    ok "On. Open PhoneLink on the phone near this computer once, so it gets its key"
+    note "remote: on"
+}
+
+[ "$PICKED" -eq 0 ] && echo "PhoneLink setup: seven steps; each asks first. Run any step again later: ./setup.sh STEP"
 for s in "${STEPS[@]}"; do "step_$s"; done
 
 bold "Summary"

@@ -12,12 +12,24 @@ final class Prefs {
     static String deviceName(Context c) { return sp(c).getString("name", "computer"); }
 
     static void setDevice(Context c, String addr, String name) {
+        if (addr != null && !addr.equals(deviceAddress(c))) clearRemote(c);   // another computer's key
         sp(c).edit().putString("addr", addr).putString("name", name).apply();
     }
 
     static void clearDevice(Context c) {
         sp(c).edit().remove("addr").remove("name").remove("pc_fp").remove("pc_port")
                 .remove("pc_ips").remove("pair_secret").apply();
+        clearRemote(c);
+    }
+
+    /** Internet access (RemoteLink): this phone's key, and the relay Worker's address. */
+    static String remoteKey(Context c) { return sp(c).getString("remote_key", null); }
+    static String remoteRelay(Context c) { return sp(c).getString("remote_relay", null); }
+    static void setRemote(Context c, String key, String relay) {
+        sp(c).edit().putString("remote_key", key).putString("remote_relay", relay).apply();
+    }
+    static void clearRemote(Context c) {
+        sp(c).edit().remove("remote_key").remove("remote_relay").apply();
     }
 
     /** The session key from the computer's QR code (null when paired by address only). */

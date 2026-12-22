@@ -244,8 +244,7 @@ public class MainActivity extends Activity {
             if (Prefs.deviceAddress(this) == null) {
                 chooseDevice();
             } else {
-                BluetoothSender.get(this).connectNow();
-                toast("Connecting…");
+                connectNow();
             }
         });
         findViewById(R.id.btnDisconnect).setOnClickListener(v -> {
@@ -255,6 +254,7 @@ public class MainActivity extends Activity {
             }
             BluetoothSender sender = BluetoothSender.get(this);
             sender.disconnect();
+            overInternet = false;
             toast("Disconnected");
             refresh();
         });
@@ -490,8 +490,7 @@ public class MainActivity extends Activity {
                     if (Prefs.deviceAddress(this) == null) {
                         chooseDevice();
                     } else {
-                        BluetoothSender.get(this).connectNow();
-                        toast("Connecting to " + Prefs.deviceName(this) + "…");
+                        connectNow();
                     }
                     break;
                 case "CONTROL_COMPUTER":
@@ -782,7 +781,28 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** "Connect now" fell back to the internet: say how that goes. */
+    private boolean overInternet;
+
+    /** Bluetooth first; if it can't, over the internet (when that's set up). */
+    private void connectNow() {
+        toast("Connecting to " + Prefs.deviceName(this) + "…");
+        overInternet = false;
+        BluetoothSender.get(this).connectNow(error -> {
+            if (error == null || !RemoteLink.get(this).configured()) return;   // the status line says why
+            handler.post(() -> {
+                if (isDestroyed()) return;
+                overInternet = true;
+                RemoteLink.get(this).connectNow();
+                refresh();
+            });
+        });
+    }
+
     private void renderStatus(boolean access, boolean bt, String addr) {
+        RemoteLink internet = RemoteLink.get(this);
+        if (BluetoothSender.get(this).bluetoothUp()) overInternet = false;
+        if (!BluetoothSender.get(this).suppressed()) internet.want();   // open: in use
         BluetoothSender sender = BluetoothSender.get(this);
         int waiting = sender.waiting();
         statSent.setText(String.valueOf(sender.sentCount()));
@@ -800,6 +820,15 @@ public class MainActivity extends Activity {
             title = Prefs.deviceName(this);
             detail = "Paused · forwarding is off";
             tone = R.color.idle;
+        } else if (internet.active()) {
+            title = Prefs.deviceName(this);
+            detail = "Connected over the internet";
+            tone = R.color.good;
+            showConnect = false;
+        } else if (overInternet) {
+            title = Prefs.deviceName(this);
+            detail = internet.error() == null ? "Connecting over the internet…" : "Can't reach it · " + internet.error();
+            tone = internet.error() == null ? R.color.warn : R.color.bad;
         } else {
             switch (sender.state()) {
                 case CONNECTED:
@@ -1391,6 +1420,7 @@ public class MainActivity extends Activity {
             j.put("type", "notification");
             j.put("app", "PhoneLink");
             j.put("package", getPackageName());
+            j.put("test", true);
             j.put("title", "Test from " + Build.MODEL);
             j.put("text", "If you can read this on your computer, it works 🎉");
             j.put("time", System.currentTimeMillis());

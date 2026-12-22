@@ -18,6 +18,7 @@ from gi.repository import Gio, GLib
 LOGIN1 = "org.freedesktop.login1"
 PROPS = "org.freedesktop.DBus.Properties"
 GSM_INHIBIT_SUSPEND = 4  # GsmInhibitorFlag: blocks GNOME's automatic (idle) suspend
+GSM_INHIBIT_IDLE = 8      # no idle screen-off, so no automatic lock either
 
 
 def _system():
@@ -101,8 +102,10 @@ def on_change(callback):
 class StayAwake:
     """Holds a GNOME "don't suspend" inhibitor while wanted."""
 
-    def __init__(self, log):
+    def __init__(self, log, flags=GSM_INHIBIT_SUSPEND, what="Keeping the computer awake while the phone is connected"):
         self.log = log
+        self.flags = flags
+        self.what = what
         self.cookie = None
         self.lock = threading.Lock()
 
@@ -114,9 +117,9 @@ class StayAwake:
                 try:
                     (self.cookie,) = _session_bus().call_sync(
                         "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager",
-                        "Inhibit", GLib.Variant("(susu)", ("phone-notify", 0, reason, GSM_INHIBIT_SUSPEND)),
+                        "Inhibit", GLib.Variant("(susu)", ("phone-notify", 0, reason, self.flags)),
                         GLib.VariantType("(u)"), 0, 3000, None).unpack()
-                    self.log("Keeping the computer awake while the phone is connected")
+                    self.log(self.what)
                 except GLib.Error as error:
                     self.log(f"Couldn't keep the computer awake: {error.message}")
             elif not wanted and self.cookie is not None:

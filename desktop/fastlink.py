@@ -18,6 +18,8 @@ Files and clipboard between the computer and the phone.
                           Wi-Fi Direct closes again after IDLE_CLOSE_S idle.
   Terminal                a shell on this computer for the phone (terminal.py),
                           over Bluetooth like the rest of remote control
+  Internet (opt-in)       all of the above but Wi-Fi Direct, while the phone is out
+                          of Bluetooth range (remote_access.py)
 
 The desktop apps (PhoneLink window, Files "Send to phone", phone_send.py,
 the desktop Shell extension) talk to the receiver over a Unix socket.
@@ -45,6 +47,7 @@ import api_tunnel
 import clipboard_filter
 import screen_lock
 import hub
+import remote_access
 import quality
 import session as sessions
 from store import load_trusted, save_trusted
@@ -64,6 +67,7 @@ OFF_NETWORK = ("Couldn't reach the phone over Wi-Fi or Wi-Fi Direct. Turn on the
 OFF_NETWORK_PHONE = ("Couldn't connect to the computer over Wi-Fi Direct. Turn on Wi-Fi on both "
                      "(no network needed), or put both on the same Wi-Fi, then try again.")
 HOST_WAIT_S = 25
+INTERNET_LOCK_AFTER_S = 60
 MAX_CLIPBOARD = 100_000
 MAX_CLIPBOARD_IMAGE = 1_000_000
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
@@ -153,6 +157,9 @@ class BtLink:
 
 
 class Bridge:
+    internet = None       # remote_access.RemoteAccess
+    bt_links = {}
+
     def __init__(self, show_note, set_clipboard, log, record_event=None):
         self.show_note = show_note
         self.set_clipboard = set_clipboard
@@ -198,6 +205,9 @@ class Bridge:
         self.tunnel = api_tunnel.Tunnel(send=self._bt_send)   # PhoneApi over Bluetooth
         self.pc_files = PcFiles(log=log, send=self._bt_send, policy=self.remote.policy,
                                 send_files=self.send_files, expect_upload=self._expect_upload)
+        self.internet = remote_access.RemoteAccess(log, lambda: self.node.me.port)
+        self.internet.on_change = self._invite_all
+        self.internet.on_left = self._internet_left
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
         threading.Thread(target=self._ping_loop, name="link-ping", daemon=True).start()
@@ -206,11 +216,47 @@ class Bridge:
     def _touch(self):
         self.last_activity = time.time()
 
+    # ------------------------------------------------------------- internet --
+    def start_internet(self, on_open, on_message, on_close):
+        """The receiver handles the link like a Bluetooth one (needs self.lock free)."""
+        self.internet.on_open, self.internet.on_message, self.internet.on_close = on_open, on_message, on_close
+        self.internet.start()
+        self.internet.supervise()
+
+    def _nearby(self):
+        """A phone is connected over Bluetooth (call with the lock held)."""
+        return any(link is not None and not getattr(link, "internet", False)
+                   for link in (self.bt, *self.bt_links.values()))
+
+    def invite(self, link):
+        """Give the phone its key and the relay's address for internet access. Only over
+        Bluetooth, and only once the phone is authenticated (the receiver's call)."""
+        phone_id = getattr(link, "phone_id", None)
+        if (not self.internet or not phone_id or not getattr(link, "trusted", False)
+                or getattr(link, "internet", False)):
+            return
+        if not sessions.supports(getattr(link, "hello", None), "remote_access"):
+            return
+        try:
+            message = self.internet.invitation(phone_id, link.name, getattr(link, "address", None))
+            link.send(message)
+        except OSError:
+            return
+        if message["enabled"]:
+            self.internet.update_rooms()
+
+    def _invite_all(self):
+        with self.lock:
+            links = [d.get("link") for d in self.phone_devices.values() if d.get("link")]
+        for link in links:
+            self.invite(link)
+
     # ------------------------------------------------------------ bluetooth --
     def bt_attached(self, link):
         link.monitor = quality.LinkMonitor()
         with self.lock:
-            self.connection_epoch += 1
+            if not getattr(link, "internet", False):   # that isn't being back at the computer
+                self.connection_epoch += 1
             self.bt = link
             self.bt_links[id(link)] = link
         self.remote.phone_name = link.name
@@ -262,7 +308,8 @@ class Bridge:
                     self.phone = next(reversed(self.phone_devices.values()), {})
             if self.bt is link:
                 self.bt = next(iter(self.bt_links.values()), None)
-            if not self.bt_links:
+            alone = not self.bt_links
+            if not getattr(link, "internet", False) and not self._nearby():
                 self.connection_epoch += 1
                 epoch = self.connection_epoch
             else:
@@ -271,9 +318,10 @@ class Bridge:
         if phone_id and device_removed:
             self.calls.end_phone(phone_id)
         self.tunnel.fail_all(phone_id if device_removed else None)
+        if alone:
+            self.calls.end_all()
         if epoch is None:
             return
-        self.calls.end_all()
         if load_settings().get("lock_on_disconnect"):
             threading.Thread(target=self._lock_after_disconnect, args=(epoch,),
                              name="walk-away-lock", daemon=True).start()
@@ -283,15 +331,28 @@ class Bridge:
         reach, and unlock, the computer after the screen locks."""
         def wanted():
             with self.lock:
-                connected = bool(self.bt_links)
+                connected = self._nearby()
             return connected and bool(load_settings().get("stay_awake_with_phone", False))
         threading.Thread(target=self.stay_awake.update, args=(wanted,), name="stay-awake", daemon=True).start()
 
-    def _lock_after_disconnect(self, epoch):
-        time.sleep(5)
+    def _internet_left(self):
+        """The phone stopped using this computer over the internet and isn't nearby:
+        now the walk-away lock applies (after a minute, in case it only lost signal)."""
         with self.lock:
-            if self.bt is not None or self.connection_epoch != epoch:
+            if self._nearby():
                 return
+            epoch = self.connection_epoch
+        if load_settings().get("lock_on_disconnect"):
+            threading.Thread(target=self._lock_after_disconnect, args=(epoch, INTERNET_LOCK_AFTER_S),
+                             name="walk-away-lock", daemon=True).start()
+
+    def _lock_after_disconnect(self, epoch, wait=5):
+        time.sleep(wait)
+        with self.lock:
+            if self._nearby() or self.connection_epoch != epoch:
+                return
+        if self.internet and self.internet.in_use():
+            return   # in use from afar: _internet_left asks again when that ends
         try:
             screen_lock.lock()
         except Exception as error:  # noqa: BLE001 - GLib.Error or no graphical session
@@ -527,6 +588,8 @@ class Bridge:
             trusted = load_trusted(trust_path)
             trusted.pop(address.upper(), None)
             save_trusted(trust_path, trusted)
+        if self.internet:
+            self.internet.forget(device.get("id"), address)
         if link:
             link.disconnect()
         return True
@@ -714,6 +777,9 @@ class Bridge:
         device = device or self.phone
         if not device:
             return None
+        if getattr(device.get("link"), "internet", False):
+            # Background sync asks without wifi_direct: not over someone's mobile data.
+            return self.internet.peer(device["id"]) if wifi_direct else None
         fp = device["fingerprint"]
         addrs = [f"{ip}:{device['port']}" for ip in device.get("ips", [])]
         peer = self.node.find(fp, addrs, timeout=0)
@@ -793,6 +859,7 @@ class Bridge:
             address = device.get("address") or getattr(link, "address", None)
             phones.append({
                 "link": self._link_report(link, address),
+                "route": "internet" if getattr(link, "internet", False) else "bluetooth",
                 "mirror": mirrors.get(device["id"]),
                 "camera": cameras.get(device["id"]),
                 "id": device["id"], "name": device["alias"],
@@ -810,6 +877,7 @@ class Bridge:
                 "phone_status": self.phone_status, "phones": phones,
                 "mirrors": mirrors, "cameras": cameras, "extension": self.remote.extension_status(),
                 "collab": self.collab_status(), "remote": self.remote.remote_status(),
+                "internet": self.internet.status() if self.internet else None,
                 "mdns": self.discovery_status}
 
     def ring_phone(self, phone=None):

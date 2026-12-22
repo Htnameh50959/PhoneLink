@@ -78,7 +78,8 @@ class Tray:
     def _refresh(self):
         status = self._request({"cmd": "status"})
         phones = status.get("phones") or []
-        self.status.set_label(", ".join(p["name"] for p in phones) if phones else "Waiting for phone")
+        self.status.set_label(", ".join(p["name"] + (" · Internet" if p.get("route") == "internet" else " · Bluetooth")
+                                        for p in phones) if phones else "Waiting for phone")
         return self.GLib.SOURCE_CONTINUE
 
     def _open_app(self):

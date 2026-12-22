@@ -1357,9 +1357,11 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         JSONObject s = rc.status();
         String sub;
         if (!connected) {
-            sub = "Not connected. Is PhoneLink running on " + Prefs.deviceName(this) + "?";
+            String why = RemoteLink.get(this).error();
+            sub = why != null ? "Not connected. " + why : "Not connected. Is PhoneLink running on "
+                    + Prefs.deviceName(this) + "?";
         } else {
-            sub = "Connected over Bluetooth";
+            sub = RemoteLink.get(this).active() ? "Connected over the internet" : "Connected over Bluetooth";
             JSONObject bat = s == null ? null : s.optJSONObject("battery");
             if (bat != null) sub += " · battery " + bat.optInt("percent") + "%" + (bat.optBoolean("charging") ? " ⚡" : "");
         }

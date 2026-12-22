@@ -87,7 +87,13 @@ final class BluetoothSender {
     }
 
     // ------------------------------------------------------------- status --
-    State state() { return state; }
+    /** Connected by either route: Bluetooth, or the internet while that is out of range. */
+    State state() { return RemoteLink.get(ctx).active() ? State.CONNECTED : state; }
+    boolean bluetoothUp() { return state == State.CONNECTED; }
+    /** The person tapped Disconnect (or the computer refused us): stay away until asked. */
+    boolean suppressed() { return reconnectSuppressed; }
+    /** The internet link just came up: send what is waiting. */
+    void routeUp() { wakeUp(); }
     String lastError() { return lastError; }
     int sentCount() { return sentCount; }
     int waiting() { return queue.size(); }
@@ -128,6 +134,11 @@ final class BluetoothSender {
      */
     boolean sendLive(JSONObject message) {
         if (!deliveryEnabled(message)) return false;
+        RemoteLink internet = RemoteLink.get(ctx);
+        if (internet.active()) return internet.send(message);
+        // Our lock is held for seconds while we try a computer that is out of range;
+        // don't make a tap wait for that when the internet link is on its way.
+        if (internet.configured() && internet.wanted() && !bluetoothUp()) return false;
         // Ask the socket, not the state flag: the flag can lag behind a link that
         // works (a reconnect racing the sender's "offline"), and then every call
         // and remote reply would be dropped while notifications still go through.
@@ -148,6 +159,7 @@ final class BluetoothSender {
      * hundred ms for the radio to wake. Only while Remote PC is on screen.
      */
     boolean sendKeepAwake() {
+        if (RemoteLink.get(ctx).active()) return true;
         if (!linkUp()) return false;
         try {
             synchronized (this) {
@@ -178,6 +190,7 @@ final class BluetoothSender {
      * clipboard): reconnect after a drop, backing off while the computer is away.
      */
     synchronized void keepConnected() {
+        RemoteLink.get(ctx).start();
         if (keeper != null && keeper.isAlive()) return;
         keeper = new Thread(() -> {
             long backoff = 10_000;
@@ -267,6 +280,7 @@ final class BluetoothSender {
     /** Called when the user picks a different computer. */
     synchronized void reset() {
         reconnectSuppressed = false;
+        RemoteLink.get(ctx).disconnect();
         closeSocket();
         state = State.IDLE;
         lastError = null;
@@ -276,6 +290,7 @@ final class BluetoothSender {
     /** Close the current session without forgetting or changing the saved computer. */
     synchronized void disconnect() {
         reconnectSuppressed = true;
+        RemoteLink.get(ctx).disconnect();
         closeSocket();
         state = State.OFFLINE;
         lastError = "Disconnected";
@@ -323,7 +338,9 @@ final class BluetoothSender {
                     break;
                 }
                 try {
-                    write(msg);
+                    RemoteLink internet = RemoteLink.get(ctx);
+                    if (!internet.active()) write(msg);
+                    else if (!internet.send(msg)) throw new IOException("The internet link dropped");
                     sent = true;
                 } catch (IOException | SecurityException e) {
                     synchronized (this) { closeSocket(); }
@@ -366,7 +383,8 @@ final class BluetoothSender {
     private boolean deliveryEnabled(JSONObject message) {
         switch (message.optString("type")) {
             case "notification":
-                return Prefs.enabled(ctx);
+                // Not over the internet: only the "Send test" one.
+                return Prefs.enabled(ctx) && (message.optBoolean("test") || !RemoteLink.get(ctx).active());
             case "clipboard":
                 return Prefs.clipboardText(ctx);
             case "clipboard_image":
@@ -383,6 +401,7 @@ final class BluetoothSender {
     private void fail(Exception e) {
         state = State.OFFLINE;
         lastError = e.getMessage();
+        RemoteLink.get(ctx).start();
         FastLink.get(ctx).clearConnectedNotification();
     }
 
@@ -441,30 +460,36 @@ final class BluetoothSender {
         sessionAuthenticated = false;
         // Introduce ourselves so the computer can show which phone connected.
         try {
-            JSONObject hello = new JSONObject();
-            hello.put("type", "hello");
-            hello.put("protocol", PROTOCOL);
-            hello.put("app", "2.0");
-            hello.put("android", Build.VERSION.RELEASE);
-            hello.put("phone", Build.MANUFACTURER + " " + Build.MODEL);
-            hello.put("auth", true);
-            org.json.JSONArray capabilities = new org.json.JSONArray();
-            for (String capability : new String[]{"notifications", "clipboard_text",
-                    "clipboard_image", "files", "ring", "media", "links", "screen",
-                    "remote", "calls", "status", "auth", "ping", "mirror_quality", "rotate",
-                    "phone_api", "camera", "extension", "collab", "p2p_host", "terminal", "pc_files", "phone_api_tunnel"}) {
-                capabilities.put(capability);
-            }
-            hello.put("capabilities", capabilities);
-            // Who we are for file transfers, and where the computer can reach us.
-            FileTransfer ft = FileTransfer.get(ctx);
-            ft.start();
-            hello.put("fingerprint", ft.fingerprint());
-            hello.put("port", ft.port());
-            hello.put("ips", new org.json.JSONArray(FileTransfer.localIps()));
-            out.write((hello + "\n").getBytes(StandardCharsets.UTF_8));
+            out.write((hello() + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (JSONException ignored) {
         }
+    }
+
+    /** Who this phone is and what it can do. */
+    JSONObject hello() throws JSONException {
+        JSONObject hello = new JSONObject();
+        hello.put("type", "hello");
+        hello.put("protocol", PROTOCOL);
+        hello.put("app", "2.0");
+        hello.put("android", Build.VERSION.RELEASE);
+        hello.put("phone", Build.MANUFACTURER + " " + Build.MODEL);
+        hello.put("auth", true);
+        org.json.JSONArray capabilities = new org.json.JSONArray();
+        for (String capability : new String[]{"notifications", "clipboard_text",
+                "clipboard_image", "files", "ring", "media", "links", "screen",
+                "remote", "calls", "status", "auth", "ping", "mirror_quality", "rotate",
+                "phone_api", "camera", "extension", "collab", "p2p_host", "terminal", "pc_files", "phone_api_tunnel",
+                "remote_access"}) {
+            capabilities.put(capability);
+        }
+        hello.put("capabilities", capabilities);
+        // Who we are for file transfers, and where the computer can reach us.
+        FileTransfer ft = FileTransfer.get(ctx);
+        ft.start();
+        hello.put("fingerprint", ft.fingerprint());
+        hello.put("port", ft.port());
+        hello.put("ips", new org.json.JSONArray(FileTransfer.localIps()));
+        return hello;
     }
 
     /**

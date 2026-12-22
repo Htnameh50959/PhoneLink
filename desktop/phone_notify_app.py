@@ -620,7 +620,7 @@ class Window(Adw.ApplicationWindow):
         for candidate in ("pl-pill-good", "pl-pill-off", "pl-pill-warn"):
             self.status_pill.remove_css_class(candidate)
         if phones:
-            self.status_pill.set_label("Connected")
+            self.status_pill.set_label("Internet" if phones[0]["route"] == "internet" else "Bluetooth")
             self.status_pill.add_css_class("pl-pill-good")
         elif data.get("ok"):
             self.status_pill.set_label("Waiting for phone")
@@ -684,7 +684,7 @@ class Window(Adw.ApplicationWindow):
             self.home_art_label.set_label(
                 f"Linked · {battery_text}" if battery_text != "—" else "Linked")
             self.home_name.set_label(phone["name"])
-            self.home_state.set_label("Connected over Bluetooth")
+            self.home_state.set_label(hub.route_text(phone))
             self.home_pills.append(theme.pill("Connected", "good"))
             if report.get("charging"):
                 self.home_pills.append(theme.pill("Charging", "accent"))
@@ -817,9 +817,9 @@ def _device_row(phone):
     text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, hexpand=True)
     text.append(Gtk.Label(label=phone["name"], xalign=0, ellipsize=3))
     report = phone["status"]
-    detail = "Connected"
+    detail = hub.route_text(phone)
     if report.get("battery") not in (None, ""):
-        detail = f"Connected · {hub.battery_text(report)}"
+        detail += f" · {hub.battery_text(report)}"
     text.append(Gtk.Label(label=detail, xalign=0, ellipsize=3, css_classes=["pl-dim"]))
     row.append(text)
     row.append(theme.dot("good"))

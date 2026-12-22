@@ -214,7 +214,9 @@ public final class PcFilesActivity extends Activity {
             return insets;
         });
         current = this;
-        open("");
+        // Where the person left off; the home folder if that is gone.
+        reopening = getPreferences(MODE_PRIVATE).getString(lastFolderKey(), "");
+        open(reopening);
     }
 
     @Override
@@ -235,6 +237,7 @@ public final class PcFilesActivity extends Activity {
     private boolean liveShown;
     private final Runnable transferTick = new Runnable() {
         @Override public void run() {
+            RemoteLink.get(PcFilesActivity.this).want();   // over the internet if Bluetooth is out of range
             renderTransferBanner();
             MAIN.postDelayed(this, 500);
         }
@@ -583,6 +586,10 @@ public final class PcFilesActivity extends Activity {
 
     // ------------------------------------------------------------ browsing --
 
+    private String reopening = "";
+
+    private String lastFolderKey() { return "folder_" + Prefs.deviceAddress(this); }
+
     private void open(String where) {
         selected.clear();
         selectionChanged();
@@ -619,6 +626,12 @@ public final class PcFilesActivity extends Activity {
         if ("list".equals(action)) {
             if (id != listId) return;          // an older folder
             listId = 0;
+            if (!ok && !reopening.isEmpty()) {
+                reopening = "";
+                open("");
+                return;
+            }
+            reopening = "";
             if (!ok) {
                 problem = msg.optString("error", "Couldn't open that folder");
                 filter();
@@ -627,6 +640,7 @@ public final class PcFilesActivity extends Activity {
             problem = null;
             if (msg.optInt("offset") == 0) loaded.clear();
             path = msg.optString("path");
+            getPreferences(MODE_PRIVATE).edit().putString(lastFolderKey(), path).apply();
             parent = msg.optString("parent");
             home = msg.optString("home");
             writable = msg.optBoolean("writable");
@@ -901,7 +915,7 @@ public final class PcFilesActivity extends Activity {
                 BluetoothSender.get(this).connectNow();
                 MAIN.post(() -> {
                     String why = "Not connected to " + Prefs.deviceName(this)
-                            + " over Bluetooth.\nReconnecting… then tap Refresh.";
+                            + ".\nReconnecting… then tap Refresh.";
                     if ("list".equals(j.optString("action"))) {
                         listId = 0;
                         problem = why;

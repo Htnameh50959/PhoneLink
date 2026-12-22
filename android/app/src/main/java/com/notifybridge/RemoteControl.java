@@ -207,7 +207,7 @@ final class RemoteControl {
         out.execute(() -> live(new J().put2("type", "remote").put2("cmd", "status")));
     }
 
-    /** A fresh one-time token for watching the screen, sent over Bluetooth; null if not connected. */
+    /** A fresh one-time token for watching the screen, sent over the control link; null if not connected. */
     String allowScreen() {
         String token = FileTransfer.randomHex(32);
         J j = new J().put2("type", "remote").put2("cmd", "screen").put2("token", token);
@@ -220,7 +220,10 @@ final class RemoteControl {
     private final android.os.Handler awake = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable awakeTick = new Runnable() {
         @Override public void run() {
-            out.execute(() -> BluetoothSender.get(ctx).sendKeepAwake());
+            RemoteLink.get(ctx).want();
+            if (BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED) {
+                out.execute(() -> BluetoothSender.get(ctx).sendKeepAwake());
+            }
             awake.postDelayed(this, AWAKE_EVERY_MS);
         }
     };

@@ -352,10 +352,12 @@ export default class PhoneLinkExtension extends Extension {
         } else {
             this._cardTitle.text = phone.name || 'Phone';
             const parts = [];
+            parts.push(phone.route === 'internet' ? 'Internet' : 'Bluetooth');
             if (battery !== null)
                 parts.push(`${battery}%${report.charging ? ' · charging' : ''}`);
             const quality = phone.link?.quality?.label;
-            parts.push(quality ? `Connected · ${quality.toLowerCase()} link` : 'Connected');
+            if (quality)
+                parts.push(`${quality.toLowerCase()} link`);
             this._cardSubtitle.text = parts.join('  ·  ');
             this._setCardButton('Open', () => {
                 this._action('page:home');

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Deploys the relay Worker (relay-worker/worker.js) to the Cloudflare account
+# wrangler is logged in to, and saves its address and a fresh token in
+# ~/.local/share/phone-notify/remote.json. Free plan, no domain needed.
+# Log in first: npx wrangler login
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+export WRANGLER_HIDE_BANNER=true WRANGLER_SEND_METRICS=false
+WRANGLER="npx --yes wrangler@4.176.2"
+cd "$DIR/relay-worker"
+OUT="$($WRANGLER deploy 2>&1)" || { echo "$OUT" >&2; exit 1; }
+URL="$(grep -oE 'https://phonelink-relay\.[a-z0-9-]+\.workers\.dev' <<<"$OUT" | head -1)"
+[ -n "$URL" ] || { echo "$OUT" >&2; echo "No workers.dev address in the output above" >&2; exit 1; }
+# The token goes from Python to wrangler through a pipe: never printed or in a command line.
+/usr/bin/python3 - "$DIR/../desktop" "$URL" <<'PY' | $WRANGLER secret put PC_TOKEN >/dev/null
+import secrets, sys
+sys.path.insert(0, sys.argv[1])
+from remote_access import Store
+token = secrets.token_hex(32)
+Store().set_relay(sys.argv[2], token)
+print(token, end="")
+PY
+echo "Relay address: $URL"

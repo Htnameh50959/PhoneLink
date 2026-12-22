@@ -350,6 +350,8 @@ class SettingsPage(Page):
 
         content.append(self._lock_group())
 
+        content.append(self._internet_group())
+
         devices = Adw.PreferencesGroup(
             title="Trusted devices",
             description="Phones allowed to connect. Remove one to require pairing again.")
@@ -459,6 +461,43 @@ class SettingsPage(Page):
         except OSError as error:
             self.toast(f"Could not save: {error.strerror}")
 
+    # ------------------------------------------------------ internet access
+    def _internet_group(self):
+        group = Adw.PreferencesGroup(
+            title="Internet access",
+            description="Stay connected from anywhere while the phone is out of Bluetooth range "
+                        "(phone notifications only come over Bluetooth)")
+        settings = load_settings()
+        self.internet_row = Adw.SwitchRow(
+            title="Reach this computer over the internet",
+            subtitle="Through your Cloudflare account, encrypted between the phone and this computer. "
+                     "The phone gets its key over Bluetooth the next time it's nearby")
+        self.internet_row.set_active(bool(settings.get("remote_access")))
+        self.internet_row.connect("notify::active", self._save_internet_settings)
+        group.add(self.internet_row)
+        self.internet_awake_row = Adw.SwitchRow(
+            title="Don't sleep while internet access is on",
+            subtitle="Only while plugged in. A sleeping computer can't be reached; closing the lid still sleeps")
+        self.internet_awake_row.set_active(bool(settings.get("remote_access_awake")))
+        self.internet_awake_row.connect("notify::active", self._save_internet_settings)
+        group.add(self.internet_awake_row)
+        return group
+
+    def _save_internet_settings(self, *_args):
+        on = self.internet_row.get_active()
+        if on and not (hub.read_json(os.path.expanduser("~/.local/share/phone-notify/remote.json"))
+                       or {}).get("relay"):
+            self.toast("Set it up first: ./setup.sh remote in the PhoneLink folder")
+            self.internet_row.set_active(False)
+            return
+        settings = load_settings()
+        settings["remote_access"] = on
+        settings["remote_access_awake"] = self.internet_awake_row.get_active()
+        try:
+            save_settings(settings)
+        except OSError as error:
+            self.toast(f"Could not save: {error.strerror}")
+
     # ---------------------------------------------------------- setup guide
     def _guide_group(self):
         group = Adw.PreferencesGroup(
@@ -496,6 +535,8 @@ class SettingsPage(Page):
             open_path(hub.RECEIVED_DIR)
         elif action == "lock_settings":
             self.unlock_row.grab_focus()
+        elif action == "internet_settings":
+            self.internet_row.grab_focus()
         elif action == "diagnostics":
             self._diagnose(None)
         elif action == "log":

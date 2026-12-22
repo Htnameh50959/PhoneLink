@@ -91,6 +91,7 @@ def phones(data=None):
             "id": str(phone.get("id") or ""),
             "name": phone.get("name") or phone.get("id") or "Phone",
             "status": phone.get("status") or {},
+            "route": phone.get("route") or "bluetooth",
             "session": session_info,
             "address": phone.get("address") or session_info.get("address"),
             "app": session_info.get("app"),
@@ -171,6 +172,11 @@ def known_devices(data=None, trust=None):
     return rows
 
 
+def route_text(phone):
+    """How a connected phone is connected right now."""
+    return "Connected over the internet" if (phone or {}).get("route") == "internet" else "Connected over Bluetooth"
+
+
 def phone_status(phone, data=None):
     """Battery/charging/signal as reported by the phone; {} when unknown."""
     if not phone:
@@ -224,6 +230,8 @@ def save_trusted_entry(address, entry):
 
 
 def remove_trusted(address):
+    import remote_access
+    remote_access.Store().forget(address=address)   # its internet key too
     entries = trusted()
     removed = entries.pop(str(address or "").upper(), None)
     save_trusted(entries)

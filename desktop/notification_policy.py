@@ -21,6 +21,10 @@ DEFAULTS = {
     # so the phone stays connected (and can unlock it) when the screen locks. Off: the
     # computer sleeps as usual and the phone reconnects when it wakes.
     "stay_awake_with_phone": False,
+    # Opt-in: reach this computer over the internet through a Cloudflare Worker
+    # (remote_access.py), and don't idle-sleep meanwhile (only on mains power).
+    "remote_access": False,
+    "remote_access_awake": False,
     "clipboard_image_sync": True,
     "canned_replies": ["On my way", "I'll call you later", "Thanks!"],
     # Desktop popups: "full", "hide_text" (title only) or "app_only".
