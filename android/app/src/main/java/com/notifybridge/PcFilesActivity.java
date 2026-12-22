@@ -77,16 +77,16 @@ public final class PcFilesActivity extends Activity {
         });
     }
 
-    /** Label, path (relative to home, or "/"), icon, colour. */
+    /** Label, path (relative to home, or "/"), icon, hue. */
     private static final Object[][] PLACES = {
-            {"Home", "", R.drawable.ic_home, R.color.t_blue},
-            {"Desktop", "Desktop", R.drawable.ic_desktop, R.color.t_indigo},
-            {"Documents", "Documents", R.drawable.ic_doc, R.color.t_teal},
-            {"Downloads", "Downloads", R.drawable.ic_download, R.color.t_green},
-            {"Pictures", "Pictures", R.drawable.ic_photo, R.color.t_orange},
-            {"Music", "Music", R.drawable.ic_music, R.color.t_red},
-            {"Videos", "Videos", R.drawable.ic_video, R.color.t_indigo},
-            {"Computer", "/", R.drawable.ic_storage, R.color.t_grey},
+            {"Home", "", R.drawable.ic_home, Ui.Hue.BLUE},
+            {"Desktop", "Desktop", R.drawable.ic_desktop, Ui.Hue.INDIGO},
+            {"Documents", "Documents", R.drawable.ic_doc, Ui.Hue.TEAL},
+            {"Downloads", "Downloads", R.drawable.ic_download, Ui.Hue.GREEN},
+            {"Pictures", "Pictures", R.drawable.ic_photo, Ui.Hue.ORANGE},
+            {"Music", "Music", R.drawable.ic_music, Ui.Hue.PINK},
+            {"Videos", "Videos", R.drawable.ic_video, Ui.Hue.RED},
+            {"Computer", "/", R.drawable.ic_storage, Ui.Hue.GREY},
     };
     private static final String[] SORTS = {"Name", "Newest", "Largest"};
 
@@ -122,7 +122,7 @@ public final class PcFilesActivity extends Activity {
         super.onCreate(saved);
         setTitle("Computer files");
         FrameLayout frame = new FrameLayout(this);
-        frame.setBackgroundColor(color(R.color.bg));
+        frame.setBackgroundResource(R.drawable.canvas);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -153,7 +153,8 @@ public final class PcFilesActivity extends Activity {
         info.addView(summary, new LinearLayout.LayoutParams(0, -2, 1));
         sortLabel = text("Sort: Name", 13, R.color.on_tonal);
         sortLabel.setTypeface(Typeface.DEFAULT_BOLD);
-        sortLabel.setPadding(dp(10), dp(6), 0, dp(6));
+        sortLabel.setPadding(dp(12), dp(6), dp(12), dp(6));
+        sortLabel.setBackgroundResource(R.drawable.btn_tonal);
         sortLabel.setOnClickListener(v -> {
             sort = (sort + 1) % SORTS.length;
             sortLabel.setText("Sort: " + SORTS[sort]);
@@ -166,7 +167,7 @@ public final class PcFilesActivity extends Activity {
 
         // Floating actions over the list
         banner = text("", 14, R.color.text);
-        banner.setPadding(dp(16), dp(14), dp(16), dp(14));
+        banner.setPadding(dp(18), dp(14), dp(18), dp(14));
         banner.setBackground(round(color(R.color.tonal), 14));
         banner.setElevation(dp(6));
         banner.setVisibility(View.GONE);
@@ -289,13 +290,14 @@ public final class PcFilesActivity extends Activity {
     private View topBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.addView(iconButton(R.drawable.ic_back, R.color.text, "Back", v -> finish()));
+        bar.addView(Ui.circleButton(this, R.drawable.ic_back, "Back", v -> finish()));
 
         LinearLayout titles = new LinearLayout(this);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.setPadding(dp(6), 0, 0, 0);
+        titles.setPadding(dp(12), 0, 0, 0);
         TextView title = text("Computer files", 22, R.color.text);
         title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(-0.01f);
         titles.addView(title);
         LinearLayout who = new LinearLayout(this);
         who.setGravity(Gravity.CENTER_VERTICAL);
@@ -309,16 +311,18 @@ public final class PcFilesActivity extends Activity {
         titles.addView(who);
         bar.addView(titles, new LinearLayout.LayoutParams(0, -2, 1));
 
-        bar.addView(iconButton(R.drawable.ic_refresh, R.color.text, "Refresh", v -> open(path)));
-        bar.addView(iconButton(R.drawable.ic_more, R.color.text, "More", this::showMenu));
+        bar.addView(Ui.circleButton(this, R.drawable.ic_refresh, "Refresh", v -> open(path)));
+        View moreButtonView = Ui.circleButton(this, R.drawable.ic_more, "More", this::showMenu);
+        ((LinearLayout.LayoutParams) moreButtonView.getLayoutParams()).setMarginStart(dp(8));
+        bar.addView(moreButtonView);
         return bar;
     }
 
     private View searchBox() {
         LinearLayout box = new LinearLayout(this);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(dp(14), 0, dp(6), 0);
-        box.setBackground(round(color(R.color.card), 24));
+        box.setPadding(dp(16), 0, dp(6), 0);
+        box.setBackground(round(color(R.color.card), 12));
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_search);
         icon.setImageTintList(ColorStateList.valueOf(color(R.color.text2)));
@@ -358,15 +362,15 @@ public final class PcFilesActivity extends Activity {
             boolean active = !path.isEmpty() && path.equals(placePath(where));
             LinearLayout chip = new LinearLayout(this);
             chip.setGravity(Gravity.CENTER_VERTICAL);
-            chip.setPadding(dp(6), dp(6), dp(14), dp(6));
-            chip.setBackground(round(color(active ? R.color.accent : R.color.card), 20));
+            chip.setPadding(dp(6), dp(6), dp(16), dp(6));
+            chip.setBackground(Ui.ripple(this, round(color(active ? R.color.accent : R.color.card), 999)));
             ImageView icon = new ImageView(this);
             icon.setImageResource((Integer) p[2]);
-            icon.setImageTintList(ColorStateList.valueOf(0xFFFFFFFF));
-            icon.setPadding(dp(5), dp(5), dp(5), dp(5));
-            icon.setBackground(round(color(active ? R.color.on_accent : (Integer) p[3]), 14));
+            icon.setImageTintList(ColorStateList.valueOf(color(R.color.on_hue)));
+            icon.setPadding(dp(7), dp(7), dp(7), dp(7));
+            icon.setBackground(active ? round(color(R.color.on_accent), 8) : Ui.hue(this, (Ui.Hue) p[3], 8));
             if (active) icon.setImageTintList(ColorStateList.valueOf(color(R.color.accent)));
-            chip.addView(icon, new LinearLayout.LayoutParams(dp(28), dp(28)));
+            chip.addView(icon, new LinearLayout.LayoutParams(dp(32), dp(32)));
             TextView label = text((String) p[0], 14, active ? R.color.on_accent : R.color.text);
             label.setTypeface(Typeface.DEFAULT_BOLD);
             label.setPadding(dp(8), 0, 0, 0);
@@ -414,9 +418,9 @@ public final class PcFilesActivity extends Activity {
             }
             TextView c = text(part[0], 14, last ? R.color.text : R.color.on_tonal);
             c.setTypeface(last ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            c.setPadding(dp(8), dp(6), dp(8), dp(6));
+            c.setPadding(dp(12), dp(6), dp(12), dp(6));
             if (last) {
-                c.setBackground(round(color(R.color.tonal), 12));
+                c.setBackground(round(color(R.color.tonal), 999));
             } else {
                 c.setOnClickListener(v -> open(part[1]));
             }
@@ -427,11 +431,11 @@ public final class PcFilesActivity extends Activity {
 
     private View listCard() {
         FrameLayout card = new FrameLayout(this);
-        card.setBackground(round(color(R.color.card), 16));
+        card.setBackground(round(color(R.color.card), 14));
         card.setClipToOutline(true);
 
         ListView list = new ListView(this);
-        list.setDivider(new InsetDrawable(new ColorDrawable(color(R.color.divider)), dp(70), 0, 0, 0));
+        list.setDivider(new InsetDrawable(new ColorDrawable(color(R.color.divider)), dp(72), 0, dp(16), 0));
         list.setDividerHeight(1);
         list.setSelector(new ColorDrawable(color(R.color.pressed)));
         list.setClipToPadding(false);
@@ -445,7 +449,7 @@ public final class PcFilesActivity extends Activity {
         moreButton = text("Show more", 14, R.color.on_tonal);
         moreButton.setTypeface(Typeface.DEFAULT_BOLD);
         moreButton.setPadding(dp(20), dp(10), dp(20), dp(10));
-        moreButton.setBackground(round(color(R.color.tonal), 18));
+        moreButton.setBackgroundResource(R.drawable.btn_tonal);
         moreButton.setOnClickListener(v -> list(path, loaded.size()));
         LinearLayout footer = new LinearLayout(this);
         footer.setGravity(Gravity.CENTER);
@@ -487,8 +491,8 @@ public final class PcFilesActivity extends Activity {
         LinearLayout b = new LinearLayout(this);
         b.setGravity(Gravity.CENTER_VERTICAL);
         b.setPadding(dp(18), dp(14), dp(22), dp(14));
-        b.setBackground(round(color(R.color.accent), 28));
-        b.setElevation(dp(8));
+        b.setBackgroundResource(R.drawable.btn_primary);
+        b.setElevation(dp(6));
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.ic_upload);
         icon.setImageTintList(ColorStateList.valueOf(color(R.color.on_accent)));
@@ -507,8 +511,8 @@ public final class PcFilesActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(8), dp(8), dp(8), dp(8));
-        bar.setBackground(round(color(R.color.card), 20));
-        bar.setElevation(dp(10));
+        bar.setBackground(round(color(R.color.card), 16));
+        bar.setElevation(dp(8));
         bar.addView(iconButton(R.drawable.ic_close, R.color.text, "Clear selection", v -> {
             selected.clear();
             selectionChanged();
@@ -516,7 +520,7 @@ public final class PcFilesActivity extends Activity {
         selectionLabel = text("", 16, R.color.text);
         selectionLabel.setTypeface(Typeface.DEFAULT_BOLD);
         bar.addView(selectionLabel, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(action(R.drawable.ic_download, "Download", R.color.accent,
+        bar.addView(action(R.drawable.ic_download, "Download", R.color.on_tonal,
                 v -> download(new ArrayList<>(selected))));
         renameAction = action(R.drawable.ic_edit, "Rename", R.color.text, v -> rename());
         bar.addView(renameAction);
@@ -530,7 +534,7 @@ public final class PcFilesActivity extends Activity {
         a.setOrientation(LinearLayout.VERTICAL);
         a.setGravity(Gravity.CENTER);
         a.setPadding(dp(12), dp(6), dp(12), dp(6));
-        a.setBackground(getDrawable(R.drawable.row_bg));
+        a.setBackground(Ui.ripple(this, round(color(R.color.card), 16)));
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
         icon.setImageTintList(ColorStateList.valueOf(color(tint)));
@@ -930,18 +934,15 @@ public final class PcFilesActivity extends Activity {
         if (picked) row.setBackgroundColor(color(R.color.tonal));
 
         int[] kind = kind(name, dir);
-        ImageView icon = new ImageView(this);
-        icon.setImageResource(kind[0]);
-        icon.setImageTintList(ColorStateList.valueOf(0xFFFFFFFF));
-        icon.setPadding(dp(9), dp(9), dp(9), dp(9));
-        icon.setBackground(round(color(kind[1]), 12));
+        ImageView icon = Ui.hueIcon(this, kind[0], Ui.Hue.values()[kind[1]], 42);
         if (name.startsWith(".")) icon.setAlpha(0.55f);
-        row.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        row.addView(icon);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(dp(14), 0, dp(8), 0);
         TextView title = text(name, 16, R.color.text);
+        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         texts.addView(title);
@@ -974,42 +975,44 @@ public final class PcFilesActivity extends Activity {
             row.addView(end, new LinearLayout.LayoutParams(dp(40), dp(40)));
         } else {
             end.setImageResource(R.drawable.ic_download);
-            end.setImageTintList(ColorStateList.valueOf(color(R.color.accent)));
-            end.setBackground(getDrawable(R.drawable.row_bg));
+            end.setImageTintList(ColorStateList.valueOf(color(R.color.on_tonal)));
+            end.setBackground(getDrawable(R.drawable.icon_button));
             end.setContentDescription("Download " + name);
             end.setOnClickListener(v -> tap(e));
-            row.addView(end, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(40), dp(40));
+            dl.setMarginEnd(dp(6));
+            row.addView(end, dl);
         }
         return row;
     }
 
-    /** Icon and colour for a folder or a file type. */
+    /** Icon and hue (its ordinal) for a folder or a file type. */
     private static int[] kind(String name, boolean dir) {
-        if (dir) return new int[]{R.drawable.ic_folder, R.color.t_blue};
+        if (dir) return new int[]{R.drawable.ic_folder, Ui.Hue.BLUE.ordinal()};
         int dot = name.lastIndexOf('.');
         String ext = dot > 0 ? name.substring(dot + 1).toLowerCase(Locale.ROOT) : "";
         switch (ext) {
             case "jpg": case "jpeg": case "png": case "gif": case "webp": case "heic": case "bmp": case "svg":
-                return new int[]{R.drawable.ic_photo, R.color.t_green};
+                return new int[]{R.drawable.ic_photo, Ui.Hue.GREEN.ordinal()};
             case "mp4": case "mkv": case "mov": case "avi": case "webm": case "3gp":
-                return new int[]{R.drawable.ic_video, R.color.t_red};
+                return new int[]{R.drawable.ic_video, Ui.Hue.RED.ordinal()};
             case "mp3": case "wav": case "flac": case "m4a": case "ogg": case "aac": case "opus":
-                return new int[]{R.drawable.ic_music, R.color.t_orange};
+                return new int[]{R.drawable.ic_music, Ui.Hue.PURPLE.ordinal()};
             case "pdf":
-                return new int[]{R.drawable.ic_doc, R.color.t_red};
+                return new int[]{R.drawable.ic_doc, Ui.Hue.RED.ordinal()};
             case "doc": case "docx": case "odt": case "txt": case "md": case "rtf": case "xls": case "xlsx":
             case "csv": case "ods": case "ppt": case "pptx": case "odp":
-                return new int[]{R.drawable.ic_doc, R.color.t_blue};
+                return new int[]{R.drawable.ic_doc, Ui.Hue.BLUE.ordinal()};
             case "zip": case "tar": case "gz": case "xz": case "7z": case "rar": case "bz2": case "zst":
             case "deb": case "rpm": case "iso":
-                return new int[]{R.drawable.ic_archive, R.color.t_indigo};
+                return new int[]{R.drawable.ic_archive, Ui.Hue.AMBER.ordinal()};
             case "py": case "js": case "ts": case "java": case "kt": case "c": case "cpp": case "h": case "sh":
             case "json": case "xml": case "html": case "css": case "go": case "rs": case "yml": case "yaml":
-                return new int[]{R.drawable.ic_code, R.color.t_teal};
+                return new int[]{R.drawable.ic_code, Ui.Hue.TEAL.ordinal()};
             case "apk":
-                return new int[]{R.drawable.ic_file, R.color.t_green};
+                return new int[]{R.drawable.ic_file, Ui.Hue.GREEN.ordinal()};
             default:
-                return new int[]{R.drawable.ic_file, R.color.t_grey};
+                return new int[]{R.drawable.ic_file, Ui.Hue.GREY.ordinal()};
         }
     }
 

@@ -37,22 +37,32 @@ KEYPAD = (("1", ""), ("2", "ABC"), ("3", "DEF"), ("4", "GHI"), ("5", "JKL"), ("6
           ("7", "PQRS"), ("8", "TUV"), ("9", "WXYZ"), ("*", ""), ("0", "+"), ("#", ""))
 
 CSS = """
-.pl-call-avatar { border-radius: 999px; min-width: 96px; min-height: 96px;
-                  background-image: linear-gradient(135deg, #6C8BFF, #415FFF); color: white;
-                  font-size: 40px; font-weight: 700; }
-.pl-call-name { font-size: 24px; font-weight: 700; }
-.pl-call-state { font-size: 14px; opacity: 0.7; }
-button.pl-round { border-radius: 999px; min-width: 64px; min-height: 64px; padding: 0;
-                  color: white; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.16); }
-button.pl-round image { -gtk-icon-size: 26px; }
-button.pl-answer { background-image: none; background-color: #17A35A; }
-button.pl-answer:hover { background-color: #14904F; }
-button.pl-decline { background-image: none; background-color: #E5484D; }
-button.pl-decline:hover { background-color: #CC3D42; }
-button.pl-key { border-radius: 999px; min-width: 64px; min-height: 64px; padding: 0; }
-.pl-key-digit { font-size: 22px; font-weight: 600; }
-.pl-key-letters { font-size: 9px; letter-spacing: 1px; opacity: 0.6; }
-entry.pl-dial-number { font-size: 26px; font-weight: 600; min-height: 52px; }
+.pl-call-avatar { border-radius: 999px; min-width: 104px; min-height: 104px;
+                  background-image: linear-gradient(180deg, #A5ABB8, #858994); color: white;
+                  font-size: 42px; font-weight: 600; margin-top: 10px; }
+.pl-call-name { font-size: 28px; font-weight: 600; letter-spacing: 0.2px; }
+.pl-call-state { font-size: 15px; opacity: 0.7; }
+button.pl-round { border-radius: 999px; min-width: 68px; min-height: 68px; padding: 0;
+                  color: white; background-image: none; box-shadow: none; }
+button.pl-round image { -gtk-icon-size: 28px; }
+button.pl-answer { background-color: #34C759; }
+button.pl-answer:hover { background-color: #2DB14F; }
+button.pl-decline { background-color: #FF3B30; }
+button.pl-decline:hover { background-color: #E5352B; }
+button.pl-key { border-radius: 999px; min-width: 66px; min-height: 66px; padding: 0;
+                background-color: #E5E5EA; background-image: none; box-shadow: none; }
+button.pl-key:hover { background-color: #D8D8DE; }
+button.pl-key:active { background-color: #C7C7CC; }
+.pl-key-digit { font-size: 26px; font-weight: 400; }
+.pl-key-letters { font-size: 9px; font-weight: 700; letter-spacing: 1.5px; opacity: 0.6; }
+entry.pl-dial-number { font-size: 30px; font-weight: 500; min-height: 56px;
+                       background: transparent; box-shadow: none; outline: none; }
+.pl-call-title { font-size: 22px; font-weight: 700; }
+"""
+DARK_CSS = """
+button.pl-key { background-color: #333333; }
+button.pl-key:hover { background-color: #3D3D3D; }
+button.pl-key:active { background-color: #4A4A4A; }
 """
 
 
@@ -65,7 +75,13 @@ def install_css():
     if _css_installed or Gdk.Display.get_default() is None:
         return
     provider = Gtk.CssProvider()
-    provider.load_from_string(CSS)
+    style_manager = Adw.StyleManager.get_default()
+
+    def apply(*_args):
+        provider.load_from_string(CSS + (DARK_CSS if style_manager.get_dark() else ""))
+
+    apply()
+    style_manager.connect("notify::dark", apply)
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                               Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
     _css_installed = True
@@ -106,7 +122,8 @@ class CallWindow(Adw.ApplicationWindow):
 
         self.toast = Adw.ToastOverlay()
         view = Adw.ToolbarView()
-        header = Adw.HeaderBar(title_widget=Gtk.Label(label="Phone", css_classes=["heading"]))
+        header = Adw.HeaderBar(title_widget=Gtk.Label(label="Phone", css_classes=["heading"]),
+                               css_classes=["pl-headerbar"])
         view.add_top_bar(header)
         self.stack = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
         self.stack.add_named(self._build_call(), "call")
@@ -190,7 +207,7 @@ class CallWindow(Adw.ApplicationWindow):
     def _build_dial(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=20,
                       margin_bottom=24, margin_start=28, margin_end=28)
-        box.append(Gtk.Label(label="Call a number", css_classes=["title-3"]))
+        box.append(Gtk.Label(label="Call a number", css_classes=["pl-call-title"]))
         box.append(Gtk.Label(label="Your phone places the call.", css_classes=["dim-label"]))
         self.number = Gtk.Entry(css_classes=["pl-dial-number"], xalign=0.5, input_purpose=Gtk.InputPurpose.PHONE,
                                 placeholder_text="Number")

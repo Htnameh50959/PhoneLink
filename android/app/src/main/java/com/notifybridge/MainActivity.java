@@ -21,7 +21,6 @@ import android.provider.Settings;
 import android.text.format.DateUtils;
 import android.view.LayoutInflater;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.ImageView;
@@ -112,8 +111,8 @@ public class MainActivity extends Activity {
         void set(boolean done, String sub, String doneAction, String todoAction) {
             subtitle.setText(sub);
             badge.setText(done ? "✓" : String.valueOf(number));
-            badge.setTextColor(0xFFFFFFFF);
-            badge.setBackground(circle(color(done ? R.color.good : R.color.accent)));
+            badge.setTextColor(color(done ? R.color.on_hue : R.color.on_accent));
+            badge.setBackground(done ? Ui.hue(MainActivity.this, Ui.Hue.GREEN) : circle(color(R.color.accent)));
             if (done && doneAction == null) {
                 action.setVisibility(View.GONE);
             } else {
@@ -180,6 +179,12 @@ public class MainActivity extends Activity {
                 R.id.chevronPhoneControls, "open_phone_controls");
         setupFeatureSection(R.id.rowHistory, R.id.bodyHistory,
                 R.id.chevronHistory, "open_history");
+        setupFeatureSection(R.id.rowLockUnlock, R.id.bodyLockUnlock,
+                R.id.chevronLockUnlock, "open_lock_unlock");
+        findViewById(R.id.rowLoginUnlock).setOnClickListener(
+                v -> startActivity(new Intent(this, LoginUnlockActivity.class)));
+        findViewById(R.id.rowGuide).setOnClickListener(
+                v -> startActivity(new Intent(this, GuideActivity.class)));
 
         stepAccess = new Step(1, "Notification access", v -> openNotificationAccess());
         stepBluetooth = new Step(2, "Bluetooth permission", v -> requestBluetoothPermission());
@@ -189,6 +194,7 @@ public class MainActivity extends Activity {
         BluetoothWatcher.register(this);
 
         findViewById(R.id.btnTest).setOnClickListener(v -> sendTest());
+        findViewById(R.id.btnLaptopLock).setOnClickListener(v -> laptopLockTapped());
         findViewById(R.id.btnSendClipboard).setOnClickListener(v -> sendPhoneClipboard());
         findViewById(R.id.btnSendPhotos).setOnClickListener(v -> pickToSend(true));
         findViewById(R.id.btnSendFiles).setOnClickListener(v -> pickToSend(false));
@@ -363,6 +369,12 @@ public class MainActivity extends Activity {
                 (button, on) -> Prefs.setRemotePower(this, on));
         bindFeatureSwitch(R.id.swRemoteURL, Prefs.remoteURL(this),
                 (button, on) -> Prefs.setRemoteURL(this, on));
+        bindFeatureSwitch(R.id.swRemoteKeepAwake, Prefs.remoteKeepAwake(this),
+                (button, on) -> Prefs.setRemoteKeepAwake(this, on));
+        bindFeatureSwitch(R.id.swUnlockOffer, Prefs.unlockOffer(this), (button, on) -> {
+            Prefs.setUnlockOffer(this, on);
+            if (!on) LoginUnlock.get(this).cancelOffer();
+        });
         bindFeatureSwitch(R.id.swRemoteCommands, Prefs.remoteCommands(this),
                 (button, on) -> Prefs.setRemoteCommands(this, on));
         bindFeatureSwitch(R.id.swLockOnDisconnect, Prefs.lockOnDisconnect(this),
@@ -492,6 +504,16 @@ public class MainActivity extends Activity {
                     if (Prefs.deviceAddress(this) == null) chooseDevice();
                     else startActivity(new Intent(this, PcFilesActivity.class));
                     break;
+                // Setup guide buttons (GuideActivity)
+                case "GUIDE_BLUETOOTH":
+                    requestBluetoothPermission();
+                    break;
+                case "GUIDE_CHOOSE":
+                    chooseDevice();
+                    break;
+                case "GUIDE_TEST":
+                    sendTest();
+                    break;
                 default:
                     break;
             }
@@ -502,7 +524,7 @@ public class MainActivity extends Activity {
         handler.post(() -> pickToSend(false));
     }
 
-    private static final String SHORTCUT = "com.notifybridge.shortcut.";
+    static final String SHORTCUT = "com.notifybridge.shortcut.";
 
     private void bindFeatureSwitch(int id, boolean enabled,
                                    android.widget.CompoundButton.OnCheckedChangeListener listener) {
@@ -713,7 +735,51 @@ public class MainActivity extends Activity {
         findViewById(R.id.recentTitle).setVisibility(historyVisibility);
         recentList.setVisibility(historyVisibility);
         renderStatus(access, bt, addr);
+        renderLaptopLock(addr);
         renderRecent();
+    }
+
+    private long lastLockStatusAsk;
+
+    /**
+     * "Lock laptop" only when the laptop is known to be unlocked (the main link is
+     * up, Power controls are on and its last status said locked: false). Otherwise
+     * "Unlock laptop": it may be locked or at its login screen.
+     */
+    private boolean laptopKnownUnlocked() {
+        RemoteControl rc = RemoteControl.get(this);
+        JSONObject s = rc.status();
+        return rc.connected() && Prefs.remotePower(this) && s != null
+                && s.has("locked") && !s.isNull("locked") && !s.optBoolean("locked");
+    }
+
+    private void renderLaptopLock(String addr) {
+        View button = findViewById(R.id.btnLaptopLock);
+        button.setVisibility(addr != null ? View.VISIBLE : View.GONE);
+        if (addr == null) return;
+        RemoteControl rc = RemoteControl.get(this);
+        long now = System.currentTimeMillis();
+        if (rc.connected() && now - lastLockStatusAsk > 10_000) {
+            lastLockStatusAsk = now;
+            rc.requestStatus();   // the laptop answers with remote_status (locked: true/false)
+        }
+        boolean lock = laptopKnownUnlocked();
+        String label = lock ? "Lock laptop" : "Unlock laptop";
+        ((TextView) findViewById(R.id.laptopLockLabel)).setText(label);
+        button.setContentDescription(label);
+    }
+
+    private void laptopLockTapped() {
+        if (Prefs.deviceAddress(this) == null) {
+            chooseDevice();
+            return;
+        }
+        if (laptopKnownUnlocked()) {
+            RemoteControl.get(this).command("power", "lock");
+            toast("Locking " + Prefs.deviceName(this) + "…");
+        } else {
+            startActivity(new Intent(this, LoginUnlockActivity.class));
+        }
     }
 
     private void renderStatus(boolean access, boolean bt, String addr) {
@@ -764,7 +830,7 @@ public class MainActivity extends Activity {
         GradientDrawable dot = circle(c);
         dot.setStroke(dp(2), color(R.color.card)); // a ring so it sits cleanly on the halo
         statusDot.setBackground(dot);
-        statusHalo.setBackground(circle((c & 0x00FFFFFF) | 0x24000000));
+        statusHalo.setBackground(Ui.round(this, (c & 0x00FFFFFF) | 0x24000000, 20));
         btnConnect.setVisibility(showConnect ? View.VISIBLE : View.GONE);
     }
 
@@ -794,7 +860,7 @@ public class MainActivity extends Activity {
             empty.setText("Nothing sent yet. New notifications will show up here.");
             empty.setTextColor(color(R.color.text2));
             empty.setTextSize(14);
-            empty.setPadding(dp(20), dp(16), dp(20), dp(16));
+            empty.setPadding(dp(18), dp(18), dp(18), dp(18));
             recentList.addView(empty);
             return;
         }
@@ -806,8 +872,7 @@ public class MainActivity extends Activity {
             String app = s.app.isEmpty() ? "App" : s.app;
             initial.setText(app.substring(0, 1).toUpperCase());
             // each app keeps its own colour, so the list is easy to scan
-            int[] palette = {0xFF0A84FF, 0xFFFF9500, 0xFF34C759, 0xFF5856D6, 0xFFFF2D55, 0xFF30B0C7, 0xFFAF52DE};
-            initial.setBackground(tile(palette[Math.abs(app.hashCode()) % palette.length]));
+            initial.setBackground(Ui.hue(this, Ui.hueFor(app)));
             ((TextView) row.findViewById(R.id.app)).setText(app);
             long ago = System.currentTimeMillis() - s.time;
             ((TextView) row.findViewById(R.id.time)).setText(ago < 60_000 ? "Now"
@@ -1078,10 +1143,11 @@ public class MainActivity extends Activity {
                             qrContent, com.google.zxing.BarcodeFormat.QR_CODE, dp(220), dp(220));
             android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(
                     matrix.getWidth(), matrix.getHeight(), android.graphics.Bitmap.Config.RGB_565);
+            int qrDark = color(R.color.qr_dark), qrLight = color(R.color.qr_light);
             for (int y = 0; y < matrix.getHeight(); y++) {
                 for (int x = 0; x < matrix.getWidth(); x++) {
-                    bitmap.setPixel(x, y, matrix.get(x, y) ? android.graphics.Color.BLACK
-                            : android.graphics.Color.WHITE);
+                    // dark on light in both modes, so any camera can read it
+                    bitmap.setPixel(x, y, matrix.get(x, y) ? qrDark : qrLight);
                 }
             }
             android.widget.ImageView qrImage = new android.widget.ImageView(this);
@@ -1101,10 +1167,7 @@ public class MainActivity extends Activity {
         qrText.setGravity(android.view.Gravity.CENTER);
         qrText.setTextIsSelectable(true);
         qrText.setPadding(dp(16), dp(16), dp(16), dp(16));
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setColor(0xFFF2F2F2);
-        bg.setCornerRadius(dp(8));
-        qrText.setBackground(bg);
+        qrText.setBackground(Ui.round(this, color(R.color.code_bg), 14));
         layout.addView(qrText);
 
         TextView instructions = new TextView(this);
@@ -1338,22 +1401,9 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------- helpers --
-    /** Hairline between rows, starting where the row text starts (after the icon tile). */
+    /** Hairline between rows, starting where the row text starts (after the round icon). */
     private View divider() {
-        View v = new View(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                Math.max(1, Math.round(0.6f * getResources().getDisplayMetrics().density)));
-        lp.setMarginStart(dp(60));
-        v.setLayoutParams(lp);
-        v.setBackgroundColor(color(R.color.divider));
-        return v;
-    }
-
-    private GradientDrawable tile(int color) {
-        GradientDrawable d = new GradientDrawable();
-        d.setCornerRadius(dp(8));
-        d.setColor(color);
-        return d;
+        return Ui.divider(this, 68);
     }
 
     private static GradientDrawable circle(int color) {

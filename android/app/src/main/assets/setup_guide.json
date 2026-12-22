@@ -1,0 +1,165 @@
+[
+  {
+    "title": "Getting started",
+    "steps": [
+      "Easiest: in the PhoneLink folder run ./setup.sh. It does every step below for the computer and the phone (over USB), asking before each.",
+      "Pair the phone and this computer once in Bluetooth settings on both.",
+      "On the computer, run desktop/install.sh from the PhoneLink folder. It adds PhoneLink to the app menu and starts the receiver at every login (no sudo).",
+      "Install the PhoneLink app on the phone and open it.",
+      "Allow notification access. If Android calls it a \"restricted setting\": Settings › Apps › PhoneLink › ⋮ › Allow restricted settings, then try again.",
+      "Allow Bluetooth and Nearby devices, then choose this computer from the paired devices.",
+      "Tap Send test: a pop-up appears on the computer.",
+      "vivo, Xiaomi, Oppo, Samsung: Settings › Battery › PhoneLink › allow background activity, so Android doesn't close it."
+    ],
+    "actions": [
+      {
+        "label": "Notification access",
+        "action": "notification_access"
+      },
+      {
+        "label": "Allow Bluetooth",
+        "action": "bluetooth"
+      },
+      {
+        "label": "Choose computer",
+        "action": "choose_computer"
+      },
+      {
+        "label": "Send test",
+        "action": "send_test"
+      },
+      {
+        "label": "Battery: no limits",
+        "action": "app_settings"
+      }
+    ]
+  },
+  {
+    "title": "Notifications and calls",
+    "steps": [
+      "Phone notifications appear on the computer. Open, Dismiss and Reply act on the phone.",
+      "When the phone rings, the computer shows the caller with Answer and Decline, and pauses music. The call itself stays on the phone.",
+      "Choose which apps and keywords pass, and set quiet hours, on the computer's Notifications page.",
+      "Ongoing notifications (music, downloads) and verification codes are off until you turn them on in the phone app's Features."
+    ],
+    "actions": []
+  },
+  {
+    "title": "Clipboard",
+    "steps": [
+      "Copy on one device and paste on the other. Turn it on or off in the phone app's Features.",
+      "Phone → computer by itself (Android 10+ hides copies from apps in the background) needs a one-time setup over USB with the phone connected (USB debugging on):",
+      "adb shell pm grant com.notifybridge android.permission.READ_LOGS",
+      "adb shell appops set com.notifybridge SYSTEM_ALERT_WINDOW allow",
+      "adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS",
+      "Then open PhoneLink once. On Android 13+ answer Allow when it asks for log access.",
+      "Copied on the phone while the computer is locked: it's on the computer's clipboard when you unlock.",
+      "Images (PNG, JPEG, WebP up to 1 MB) sync too."
+    ],
+    "actions": [
+      {
+        "label": "Allow without a tap",
+        "action": "overlay"
+      }
+    ]
+  },
+  {
+    "title": "Files and photos",
+    "steps": [
+      "Phone → computer: share any file or photo to PhoneLink. It lands in ~/Downloads/Phone.",
+      "Computer → phone: Send files on the computer, or right-click › Scripts › Send to phone in Files. It lands in Download/PhoneLink on the phone.",
+      "Fast transfers use Wi-Fi Direct. Install its helper once: sudo desktop/install-wifi-direct.sh",
+      "Both sides can pause, resume or cancel a transfer. Transfers shows live progress and history.",
+      "Computer files on the phone browses this computer's folders."
+    ],
+    "actions": [
+      {
+        "label": "Transfers",
+        "action": "transfers"
+      },
+      {
+        "label": "Computer access",
+        "action": "access"
+      }
+    ]
+  },
+  {
+    "title": "Control the computer from the phone",
+    "steps": [
+      "Phone app › Remote control.",
+      "Touchpad: one finger moves, tap clicks, two-finger tap right-clicks, two fingers scroll. Keyboard types on the computer.",
+      "Screen: the computer's screen, live, with touch control (same Wi-Fi or Wi-Fi Direct).",
+      "Media: play/pause, skip, volume, brightness. Slides: a presentation clicker.",
+      "Power: screen off, lock / unlock, sleep, restart, shut down, sign out, and your own commands from ~/.config/phone-notify/commands.json.",
+      "The phone's screen stays on only on the Screen and Slides tabs. Elsewhere it locks as usual.",
+      "Choose what the phone may do on the computer's Remote PC page."
+    ],
+    "actions": [
+      {
+        "label": "Open Remote control",
+        "action": "remote"
+      }
+    ]
+  },
+  {
+    "title": "Phone screen on the computer",
+    "steps": [
+      "Show this screen on computer (phone) or Mirror (computer). Android asks once to allow screen sharing.",
+      "Control the phone from the computer needs PhoneLink in Settings › Accessibility. With the WRITE_SECURE_SETTINGS grant (see Clipboard), PhoneLink turns Accessibility on only while you control it, so payment apps don't flag PhoneLink as a risky app."
+    ],
+    "actions": [
+      {
+        "label": "Accessibility settings",
+        "action": "accessibility"
+      }
+    ]
+  },
+  {
+    "title": "Lock and unlock",
+    "steps": [
+      "Phone app home: Lock laptop locks the computer. While it's locked, the button says Unlock laptop: confirm with your fingerprint or PIN and it unlocks.",
+      "Also in Remote control › Power, the Quick Settings tile \"Unlock laptop\", and the notification that appears when the computer locks.",
+      "Computer Settings › Lock & unlock: allow unlocking from the phone, lock when the phone disconnects, keep the computer awake while the phone is connected (uses more battery).",
+      "Unlocking from the phone needs a screen lock (PIN, pattern or fingerprint) on the phone."
+    ],
+    "actions": [
+      {
+        "label": "Add Unlock tile",
+        "action": "add_tile"
+      }
+    ]
+  },
+  {
+    "title": "Unlock at the login screen",
+    "steps": [
+      "After a reboot or sign-out, log in from the phone. One-time setup in a terminal on the computer:",
+      "sudo bash desktop/login/install.sh",
+      "sudo phonelink-login enroll   — then within 2 minutes, on the phone: Unlock laptop › Set up",
+      "sudo bash desktop/login/install.sh --pam   — turns it on at the login screen",
+      "Each time: tap Unlock laptop on the phone, confirm, then click your name on the computer within a minute.",
+      "Saved passwords (Wi-Fi, browser) may ask for your password once after a phone login.",
+      "If the login screen ever misbehaves: Ctrl+Alt+F3, log in with your password, and run sudo bash desktop/login/uninstall.sh"
+    ],
+    "actions": [
+      {
+        "label": "Set up on this phone",
+        "action": "login_unlock"
+      }
+    ]
+  },
+  {
+    "title": "If something isn't working",
+    "steps": [
+      "Check the receiver: systemctl --user status phone-notify.service (or turn it on in the computer's Notifications page).",
+      "Bluetooth on and paired on both? In the phone app, choose the computer again.",
+      "Watch the receiver: journalctl --user -u phone-notify.service -f",
+      "Settings › Run connection diagnostics checks Bluetooth, the receiver and Wi-Fi Direct."
+    ],
+    "actions": [
+      {
+        "label": "App settings",
+        "action": "app_settings"
+      }
+    ]
+  }
+]

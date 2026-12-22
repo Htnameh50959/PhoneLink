@@ -381,46 +381,61 @@ class MediaPage(Page):
             "control messages, not audio. These controls drive this computer's own players.",
             "info"))
 
-        player = theme.panel()
-        player.append(theme.panel_header("Now playing"))
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                       margin_start=14, margin_end=14, margin_bottom=14)
-        self.now_playing = theme.label("No active player", "pl-section-title", wrap=True)
+        cards = Gtk.Box(spacing=18, homogeneous=True)
+        player = theme.panel(hexpand=True)
+        player.append(theme.panel_header(
+            "Now playing",
+            theme.button(icon_name="view-refresh-symbolic", css="flat",
+                         tooltip="Refresh player state", on_click=lambda _b: self.refresh())))
+        body = Gtk.Box(spacing=18, margin_start=22, margin_end=22, margin_bottom=22)
+        art = theme.hue_icon("audio-x-generic-symbolic", "purple", 104, 44)
+        art.add_css_class("pl-media-art")
+        body.append(art)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
+                       valign=Gtk.Align.CENTER)
+        self.now_playing = theme.label("No active player", "pl-hero-metric", wrap=True)
         self.player_detail = theme.label("", "pl-dim", wrap=True)
-        body.append(self.now_playing)
-        body.append(self.player_detail)
-        controls = Gtk.Box(spacing=6)
+        text.append(self.now_playing)
+        text.append(self.player_detail)
+        controls = Gtk.Box(spacing=12, margin_top=8)
         self.player_buttons = []
         for icon, action, tip in (
             ("media-skip-backward-symbolic", "previous", "Previous"),
             ("media-playback-start-symbolic", "play-pause", "Play or pause"),
             ("media-skip-forward-symbolic", "next", "Next"),
         ):
-            button = theme.button(icon_name=icon, css="flat", tooltip=tip,
-                                  on_click=lambda _b, a=action: self._player(a))
+            primary = action == "play-pause"
+            button = theme.button(icon_name=icon,
+                                  css="suggested-action circular" if primary else "flat circular",
+                                  tooltip=tip, on_click=lambda _b, a=action: self._player(a))
+            button.set_size_request(52 if primary else 42, 52 if primary else 42)
             self.player_buttons.append(button)
             controls.append(button)
-        controls.append(Gtk.Box(hexpand=True))
-        controls.append(theme.button(icon_name="view-refresh-symbolic", css="flat",
-                                     tooltip="Refresh player state",
-                                     on_click=lambda _b: self.refresh()))
-        body.append(controls)
+        text.append(controls)
+        body.append(text)
         player.append(body)
-        self.body.append(player)
+        cards.append(player)
 
-        volume = theme.panel()
+        volume = theme.panel(hexpand=True)
         volume.append(theme.panel_header("Volume"))
-        volume_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
-                              margin_start=14, margin_end=14, margin_bottom=14)
-        self.volume_label = theme.label("Reading volume…", "pl-dim")
-        volume_body.append(self.volume_label)
-        buttons = Gtk.Box(spacing=6)
-        for label, amount in (("Louder", "+5%"), ("Quieter", "-5%"), ("Mute", "toggle")):
-            buttons.append(theme.button(label, css="flat",
+        volume_body = Gtk.Box(spacing=18, margin_start=22, margin_end=22, margin_bottom=22)
+        volume_body.append(theme.hue_icon("audio-volume-high-symbolic", "teal", 64, 28))
+        volume_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True,
+                              valign=Gtk.Align.CENTER)
+        self.volume_label = theme.label("Reading volume…", "pl-section-title")
+        self.volume_label.set_wrap(True)
+        volume_text.append(self.volume_label)
+        buttons = Gtk.Box(spacing=8)
+        for label, amount, icon in (("Louder", "+5%", "audio-volume-high-symbolic"),
+                                    ("Quieter", "-5%", "audio-volume-low-symbolic"),
+                                    ("Mute", "toggle", "audio-volume-muted-symbolic")):
+            buttons.append(theme.button(label, icon, css="pl-soft",
                                         on_click=lambda _b, a=amount: self._volume(a)))
-        volume_body.append(buttons)
+        volume_text.append(buttons)
+        volume_body.append(volume_text)
         volume.append(volume_body)
-        self.body.append(volume)
+        cards.append(volume)
+        self.body.append(cards)
 
         self._probe_tools()
         self.refresh()

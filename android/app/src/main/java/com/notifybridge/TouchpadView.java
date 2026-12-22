@@ -73,7 +73,7 @@ final class TouchpadView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         rect.set(0, 0, getWidth(), getHeight());
-        canvas.drawRoundRect(rect, 18 * density, 18 * density, bg);
+        canvas.drawRoundRect(rect, 14 * density, 14 * density, bg);
         int w = (int) (getWidth() - 48 * density);
         if (w <= 0) return;
         if (hintWidth != w) {

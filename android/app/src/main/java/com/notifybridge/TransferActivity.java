@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -16,6 +15,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.Button;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -58,7 +58,8 @@ public class TransferActivity extends Activity {
     private double bytesPerSec;
 
     private final class Row {
-        final TextView icon, name, detail;
+        final ImageView icon;
+        final TextView name, detail;
         final ProgressBar bar;
 
         Row(FastLink.Transfer t) {
@@ -67,15 +68,9 @@ public class TransferActivity extends Activity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(dp(16), dp(12), dp(16), dp(12));
 
-            icon = new TextView(TransferActivity.this);
-            icon.setGravity(Gravity.CENTER);
-            icon.setTextSize(18);
-            icon.setText(emoji(t.mime));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(12));
-            bg.setColor(color(R.color.tonal));
-            icon.setBackground(bg);
-            row.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            Object[] look = kind(t.mime);
+            icon = Ui.hueIcon(TransferActivity.this, (Integer) look[0], (Ui.Hue) look[1], 44);
+            row.addView(icon);
 
             LinearLayout col = new LinearLayout(TransferActivity.this);
             col.setOrientation(LinearLayout.VERTICAL);
@@ -87,6 +82,7 @@ public class TransferActivity extends Activity {
             col.addView(name);
             bar = new ProgressBar(TransferActivity.this, null, android.R.attr.progressBarStyleHorizontal);
             bar.setMax(1000);
+            Ui.meter(bar);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(6));
             lp.topMargin = dp(8);
             lp.bottomMargin = dp(6);
@@ -95,13 +91,7 @@ public class TransferActivity extends Activity {
             col.addView(detail);
             row.addView(col, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-            if (rows.getChildCount() > 0) {
-                View d = new View(TransferActivity.this);
-                d.setBackgroundColor(color(R.color.divider));
-                LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1));
-                dl.setMarginStart(dp(74));
-                rows.addView(d, dl);
-            }
+            if (rows.getChildCount() > 0) rows.addView(Ui.divider(TransferActivity.this, 74));
             rows.addView(row);
             if (t.state == FastLink.Transfer.State.DONE && t.savedAs != null) {
                 row.setOnClickListener(v -> open(t));
@@ -180,14 +170,15 @@ public class TransferActivity extends Activity {
             return insets;
         });
 
-        title = text(26, R.color.text, true);
+        title = Ui.bold(this, 28, R.color.text);
+        title.setLetterSpacing(-0.02f);
         content.addView(title);
         subtitle = text(14, R.color.text2, false);
         LinearLayout.LayoutParams sl = wrap();
         sl.topMargin = dp(4);
         content.addView(subtitle, sl);
         // "5 selected · 2 transferring · 3 done": always visible, also while connecting
-        counts = text(13.5f, R.color.accent, true);
+        counts = text(13.5f, R.color.on_tonal, true);
         LinearLayout.LayoutParams cnl = wrap();
         cnl.topMargin = dp(8);
         content.addView(counts, cnl);
@@ -195,15 +186,21 @@ public class TransferActivity extends Activity {
         // incoming request: Accept / Decline before anything moves
         requestCard = new LinearLayout(this);
         requestCard.setOrientation(LinearLayout.VERTICAL);
-        requestCard.setBackgroundResource(R.drawable.card);
-        requestCard.setPadding(dp(20), dp(18), dp(20), dp(18));
+        requestCard.setBackgroundResource(R.drawable.hero_card);
+        requestCard.setPadding(dp(20), dp(20), dp(20), dp(20));
         requestCard.setVisibility(View.GONE);
         LinearLayout.LayoutParams rl = wrapWide();
         rl.topMargin = dp(20);
         content.addView(requestCard, rl);
         requestText = text(15, R.color.text, false);
         requestText.setLineSpacing(dp(3), 1f);
-        requestCard.addView(requestText);
+        LinearLayout requestHead = new LinearLayout(this);
+        requestHead.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView requestIcon = Ui.hueIcon(this, R.drawable.ic_download, Ui.Hue.BLUE, 48);
+        ((LinearLayout.LayoutParams) requestIcon.getLayoutParams()).setMarginEnd(dp(14));
+        requestHead.addView(requestIcon);
+        requestHead.addView(requestText, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        requestCard.addView(requestHead);
         LinearLayout answers = new LinearLayout(this);
         answers.setOrientation(LinearLayout.HORIZONTAL);
         Button decline = pill("Decline", false);
@@ -223,12 +220,13 @@ public class TransferActivity extends Activity {
         overallCard = card;
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackgroundResource(R.drawable.card);
-        card.setPadding(dp(20), dp(18), dp(20), dp(18));
+        card.setPadding(dp(20), dp(20), dp(20), dp(20));
         LinearLayout.LayoutParams cl = wrapWide();
         cl.topMargin = dp(20);
         content.addView(card, cl);
 
-        percent = text(40, R.color.text, true);
+        percent = Ui.bold(this, 44, R.color.text);
+        percent.setLetterSpacing(-0.03f);
         card.addView(percent);
         nowText = text(13.5f, R.color.text2, false);
         nowText.setSingleLine(true);
@@ -236,6 +234,7 @@ public class TransferActivity extends Activity {
         card.addView(nowText);
         overall = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         overall.setMax(1000);
+        Ui.meter(overall);
         overall.setProgressTintList(ColorStateList.valueOf(color(R.color.accent)));
         LinearLayout.LayoutParams ol = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(10));
         ol.topMargin = dp(10);
@@ -251,14 +250,8 @@ public class TransferActivity extends Activity {
         stl.topMargin = dp(10);
         card.addView(stats, stl);
 
-        TextView filesLabel = text(12, R.color.text2, true);
-        filesLabel.setText("FILES");
-        filesLabel.setLetterSpacing(0.08f);
-        LinearLayout.LayoutParams fl = wrap();
-        fl.topMargin = dp(24);
-        fl.bottomMargin = dp(10);
-        fl.setMarginStart(dp(8));
-        content.addView(filesLabel, fl);
+        TextView filesLabel = Ui.section(this, "Files");
+        content.addView(filesLabel, wrap());
 
         rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -295,13 +288,14 @@ public class TransferActivity extends Activity {
         LinearLayout hh = new LinearLayout(this);
         hh.setOrientation(LinearLayout.HORIZONTAL);
         hh.setGravity(Gravity.CENTER_VERTICAL);
-        historyLabel = text(12, R.color.text2, true);
-        historyLabel.setText("HISTORY");
-        historyLabel.setLetterSpacing(0.08f);
+        historyLabel = Ui.bold(this, 16, R.color.text);
+        historyLabel.setText("History");
+        historyLabel.setPadding(dp(6), 0, 0, 0);
         hh.addView(historyLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        TextView clear = text(13, R.color.accent, true);
+        TextView clear = text(13, R.color.on_tonal, true);
         clear.setText("Clear");
-        clear.setPadding(dp(12), dp(8), dp(8), dp(8));
+        Ui.stylePill(clear, Ui.Pill.TONAL);
+        clear.setPadding(dp(14), dp(6), dp(14), dp(6));
         clear.setOnClickListener(v -> {
             TransferHistory.clear(this);
             historyAt = 0;
@@ -310,7 +304,7 @@ public class TransferActivity extends Activity {
         hh.addView(clear);
         LinearLayout.LayoutParams hl = wrapWide();
         hl.topMargin = dp(28);
-        hl.setMarginStart(dp(8));
+        hl.bottomMargin = dp(2);
         content.addView(hh, hl);
         historyBox = new LinearLayout(this);
         historyBox.setOrientation(LinearLayout.VERTICAL);
@@ -338,9 +332,7 @@ public class TransferActivity extends Activity {
         b.setAllCaps(false);
         b.setTextSize(15);
         b.setStateListAnimator(null);
-        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        b.setBackgroundResource(primary ? R.drawable.btn_primary : R.drawable.btn_tonal);
-        b.setTextColor(color(primary ? R.color.on_accent : R.color.on_tonal));
+        Ui.stylePill(b, primary ? Ui.Pill.PRIMARY : Ui.Pill.TONAL);
         return b;
     }
 
@@ -485,13 +477,11 @@ public class TransferActivity extends Activity {
         renderHistory();
         if (running) {
             action.setText("Cancel");
-            action.setBackgroundResource(R.drawable.btn_tonal);
-            action.setTextColor(color(R.color.bad));
+            Ui.stylePill(action, Ui.Pill.DANGER);
             action.setOnClickListener(v -> link.cancelAll());
         } else {
             action.setText("Done");
-            action.setBackgroundResource(R.drawable.btn_primary);
-            action.setTextColor(color(R.color.on_accent));
+            Ui.stylePill(action, Ui.Pill.PRIMARY);
             action.setOnClickListener(v -> finish());
         }
     }
@@ -518,14 +508,10 @@ public class TransferActivity extends Activity {
         java.text.DateFormat time = android.text.format.DateFormat.getTimeFormat(this);
         java.text.DateFormat day = android.text.format.DateFormat.getMediumDateFormat(this);
         for (TransferHistory.Batch b : batches) {
-            if (historyBox.getChildCount() > 0) {
-                View d = new View(this);
-                d.setBackgroundColor(color(R.color.divider));
-                historyBox.addView(d, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
-            }
+            if (historyBox.getChildCount() > 0) historyBox.addView(Ui.divider(this, 18));
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
-            row.setPadding(dp(18), dp(12), dp(18), dp(12));
+            row.setPadding(dp(18), dp(13), dp(18), dp(13));
             TextView what = text(15, R.color.text, true);
             what.setSingleLine(true);
             what.setEllipsize(TextUtils.TruncateAt.MIDDLE);
@@ -558,15 +544,18 @@ public class TransferActivity extends Activity {
 
     // ------------------------------------------------------------- helpers --
 
-    private static String emoji(String mime) {
-        if (mime == null) return "📄";
-        if (mime.startsWith("image/")) return "🖼️";
-        if (mime.startsWith("video/")) return "🎬";
-        if (mime.startsWith("audio/")) return "🎵";
-        if (mime.contains("pdf")) return "📕";
-        if (mime.contains("zip") || mime.contains("compressed") || mime.contains("archive")) return "🗜️";
-        if (mime.contains("android.package")) return "📦";
-        return "📄";
+    /** Icon and hue for a file's type (the same colours as Computer files). */
+    private static Object[] kind(String mime) {
+        if (mime == null) return new Object[]{R.drawable.ic_file, Ui.Hue.GREY};
+        if (mime.startsWith("image/")) return new Object[]{R.drawable.ic_photo, Ui.Hue.GREEN};
+        if (mime.startsWith("video/")) return new Object[]{R.drawable.ic_video, Ui.Hue.RED};
+        if (mime.startsWith("audio/")) return new Object[]{R.drawable.ic_music, Ui.Hue.PURPLE};
+        if (mime.contains("pdf")) return new Object[]{R.drawable.ic_doc, Ui.Hue.RED};
+        if (mime.contains("zip") || mime.contains("compressed") || mime.contains("archive")) {
+            return new Object[]{R.drawable.ic_archive, Ui.Hue.AMBER};
+        }
+        if (mime.contains("android.package")) return new Object[]{R.drawable.ic_file, Ui.Hue.GREEN};
+        return new Object[]{R.drawable.ic_file, Ui.Hue.BLUE};
     }
 
     /** Speed in MB/s (what people compare with ShareMe), with Mbit/s alongside. */

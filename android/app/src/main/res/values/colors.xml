@@ -1,30 +1,104 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Calm system surfaces: a soft grouped background with white cards. -->
-    <color name="bg">#F5F5F7</color>
+    <!-- PhoneLink design tokens: an iOS look. The grouped background (#F2F2F7),
+         white inset cards, iOS system blue and the iOS system colours for icons,
+         green switches, and a pure-black dark mode (values-night) with #1C1C1E
+         cards. Fixed colours, the same on every Android version. -->
+
+    <!-- canvas: the grouped background behind every page (flat, as on iOS) -->
+    <color name="bg">#F2F2F7</color>
+    <color name="canvas_a">#F2F2F7</color>
+    <color name="canvas_b">#F2F2F7</color>
+    <color name="canvas_c">#F2F2F7</color>
+    <!-- the device card on the home screen -->
+    <color name="hero_a">#FFFFFF</color>
+    <color name="hero_b">#FFFFFF</color>
+
+    <!-- surfaces -->
     <color name="card">#FFFFFF</color>
-    <color name="text">#101014</color>
-    <color name="text2">#6C6C74</color>
-    <color name="divider">#E6E6EB</color>
-    <color name="pressed">#12000000</color>
-    <color name="accent">#0A84FF</color>
+    <color name="card_alt">#F2F2F7</color>
+    <color name="sunken">#EEEEF0</color>
+    <color name="divider">#D8D8DC</color>
+    <color name="pressed">#14000000</color>
+    <color name="ripple_on_accent">#33FFFFFF</color>
+
+    <!-- text -->
+    <color name="text">#000000</color>
+    <color name="text2">#8A8A8E</color>
+
+    <!-- accent (fills) and tonal (soft accent); on_tonal is also the accent ink for text -->
+    <color name="accent">#007AFF</color>
     <color name="on_accent">#FFFFFF</color>
-    <color name="tonal">#EEF2F7</color>
-    <color name="on_tonal">#0A6FDB</color>
-    <color name="switch_off">#E3E3E8</color>
+    <color name="tonal">#E5F1FF</color>
+    <color name="on_tonal">#007AFF</color>
+
+    <!-- switches -->
+    <color name="switch_off">#E9E9EA</color>
+    <color name="switch_thumb">#FFFFFF</color>
+
+    <!-- states -->
     <color name="good">#34C759</color>
+    <color name="good_soft">#E3F8E9</color>
     <color name="warn">#FF9500</color>
+    <color name="warn_soft">#FFF2E0</color>
     <color name="bad">#FF3B30</color>
+    <color name="bad_soft">#FFE9E7</color>
     <color name="idle">#8E8E93</color>
-    <color name="help_bg">#FFF4E5</color>
-    <color name="help_text">#8A4B00</color>
-    <color name="icon_bg">#4F46E5</color>
-    <!-- icon tiles -->
-    <color name="t_blue">#0A84FF</color>
+    <color name="help_bg">#FFF2E0</color>
+    <color name="help_text">#8A5500</color>
+
+    <!-- QR code (always dark on light so cameras can read it) -->
+    <color name="qr_dark">#000000</color>
+    <color name="qr_light">#FFFFFF</color>
+    <color name="code_bg">#EEEEF0</color>
+
+    <!-- terminal: a dark console in both modes -->
+    <color name="term_bg">#1C1C1E</color>
+    <color name="term_text">#E6EDF3</color>
+
+    <!-- over a camera picture or the computer's screen: the same in both modes -->
+    <color name="camera_bg">#000000</color>
+    <color name="scrim">#99000000</color>
+    <color name="scrim_strong">#B8000000</color>
+    <color name="glass">#38FFFFFF</color>
+    <color name="on_scrim">#FFFFFF</color>
+    <color name="on_scrim2">#D8DCE6</color>
+    <color name="scan_frame">#FFFFFF</color>
+
+    <!-- feature hues: each a two-colour gradient for round icons (desktop HUES) -->
+    <color name="on_hue">#FFFFFF</color>
+    <color name="hue_blue_a">#3D9BFF</color>
+    <color name="hue_blue_b">#007AFF</color>
+    <color name="hue_indigo_a">#7A78E6</color>
+    <color name="hue_indigo_b">#5856D6</color>
+    <color name="hue_purple_a">#C57BF0</color>
+    <color name="hue_purple_b">#AF52DE</color>
+    <color name="hue_pink_a">#FF5C7D</color>
+    <color name="hue_pink_b">#FF2D55</color>
+    <color name="hue_red_a">#FF6B61</color>
+    <color name="hue_red_b">#FF3B30</color>
+    <color name="hue_orange_a">#FFAD33</color>
+    <color name="hue_orange_b">#FF9500</color>
+    <color name="hue_amber_a">#FFD426</color>
+    <color name="hue_amber_b">#FFB800</color>
+    <color name="hue_green_a">#5BDB7B</color>
+    <color name="hue_green_b">#34C759</color>
+    <color name="hue_teal_a">#4CC9DB</color>
+    <color name="hue_teal_b">#30B0C7</color>
+    <color name="hue_cyan_a">#5AC8FA</color>
+    <color name="hue_cyan_b">#32ADE6</color>
+    <color name="hue_grey_a">#A9A9AE</color>
+    <color name="hue_grey_b">#8E8E93</color>
+
+    <!-- flat tile colours (launcher shortcut icons) -->
+    <color name="t_blue">#007AFF</color>
     <color name="t_orange">#FF9500</color>
     <color name="t_green">#34C759</color>
     <color name="t_indigo">#5856D6</color>
     <color name="t_teal">#30B0C7</color>
     <color name="t_grey">#8E8E93</color>
     <color name="t_red">#FF3B30</color>
+
+    <!-- launcher icon background -->
+    <color name="icon_bg">#007AFF</color>
 </resources>

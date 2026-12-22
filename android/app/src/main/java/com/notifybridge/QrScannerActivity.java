@@ -5,7 +5,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -54,8 +53,9 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        getWindow().setStatusBarColor(Color.BLACK);
-        getWindow().setNavigationBarColor(Color.BLACK);
+        // A camera view: dark in both modes, so the picture is what stands out.
+        getWindow().setStatusBarColor(getColor(R.color.camera_bg));
+        getWindow().setNavigationBarColor(getColor(R.color.camera_bg));
 
         Map<DecodeHintType, Object> hints = new EnumMap<>(DecodeHintType.class);
         hints.put(DecodeHintType.POSSIBLE_FORMATS, Collections.singletonList(BarcodeFormat.QR_CODE));
@@ -63,7 +63,7 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
         reader.setHints(hints);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(getColor(R.color.camera_bg));
         preview = new SurfaceView(this);
         root.addView(preview, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -73,9 +73,12 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(20), dp(12), dp(20), dp(12));
-        header.setBackgroundColor(0xB8000000);
+        header.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{getColor(R.color.scrim_strong), getColor(android.R.color.transparent)}));
         TextView close = control("×");
-        close.setTextSize(28);
+        close.setTextSize(26);
+        close.setPadding(0, 0, 0, dp(2));
         close.setContentDescription("Close scanner");
         close.setOnClickListener(v -> finish());
         header.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
@@ -85,13 +88,13 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
         heading.setPadding(dp(14), 0, 0, 0);
         TextView title = new TextView(this);
         title.setText("Scan a QR code");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(18);
+        title.setTextColor(getColor(R.color.on_scrim));
+        title.setTextSize(20);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
         heading.addView(title);
         instruction = new TextView(this);
         instruction.setText("Point at the code on your computer");
-        instruction.setTextColor(0xFFD8D8D8);
+        instruction.setTextColor(getColor(R.color.on_scrim2));
         instruction.setTextSize(13);
         LinearLayout.LayoutParams instructionParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -107,19 +110,22 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
         footer.setGravity(Gravity.CENTER);
         footer.setOrientation(LinearLayout.VERTICAL);
         footer.setPadding(dp(24), dp(12), dp(24), dp(24));
-        footer.setBackgroundColor(0xB8000000);
+        footer.setBackground(new android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                new int[]{getColor(R.color.scrim_strong), getColor(android.R.color.transparent)}));
         TextView hint = new TextView(this);
         hint.setText("Hold steady and keep the whole code inside the frame");
-        hint.setTextColor(Color.WHITE);
+        hint.setTextColor(getColor(R.color.on_scrim));
         hint.setTextSize(14);
         hint.setGravity(Gravity.CENTER);
         footer.addView(hint);
 
         flashlight = control("Turn on flashlight");
         flashlight.setOnClickListener(v -> toggleFlashlight());
+        flashlight.setPadding(dp(22), 0, dp(22), 0);
         LinearLayout.LayoutParams flashParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, dp(48));
-        flashParams.topMargin = dp(12);
+        flashParams.topMargin = dp(16);
         footer.addView(flashlight, flashParams);
         FrameLayout.LayoutParams footerParams = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
@@ -152,15 +158,15 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
     private TextView control(String text) {
         TextView view = new TextView(this);
         view.setText(text);
-        view.setTextColor(Color.WHITE);
+        view.setTextColor(getColor(R.color.on_scrim));
         view.setTextSize(14);
+        view.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         view.setGravity(Gravity.CENTER);
         view.setPadding(dp(16), 0, dp(16), 0);
-        android.graphics.drawable.GradientDrawable background =
-                new android.graphics.drawable.GradientDrawable();
-        background.setColor(0xCC303030);
-        background.setCornerRadius(dp(28));
-        view.setBackground(background);
+        // a frosted pill over the camera picture
+        view.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(getColor(R.color.glass)),
+                Ui.pillShape(this, getColor(R.color.glass)), null));
         view.setClickable(true);
         view.setFocusable(true);
         return view;
@@ -324,8 +330,8 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
         ScanOverlay(Activity context) {
             super(context);
             setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-            scrim.setColor(0xA6000000);
-            corners.setColor(0xFF63E6BE);
+            scrim.setColor(context.getColor(R.color.scrim));
+            corners.setColor(context.getColor(R.color.scan_frame));
             corners.setStyle(Paint.Style.STROKE);
             corners.setStrokeWidth(dp(5));
             corners.setStrokeCap(Paint.Cap.ROUND);
@@ -344,11 +350,11 @@ public final class QrScannerActivity extends Activity implements SurfaceHolder.C
             shade.reset();
             shade.setFillType(Path.FillType.EVEN_ODD);
             shade.addRect(0, 0, getWidth(), getHeight(), Path.Direction.CW);
-            shade.addRoundRect(frame, dp(20), dp(20), Path.Direction.CW);
+            shade.addRoundRect(frame, dp(26), dp(26), Path.Direction.CW);
             canvas.drawPath(shade, scrim);
 
             float cornerLength = box * 0.14f;
-            float radius = dp(20);
+            float radius = dp(26);
             canvas.drawArc(frame.left, frame.top, frame.left + radius * 2,
                     frame.top + radius * 2, 180, 90, false, corners);
             canvas.drawArc(frame.right - radius * 2, frame.top, frame.right,

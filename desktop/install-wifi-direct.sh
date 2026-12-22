@@ -10,6 +10,10 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 USER_NAME="${SUDO_USER:-}"
+# From the PhoneLink window the password dialog is pkexec, which says who asked differently
+if [ -z "$USER_NAME" ] && [ -n "${PKEXEC_UID:-}" ]; then
+    USER_NAME="$(getent passwd "$PKEXEC_UID" | cut -d: -f1)"
+fi
 if [[ -z "$USER_NAME" || "$USER_NAME" == root ]]; then
   echo "Run it with sudo from your normal account (so the helper knows who may use it)." >&2
   exit 1

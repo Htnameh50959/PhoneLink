@@ -125,19 +125,21 @@ class Page(Gtk.Box):
     def __init__(self, window, title, subtitle=None, suffix=None):
         super().__init__(
             orientation=Gtk.Orientation.VERTICAL,
-            spacing=16,
+            spacing=18,
             css_classes=["pl-page"],
-            margin_top=18,
-            margin_bottom=18,
-            margin_start=22,
-            margin_end=22,
         )
+        theme.page_margins(self)
         self.window = window
-        self.append(theme.page_header(title, subtitle, suffix))
+        self.header = theme.page_header(title, subtitle, suffix)
+        self.append(self.header)
         self.body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, vexpand=True)
         self.append(self.body)
 
     # -- shared behaviour ---------------------------------------------------
+    def set_header_icon(self, icon_name, hue="blue"):
+        """Show the feature's round icon next to the page title."""
+        self.header.set_icon(icon_name, hue)
+
     def toast(self, message):
         self.window.toast(message)
 

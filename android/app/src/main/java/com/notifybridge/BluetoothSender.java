@@ -195,6 +195,8 @@ final class BluetoothSender {
                     } catch (IOException | SecurityException e) {
                         closeSocket();
                         fail(e);
+                        // the computer may be at its login screen: offer "Unlock" (once set up)
+                        LoginUnlock.get(ctx).probe();
                         // don't wait minutes once the computer is back
                         backoff = Math.min(backoff * 2, 60_000);
                     }

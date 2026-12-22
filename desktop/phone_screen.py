@@ -61,6 +61,7 @@ DECODERS = (("vah264dec", "vah264dec compliance=flexible"),
             ("avdec_h264", "avdec_h264 thread-type=slice max-threads=4"),
             ("openh264dec", "openh264dec"))
 SCROLL_FLUSH_MS = 60
+CHROME_PX = 47 + 60         # header bar above the picture + navigation bar below it
 STATS_INTERVAL_S = 2
 LOG_PATH = os.path.expanduser("~/.cache/phone-notify/phone_screen.log")
 _log_file = None
@@ -257,6 +258,7 @@ FRAME_RATES = (30, 60)
 class Window(Adw.ApplicationWindow):
     def __init__(self, app, name, phone=None):
         super().__init__(application=app, title=f"{name} screen")
+        self.add_css_class("pl-root")
         self.name = name
         self.phone = phone or None
         self.stream_info = {}       # the phone's last kind-0 info (size, fps, bitrate, preset)
@@ -275,13 +277,17 @@ class Window(Adw.ApplicationWindow):
         self.pending = None
         self.lock = threading.Lock()
 
-        header = Adw.HeaderBar()
+        # Window tools in the header; the phone's own Back / Home / Recents sit
+        # in a navigation bar under the picture, where they are on a phone.
+        header = Adw.HeaderBar(css_classes=["pl-toolbar-header"])
+        header.set_title_widget(Gtk.Box())
+        navbar = Gtk.Box(spacing=10, halign=Gtk.Align.CENTER, css_classes=["pl-navbar"])
         for icon, tip, ev in (("go-previous-symbolic", "Back (right-click, Esc)", "back"),
                               ("go-home-symbolic", "Home", "home"),
                               ("view-app-grid-symbolic", "Recent apps", "recents")):
-            b = Gtk.Button(icon_name=icon, tooltip_text=tip)
+            b = Gtk.Button(icon_name=icon, tooltip_text=tip, css_classes=["flat", "circular"])
             b.connect("clicked", lambda _b, e=ev: send({"e": e}))
-            header.pack_start(b)
+            navbar.append(b)
         bell = Gtk.Button(icon_name="preferences-system-notifications-symbolic", tooltip_text="Notifications")
         bell.connect("clicked", lambda _b: send({"e": "notifications"}))
         self.full_button = Gtk.Button(icon_name="view-fullscreen-symbolic",
@@ -294,7 +300,8 @@ class Window(Adw.ApplicationWindow):
                                              tooltip_text="Freeze the picture (the stream keeps running)")
         self.pause_button.connect("toggled", self._pause_toggled)
         self.record_button = Gtk.ToggleButton(icon_name="media-record-symbolic",
-                                              tooltip_text="Record the screen to ~/Videos/PhoneLink")
+                                              tooltip_text="Record the screen to ~/Videos/PhoneLink",
+                                              css_classes=["pl-recording"])
         self.record_button.connect("toggled", self._record_toggled)
         shot = Gtk.Button(icon_name="applets-screenshooter-symbolic",
                           tooltip_text="Screenshot to ~/Pictures/PhoneLink (Ctrl+S)")
@@ -305,13 +312,24 @@ class Window(Adw.ApplicationWindow):
         self.quality_button = Gtk.MenuButton(icon_name="preferences-other-symbolic",
                                              tooltip_text="Streaming quality")
         self.quality_button.set_popover(self._quality_popover())
-        for widget in (self.full_button, self.stats_button, self.quality_button, bell, rotate,
-                       self.pause_button, self.record_button, shot):
+        for widget in (shot, self.record_button, self.pause_button):
+            widget.add_css_class("flat")
+            header.pack_start(widget)
+        for widget in (self.full_button, self.stats_button, self.quality_button):
+            widget.add_css_class("flat")
             header.pack_end(widget)
+        # The phone's notification shade and rotation are phone actions: next to its keys.
+        navbar.append(Gtk.Separator(orientation=Gtk.Orientation.VERTICAL, margin_top=8,
+                                    margin_bottom=8))
+        for widget in (bell, rotate):
+            widget.add_css_class("flat")
+            widget.add_css_class("circular")
+            navbar.append(widget)
 
         self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True,
                                    hexpand=True, vexpand=True, focusable=True)
-        self.status = Gtk.Label(label="Waiting for the picture…", css_classes=["title-3"],
+        self.status = Gtk.Label(label="Waiting for the picture…",
+                                css_classes=["pl-picture-status"],
                                 wrap=True, justify=Gtk.Justification.CENTER)
         self.banner = Adw.Banner(title="To click and type here, turn on “PhoneLink: control from computer” "
                                        "in the phone's Settings › Accessibility")
@@ -322,10 +340,14 @@ class Window(Adw.ApplicationWindow):
         overlay.add_overlay(self.status)
         overlay.add_overlay(self.stats_label)
         self.header = header
+        stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, css_classes=["pl-picture-stage"],
+                        hexpand=True, vexpand=True)
+        stage.append(overlay)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.append(header)
         box.append(self.banner)
-        box.append(overlay)
+        box.append(stage)
+        box.append(navbar)
         self.toasts = Adw.ToastOverlay(child=box)
         self.set_content(self.toasts)
         self.set_default_size(420, 860)
@@ -402,7 +424,7 @@ class Window(Adw.ApplicationWindow):
             pw = int(sw * 0.7)
             ph = int(pw * h / w)
         if not self.is_maximized():
-            self.set_default_size(pw, ph + 47)
+            self.set_default_size(pw, ph + CHROME_PX)
 
     # ----------------------------------------------------------- quality --
     def _quality_popover(self):
@@ -664,6 +686,7 @@ class App(Adw.Application):
         if self.win:
             self.win.present()
             return
+        theme.install()
         self.win = Window(self, self.name, self.phone)
         try:
             self.decoder = Decoder(self.win.frame)

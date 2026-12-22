@@ -982,6 +982,9 @@ final class FastLink {
                 break;
             case "remote_status":
                 RemoteControl.get(ctx).onStatus(msg);
+                if (msg.has("locked") && !msg.isNull("locked")) {
+                    LoginUnlock.get(ctx).onComputerLocked(msg.optBoolean("locked"));
+                }
                 break;
             case "mirror_request":   // "Phone screen" on the computer
                 MirrorService.configure(msg.optJSONObject("quality"));

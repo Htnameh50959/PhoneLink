@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A rounded progress meter: sunken track, accent fill (tinted from code). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <shape android:shape="rectangle"><solid android:color="@color/sunken" /><corners android:radius="999dp" /></shape>
+    </item>
+    <item android:id="@android:id/secondaryProgress">
+        <clip><shape android:shape="rectangle"><solid android:color="@color/tonal" /><corners android:radius="999dp" /></shape></clip>
+    </item>
+    <item android:id="@android:id/progress">
+        <clip><shape android:shape="rectangle"><solid android:color="@color/accent" /><corners android:radius="999dp" /></shape></clip>
+    </item>
+</layer-list>

@@ -162,8 +162,8 @@ class DeviceWindow(Adw.ApplicationWindow):
 
     # ---------------------------------------------------------------- build
     def _build_full(self):
-        root = Gtk.Box(spacing=18, margin_top=18, margin_bottom=18, margin_start=18,
-                       margin_end=18, css_classes=["pl-page"])
+        root = Gtk.Box(spacing=20, margin_top=6, margin_bottom=20, margin_start=20,
+                       margin_end=20, css_classes=["pl-page"])
 
         # Stage: the drawn phone, its mirror session.
         stage = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, width_request=270)
@@ -181,8 +181,8 @@ class DeviceWindow(Adw.ApplicationWindow):
 
         mirror = theme.panel()
         mirror.append(theme.panel_header("Screen mirroring"))
-        mirror_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                              margin_start=14, margin_end=14, margin_bottom=14)
+        mirror_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10,
+                              margin_start=22, margin_end=22, margin_bottom=20)
         self.mirror_state = theme.label("Not running", "pl-dim", wrap=True)
         mirror_body.append(self.mirror_state)
         mirror_buttons = Gtk.Box(spacing=8)
@@ -201,8 +201,8 @@ class DeviceWindow(Adw.ApplicationWindow):
         # Details column.
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, hexpand=True)
         head = theme.card(spacing=12)
-        self.name_label = Gtk.Label(label=self.base_name, xalign=0, css_classes=["title-2"],
-                                    wrap=True)
+        self.name_label = Gtk.Label(label=self.base_name, xalign=0,
+                                    css_classes=["pl-page-title"], wrap=True)
         self.model_label = theme.label("", "pl-page-sub", wrap=True)
         self.pills = Gtk.Box(spacing=6)
         head.append(self.name_label)
@@ -222,49 +222,56 @@ class DeviceWindow(Adw.ApplicationWindow):
 
         actions = theme.panel()
         actions.append(theme.panel_header("Actions"))
-        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=8,
-                           row_spacing=8, homogeneous=False, max_children_per_line=6,
-                           margin_start=12, margin_end=12, margin_bottom=12)
+        flow = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, column_spacing=10,
+                           row_spacing=10, homogeneous=True, min_children_per_line=3,
+                           max_children_per_line=3, margin_start=18, margin_end=18,
+                           margin_bottom=8)
         self.online_widgets = [self.mirror_button]
-        for text, icon, handler, tip in (
-                ("Send files", "document-send-symbolic", self._send_files,
+        for text, icon, hue, handler, tip in (
+                ("Send files", "document-send-symbolic", "orange", self._send_files,
                  "Send files to this phone"),
-                ("Send clipboard", "edit-paste-symbolic", self._send_clipboard,
+                ("Send clipboard", "edit-paste-symbolic", "teal", self._send_clipboard,
                  "Put this computer's clipboard text on the phone"),
-                ("Ring", "audio-volume-high-symbolic", self._ring,
+                ("Ring", "audio-volume-high-symbolic", "amber", self._ring,
                  "Ring the phone at full volume"),
-                ("Stop ringing", "audio-volume-muted-symbolic", self._stop_ring, None),
-                ("Reconnect", "view-refresh-symbolic", self._reconnect,
+                ("Stop ringing", "audio-volume-muted-symbolic", "red", self._stop_ring, None),
+                ("Reconnect", "view-refresh-symbolic", "blue", self._reconnect,
                  "Drop the link and let the phone reconnect"),
         ):
-            button = theme.button(text, icon, css="flat", tooltip=tip,
-                                  on_click=lambda _b, h=handler: h())
+            button = theme.action_tile(text, icon, hue, tooltip=tip,
+                                       on_click=lambda _b, h=handler: h())
             self.online_widgets.append(button)
             flow.append(button)
-        self.link_button = Gtk.MenuButton(icon_name="mail-send-symbolic",
-                                          tooltip_text="Open a link on the phone",
-                                          css_classes=["flat"], valign=Gtk.Align.CENTER)
-        self.link_button.set_child(Adw.ButtonContent(label="Open link",
-                                                     icon_name="mail-send-symbolic"))
+        self.link_button = Gtk.MenuButton(tooltip_text="Open a link on the phone",
+                                          css_classes=["pl-action"], valign=Gtk.Align.FILL)
+        self.link_button.set_child(theme.action_content("Open link", "mail-send-symbolic",
+                                                        "purple"))
         self.link_button.set_popover(self._link_popover())
         self.online_widgets.append(self.link_button)
         flow.append(self.link_button)
-        media = Gtk.Box(spacing=2, css_classes=["linked"], valign=Gtk.Align.CENTER)
+        actions.append(flow)
+        footer = Gtk.Box(spacing=8, margin_start=18, margin_end=18, margin_bottom=18,
+                         margin_top=6)
+        media = Gtk.Box(spacing=4, css_classes=["pl-media-pill"], valign=Gtk.Align.CENTER)
+        media.append(Gtk.Label(label="Phone media", css_classes=["pl-stat-label"],
+                               margin_start=10, margin_end=4))
         for icon, action, tip in (("media-skip-backward-symbolic", "previous", "Previous"),
                                   ("media-playback-start-symbolic", "play_pause", "Play or pause"),
                                   ("media-skip-forward-symbolic", "next", "Next")):
-            button = theme.button(icon_name=icon, tooltip=f"Phone media: {tip}",
+            button = theme.button(icon_name=icon, css="flat circular",
+                                  tooltip=f"Phone media: {tip}",
                                   on_click=lambda _b, a=action: self._media(a))
             self.online_widgets.append(button)
             media.append(button)
-        flow.append(media)
+        footer.append(media)
+        footer.append(Gtk.Box(hexpand=True))
         self.disconnect_button = theme.button("Disconnect", "network-offline-symbolic",
-                                              css="flat", on_click=lambda _b: self._disconnect())
+                                              css="pl-soft", on_click=lambda _b: self._disconnect())
         self.online_widgets.append(self.disconnect_button)
-        flow.append(self.disconnect_button)
-        flow.append(theme.button("Remove pairing", "user-trash-symbolic",
-                                 css="destructive-action", on_click=lambda _b: self._remove()))
-        actions.append(flow)
+        footer.append(self.disconnect_button)
+        footer.append(theme.button("Remove pairing", "user-trash-symbolic",
+                                   css="destructive-action", on_click=lambda _b: self._remove()))
+        actions.append(footer)
         column.append(actions)
 
         lower = Gtk.Box(spacing=14, homogeneous=True)
@@ -295,7 +302,9 @@ class DeviceWindow(Adw.ApplicationWindow):
         self.mini_state = theme.label("", "pl-dim", wrap=True)
         self.mini_state.set_halign(Gtk.Align.CENTER)
         self.mini_state.set_justify(Gtk.Justification.CENTER)
-        card.append(Gtk.Image(icon_name="phone-symbolic", pixel_size=40, opacity=0.7))
+        badge = theme.hue_icon("phone-symbolic", "blue", 56, 26)
+        badge.set_halign(Gtk.Align.CENTER)
+        card.append(badge)
         card.append(self.mini_name)
         card.append(self.mini_battery)
         card.append(self.mini_state)
@@ -307,7 +316,7 @@ class DeviceWindow(Adw.ApplicationWindow):
                 ("Files", "document-send-symbolic", self._send_files),
                 ("Clipboard", "edit-paste-symbolic", self._send_clipboard),
                 ("Ring", "audio-volume-high-symbolic", self._ring))):
-            button = theme.button(text, icon, on_click=lambda _b, h=handler: h())
+            button = theme.button(text, icon, css="pl-soft", on_click=lambda _b, h=handler: h())
             self.mini_buttons.append(button)
             grid.attach(button, index % 2, index // 2, 1, 1)
         box.append(grid)

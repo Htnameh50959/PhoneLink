@@ -1,20 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Grouped settings, the way the system does it: a quiet background,
-         solid cards, and rows with a single coloured icon tile. -->
+    <!-- The PhoneLink look, iOS style: the grouped background, inset white cards,
+         rounded-square coloured icons, green switches, capsule buttons and bold
+         large titles. Code-built screens use the same tokens through Ui.java. -->
     <style name="Title">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginStart">2dp</item>
         <item name="android:letterSpacing">-0.02</item>
-        <item name="android:textSize">32sp</item>
+        <item name="android:textSize">30sp</item>
         <item name="android:textStyle">bold</item>
         <item name="android:textColor">@color/text</item>
     </style>
     <style name="Subtitle">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginStart">2dp</item>
         <item name="android:layout_marginTop">1dp</item>
         <item name="android:textSize">14sp</item>
         <item name="android:textColor">@color/text2</item>
@@ -22,22 +21,22 @@
     <style name="SectionLabel">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginStart">4dp</item>
-        <item name="android:layout_marginTop">26dp</item>
-        <item name="android:layout_marginBottom">8dp</item>
-        <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:letterSpacing">0.01</item>
-        <item name="android:textColor">@color/text2</item>
-        <item name="android:textSize">13sp</item>
+        <item name="android:layout_marginStart">6dp</item>
+        <item name="android:layout_marginTop">28dp</item>
+        <item name="android:layout_marginBottom">10dp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">-0.01</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:textSize">16sp</item>
     </style>
     <style name="Footer">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginStart">4dp</item>
-        <item name="android:layout_marginTop">8dp</item>
-        <item name="android:layout_marginEnd">4dp</item>
+        <item name="android:layout_marginStart">6dp</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:layout_marginEnd">6dp</item>
         <item name="android:lineSpacingExtra">2dp</item>
-        <item name="android:textSize">12sp</item>
+        <item name="android:textSize">12.5sp</item>
         <item name="android:textColor">@color/text2</item>
     </style>
     <style name="Group">
@@ -46,6 +45,8 @@
         <item name="android:orientation">vertical</item>
         <item name="android:background">@drawable/card</item>
         <item name="android:clipToOutline">true</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
         <item name="android:elevation">0dp</item>
     </style>
     <style name="Row">
@@ -53,7 +54,7 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:orientation">horizontal</item>
         <item name="android:gravity">center_vertical</item>
-        <item name="android:minHeight">54dp</item>
+        <item name="android:minHeight">60dp</item>
         <item name="android:paddingStart">16dp</item>
         <item name="android:paddingEnd">16dp</item>
     </style>
@@ -62,13 +63,14 @@
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
+    <!-- a rounded-square feature icon; set android:background to a hue_* drawable -->
     <style name="RowIcon">
-        <item name="android:layout_width">32dp</item>
-        <item name="android:layout_height">32dp</item>
+        <item name="android:layout_width">38dp</item>
+        <item name="android:layout_height">38dp</item>
         <item name="android:layout_marginEnd">14dp</item>
-        <item name="android:padding">7dp</item>
-        <item name="android:background">@drawable/tile</item>
-        <item name="android:tint">#FFFFFF</item>
+        <item name="android:padding">9dp</item>
+        <item name="android:background">@drawable/hue_blue</item>
+        <item name="android:tint">@color/on_hue</item>
         <item name="android:scaleType">fitCenter</item>
     </style>
     <style name="RowText">
@@ -76,13 +78,14 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:layout_weight">1</item>
         <item name="android:orientation">vertical</item>
-        <item name="android:paddingTop">11dp</item>
-        <item name="android:paddingBottom">11dp</item>
+        <item name="android:paddingTop">12dp</item>
+        <item name="android:paddingBottom">12dp</item>
         <item name="android:paddingEnd">12dp</item>
     </style>
     <style name="RowTitle">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textSize">16sp</item>
         <item name="android:textColor">@color/text</item>
     </style>
@@ -118,10 +121,12 @@
         <item name="android:src">@drawable/ic_chevron</item>
         <item name="android:tint">@color/text2</item>
     </style>
+    <!-- hairline between rows, starting where the row text starts (after the icon) -->
     <style name="Divider">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">0.6dp</item>
-        <item name="android:layout_marginStart">62dp</item>
+        <item name="android:layout_marginStart">68dp</item>
+        <item name="android:layout_marginEnd">16dp</item>
         <item name="android:background">@color/divider</item>
     </style>
     <style name="Divider.Full">
@@ -130,34 +135,40 @@
     <!-- small action in a row: filled when it needs doing, quiet when done -->
     <style name="RowButton" parent="android:Widget.Material.Button.Borderless">
         <item name="android:layout_width">wrap_content</item>
-        <item name="android:layout_height">34dp</item>
+        <item name="android:layout_height">36dp</item>
         <item name="android:minHeight">0dp</item>
         <item name="android:minWidth">0dp</item>
-        <item name="android:paddingStart">14dp</item>
-        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
         <item name="android:background">@drawable/btn_primary</item>
         <item name="android:textColor">@color/on_accent</item>
         <item name="android:textAllCaps">false</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
         <item name="android:textSize">14sp</item>
         <item name="android:stateListAnimator">@null</item>
+    </style>
+    <style name="RowButton.Quiet">
+        <item name="android:background">@drawable/btn_card</item>
+        <item name="android:textColor">@color/text</item>
     </style>
     <!-- primary action under the connection status -->
     <style name="ActionPrimary" parent="android:Widget.Material.Button.Borderless">
         <item name="android:layout_width">wrap_content</item>
-        <item name="android:layout_height">38dp</item>
+        <item name="android:layout_height">42dp</item>
         <item name="android:minHeight">0dp</item>
         <item name="android:minWidth">0dp</item>
-        <item name="android:paddingStart">18dp</item>
-        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingStart">20dp</item>
+        <item name="android:paddingEnd">20dp</item>
         <item name="android:background">@drawable/btn_primary</item>
         <item name="android:textColor">@color/on_accent</item>
         <item name="android:textAllCaps">false</item>
-        <item name="android:textSize">14sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">14.5sp</item>
         <item name="android:stateListAnimator">@null</item>
     </style>
     <style name="ActionQuiet" parent="ActionPrimary">
-        <item name="android:paddingStart">16dp</item>
-        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
         <item name="android:background">@drawable/btn_tonal</item>
         <item name="android:textColor">@color/on_tonal</item>
     </style>
@@ -167,9 +178,9 @@
         <item name="android:padding">9dp</item>
         <item name="android:background">@drawable/icon_button</item>
         <item name="android:scaleType">fitCenter</item>
-        <item name="android:tint">@color/text2</item>
+        <item name="android:tint">@color/on_tonal</item>
     </style>
-    <!-- a square shortcut: icon tile above a short label -->
+    <!-- a feature tile: round gradient icon above a bold name and one line -->
     <style name="Shortcut">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">wrap_content</item>
@@ -177,26 +188,74 @@
         <item name="android:orientation">vertical</item>
         <item name="android:gravity">start</item>
         <item name="android:paddingStart">14dp</item>
-        <item name="android:paddingTop">14dp</item>
+        <item name="android:paddingTop">16dp</item>
         <item name="android:paddingEnd">10dp</item>
-        <item name="android:paddingBottom">13dp</item>
+        <item name="android:paddingBottom">14dp</item>
         <item name="android:background">@drawable/tile_card</item>
         <item name="android:clickable">true</item>
         <item name="android:focusable">true</item>
     </style>
     <style name="ShortcutIcon" parent="RowIcon">
-        <item name="android:layout_width">36dp</item>
-        <item name="android:layout_height">36dp</item>
+        <item name="android:layout_width">44dp</item>
+        <item name="android:layout_height">44dp</item>
         <item name="android:layout_marginEnd">0dp</item>
-        <item name="android:padding">8dp</item>
+        <item name="android:padding">11dp</item>
     </style>
     <style name="ShortcutLabel">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">10dp</item>
-        <item name="android:fontFamily">sans-serif-medium</item>
-        <item name="android:textSize">14sp</item>
+        <item name="android:layout_marginTop">12dp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">14.5sp</item>
         <item name="android:textColor">@color/text</item>
         <item name="android:singleLine">true</item>
+    </style>
+    <style name="ShortcutSub">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">1dp</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/text2</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+    <!-- a small metric: value over its label, on a sunken rounded cell -->
+    <style name="StatCell">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:background">@drawable/stat_cell</item>
+    </style>
+    <style name="StatValue">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <style name="StatLabel">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:textColor">@color/text2</item>
+    </style>
+    <!-- the expanded switches under a feature header -->
+    <style name="GroupBody">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:layout_marginStart">10dp</item>
+        <item name="android:layout_marginEnd">10dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:background">@drawable/stat_cell</item>
+        <item name="android:paddingTop">2dp</item>
+        <item name="android:paddingBottom">2dp</item>
+        <item name="android:visibility">gone</item>
     </style>
 </resources>

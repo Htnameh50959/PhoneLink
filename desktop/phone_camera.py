@@ -139,6 +139,7 @@ class Pipeline:
 class Window(Adw.ApplicationWindow):
     def __init__(self, app, name):
         super().__init__(application=app, title=f"{name} camera")
+        self.add_css_class("pl-root")
         self.app = app
         self.pending = None
         self.lock = threading.Lock()
@@ -153,7 +154,7 @@ class Window(Adw.ApplicationWindow):
 
         self.toasts = Adw.ToastOverlay()
         view = Adw.ToolbarView()
-        header = Adw.HeaderBar()
+        header = Adw.HeaderBar(css_classes=["pl-toolbar-header"])
         self.title = Adw.WindowTitle(title=f"{name} camera", subtitle="Waiting for the camera…")
         header.set_title_widget(self.title)
         switch = Gtk.Button(icon_name="camera-switch-symbolic", tooltip_text="Switch camera")
@@ -167,14 +168,17 @@ class Window(Adw.ApplicationWindow):
         view.add_top_bar(self.banner)
         self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True,
                                    hexpand=True, vexpand=True)
-        self.status = Gtk.Label(label="Starting the phone camera…", css_classes=["title-3"],
-                                wrap=True)
+        self.status = Gtk.Label(label="Starting the phone camera…",
+                                css_classes=["pl-picture-status"], wrap=True)
         self.stats = Gtk.Label(label="", halign=Gtk.Align.START, valign=Gtk.Align.END,
                                margin_start=8, margin_bottom=8, css_classes=["osd", "caption", "numeric"])
         overlay = Gtk.Overlay(child=self.picture)
         overlay.add_overlay(self.status)
         overlay.add_overlay(self.stats)
-        view.set_content(overlay)
+        stage = Gtk.Box(css_classes=["pl-picture-stage"], hexpand=True, vexpand=True)
+        overlay.set_hexpand(True)
+        stage.append(overlay)
+        view.set_content(stage)
         self.toasts.set_child(view)
         self.set_content(self.toasts)
         self.set_default_size(800, 520)
@@ -304,6 +308,7 @@ class App(Adw.Application):
         if self.win:
             self.win.present()
             return
+        theme.install()
         self.win = Window(self, self.name)
         self.device = webcam.loopback_device()
         settings = self.win.settings

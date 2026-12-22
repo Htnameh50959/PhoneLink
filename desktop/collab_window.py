@@ -37,8 +37,9 @@ import theme  # noqa: E402
 
 CSS = b"""
 window.pl-collab { background-color: rgba(16, 20, 30, 0.18); }
-.pl-collab-bar { background-color: rgba(16, 20, 30, 0.82); color: white;
-                 border-radius: 999px; padding: 8px 18px; margin-top: 14px; }
+.pl-collab-bar { background-color: rgba(28, 28, 30, 0.88); color: white;
+                 border-radius: 999px; padding: 10px 20px; margin-top: 16px;
+                 font-weight: 600; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.30); }
 """
 EDGE_PX = 2
 EDGE_HOLD_S = 0.3

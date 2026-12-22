@@ -284,7 +284,7 @@ class Bridge:
         def wanted():
             with self.lock:
                 connected = bool(self.bt_links)
-            return connected and bool(load_settings().get("stay_awake_with_phone", True))
+            return connected and bool(load_settings().get("stay_awake_with_phone", False))
         threading.Thread(target=self.stay_awake.update, args=(wanted,), name="stay-awake", daemon=True).start()
 
     def _lock_after_disconnect(self, epoch):

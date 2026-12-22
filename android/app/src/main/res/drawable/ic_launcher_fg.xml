@@ -1,16 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- phone with a notification bubble flowing out of it -->
+<!-- PhoneLink launcher icon: a laptop and a phone side by side, both showing the
+     same (amber) notification. Original artwork; kept inside the 66 dp safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
+    <!-- laptop lid, screen and base -->
     <path android:fillColor="#FFFFFF"
-        android:pathData="M36,30h22a5,5 0,0 1,5 5v38a5,5 0,0 1,-5 5h-22a5,5 0,0 1,-5 -5v-38a5,5 0,0 1,5 -5z" />
-    <path android:fillColor="#4F46E5"
-        android:pathData="M37,36h20v32h-20z" />
+        android:pathData="M31,40h22a3,3 0,0 1,3 3v17h-28v-17a3,3 0,0 1,3 -3z" />
+    <path android:fillColor="#2B44D9"
+        android:pathData="M31,43h22v14h-22z" />
+    <path android:fillColor="#FFD35C"
+        android:pathData="M33,45.5h12a1.5,1.5 0,0 1,0 3h-12a1.5,1.5 0,0 1,0 -3z" />
+    <path android:fillColor="#8FA6FF"
+        android:pathData="M33,50.5h8a1,1 0,0 1,0 2h-8a1,1 0,0 1,0 -2z" />
     <path android:fillColor="#FFFFFF"
-        android:pathData="M44,73h6a1.5,1.5 0,0 1,0 3h-6a1.5,1.5 0,0 1,0 -3z" />
-    <path android:fillColor="#FDE68A"
-        android:pathData="M60,40h14a6,6 0,0 1,6 6v6a6,6 0,0 1,-6 6h-7l-5,5v-5h-2a6,6 0,0 1,-6 -6v-6a6,6 0,0 1,6 -6z" />
-    <path android:fillColor="#4F46E5"
-        android:pathData="M61,46.5h12a1.5,1.5 0,0 1,0 3h-12a1.5,1.5 0,0 1,0 -3zM61,51h8a1.5,1.5 0,0 1,0 3h-8a1.5,1.5 0,0 1,0 -3z" />
+        android:pathData="M25,61h34v2a3,3 0,0 1,-3 3h-28a3,3 0,0 1,-3 -3z" />
+    <!-- phone body, screen, notification and home bar -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M65,38h12a3,3 0,0 1,3 3v26a3,3 0,0 1,-3 3h-12a3,3 0,0 1,-3 -3v-26a3,3 0,0 1,3 -3z" />
+    <path android:fillColor="#2B44D9"
+        android:pathData="M64.5,42h13v22h-13z" />
+    <path android:fillColor="#FFD35C"
+        android:pathData="M66,44.5h10a1.5,1.5 0,0 1,0 3h-10a1.5,1.5 0,0 1,0 -3z" />
+    <path android:fillColor="#8FA6FF"
+        android:pathData="M66,49.5h7a1,1 0,0 1,0 2h-7a1,1 0,0 1,0 -2z" />
+    <path android:fillColor="#2B44D9"
+        android:pathData="M68.5,66h5a1,1 0,0 1,0 2h-5a1,1 0,0 1,0 -2z" />
 </vector>

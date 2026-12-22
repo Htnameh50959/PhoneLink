@@ -238,5 +238,28 @@
             </intent-filter>
         </receiver>
 
+        <!-- How to set up every feature (assets/setup_guide.json) -->
+        <activity
+            android:name=".GuideActivity"
+            android:exported="false" />
+
+        <!-- Unlock the computer at its login / lock screen (desktop/login) -->
+        <activity
+            android:name=".LoginUnlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:label="Unlock laptop"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.notifybridge.login" />
+        <service
+            android:name=".LoginTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_lock"
+            android:label="Unlock laptop"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

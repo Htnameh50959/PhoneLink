@@ -1,14 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#0B0B0D</color>
-    <color name="card">#1A1A1D</color>
-    <color name="text">#F5F5F7</color>
-    <color name="text2">#9A9AA3</color>
-    <color name="divider">#2A2A2E</color>
-    <color name="pressed">#1FFFFFFF</color>
-    <color name="tonal">#26262B</color>
-    <color name="on_tonal">#5AB0FF</color>
-    <color name="switch_off">#3A3A3F</color>
-    <color name="help_bg">#2A1E0D</color>
+    <!-- Dark, the iOS way: a pure black background, #1C1C1E grouped cards,
+         #2C2C2E for raised controls, and the dark-mode system colours.
+         on_tonal is the accent "ink" for accent-coloured text. -->
+    <color name="bg">#000000</color>
+    <color name="canvas_a">#000000</color>
+    <color name="canvas_b">#000000</color>
+    <color name="canvas_c">#000000</color>
+    <color name="hero_a">#1C1C1E</color>
+    <color name="hero_b">#1C1C1E</color>
+
+    <color name="card">#1C1C1E</color>
+    <color name="card_alt">#2C2C2E</color>
+    <color name="sunken">#2C2C2E</color>
+    <color name="divider">#38383A</color>
+    <color name="pressed">#24FFFFFF</color>
+
+    <color name="text">#FFFFFF</color>
+    <color name="text2">#98989F</color>
+
+    <color name="accent">#0A84FF</color>
+    <color name="on_accent">#FFFFFF</color>
+    <color name="tonal">#18314B</color>
+    <color name="on_tonal">#409CFF</color>
+
+    <color name="switch_off">#39393D</color>
+    <color name="switch_thumb">#FFFFFF</color>
+
+    <color name="good">#30D158</color>
+    <color name="good_soft">#203D28</color>
+    <color name="warn">#FF9F0A</color>
+    <color name="warn_soft">#453419</color>
+    <color name="bad">#FF453A</color>
+    <color name="bad_soft">#452323</color>
+    <color name="idle">#8E929C</color>
+    <color name="help_bg">#453419</color>
     <color name="help_text">#FFCC80</color>
+
+    <color name="code_bg">#2C2C2E</color>
 </resources>

@@ -105,6 +105,12 @@ final class Prefs {
     static boolean remoteBluetooth(Context c) { return remoteFeature(c, "remote_bluetooth"); }
     static void setRemoteBluetooth(Context c, boolean on) { sp(c).edit().putBoolean("remote_bluetooth", on).apply(); }
     static boolean remoteURL(Context c) { return remoteFeature(c, "remote_url"); }
+    /** Remote control keeps the phone awake on its Screen and Slides tabs. */
+    static boolean remoteKeepAwake(Context c) { return sp(c).getBoolean("remote_keep_awake", true); }
+    static void setRemoteKeepAwake(Context c, boolean on) { sp(c).edit().putBoolean("remote_keep_awake", on).apply(); }
+    /** "Unlock" notification when the computer locks or waits at its login screen. */
+    static boolean unlockOffer(Context c) { return sp(c).getBoolean("unlock_offer", true); }
+    static void setUnlockOffer(Context c, boolean on) { sp(c).edit().putBoolean("unlock_offer", on).apply(); }
     static void setRemoteURL(Context c, boolean on) { sp(c).edit().putBoolean("remote_url", on).apply(); }
 
     static boolean screenSharing(Context c) { return sp(c).getBoolean("screen_sharing", true); }

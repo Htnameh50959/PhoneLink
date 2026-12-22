@@ -1272,7 +1272,7 @@ class RemotePage(Page):
         self.switches = {}
         for key, title, detail, icon in self.PERMISSIONS:
             row = Adw.SwitchRow(title=title, subtitle=detail)
-            row.add_prefix(Gtk.Image(icon_name=icon))
+            row.add_prefix(theme.icon_tile(icon, "accent", 17, 34))
             row.set_active(bool(self.policy.get(key, True)))
             row.connect("notify::active", lambda *_a: self._save())
             self.switches[key] = row
@@ -1320,8 +1320,14 @@ class RemotePage(Page):
         self.policy["privacy"] = self.privacy_row.get_active()
         self.policy["confirm_power"] = self.confirm_row.get_active()
         self.policy["timeout_s"] = self.TIMEOUTS[self.timeout_row.get_selected()][0]
+        from notification_policy import load_settings
+        # Only this page's keys: "unlock" is set on the Settings page and must not be
+        # overwritten with the value this page read when it opened.
+        saved = dict(load_settings().get("remote") or {})
+        saved.update({key: value for key, value in self.policy.items() if key != "unlock"})
+        self.policy.update(saved)
         try:
-            _save_setting("remote", dict(self.policy))
+            _save_setting("remote", saved)
         except OSError as error:
             self.toast(f"Could not save: {error.strerror}")
 

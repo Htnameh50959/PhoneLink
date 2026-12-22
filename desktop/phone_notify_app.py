@@ -323,27 +323,28 @@ class Window(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------------- home
     def _build_home(self):
-        home = Gtk.Box(spacing=24, margin_top=4, margin_bottom=26, margin_start=10,
-                       margin_end=28, css_classes=["pl-page"])
+        home = theme.page_margins(Gtk.Box(spacing=26, css_classes=["pl-page"]))
         home.append(self._build_stage())
 
-        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, hexpand=True)
-        header = Gtk.Box(spacing=14, margin_top=6)
-        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True)
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=20, hexpand=True)
+        header = Gtk.Box(spacing=14, margin_top=4)
+        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+        text.append(Gtk.Label(label=datetime.datetime.now().strftime("%A, %d %B").upper(),
+                              xalign=0, css_classes=["pl-overline"]))
         text.append(Gtk.Label(label=f"{greeting()}", xalign=0, css_classes=["pl-page-title"]))
         text.append(Gtk.Label(label="Your phone and this computer, working as one.",
                               xalign=0, css_classes=["pl-page-sub"]))
         header.append(text)
-        links = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
-        self.home_pair_button = theme.button("Pair a device", "list-add-symbolic", css="flat",
+        links = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
+        self.home_pair_button = theme.button("Pair a device", "list-add-symbolic", css="pl-soft",
                                              on_click=lambda _b: self.show_pairing())
         links.append(self.home_pair_button)
-        links.append(theme.button("Manage devices", "bluetooth-active-symbolic", css="flat",
+        links.append(theme.button("Manage devices", "bluetooth-active-symbolic", css="pl-soft",
                                   on_click=lambda _b: self.navigate("devices")))
         header.append(links)
         right.append(header)
 
-        features = Gtk.Box(spacing=8)
+        features = Gtk.Box(spacing=8, margin_top=4)
         features.append(theme.label("Features", "pl-section-title"))
         features.append(Gtk.Box(hexpand=True))
         features.append(theme.button("All features ›", css="flat",
@@ -352,7 +353,7 @@ class Window(Adw.ApplicationWindow):
 
         grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                            min_children_per_line=2, max_children_per_line=4,
-                           column_spacing=14, row_spacing=14)
+                           column_spacing=16, row_spacing=16)
         for module in HOME_TILES:
             _id, title, icon_name, hue, caption = FEATURES[module]
             grid.append(theme.feature_tile(title, caption, icon_name, hue,
@@ -360,7 +361,7 @@ class Window(Adw.ApplicationWindow):
                                            width=150))
         right.append(grid)
 
-        self.home_lower = Gtk.Box(spacing=16)
+        self.home_lower = Gtk.Box(spacing=18)
         activity_panel = theme.panel(vexpand=True, hexpand=True)
         activity_panel.append(theme.panel_header(
             "Recent activity",
@@ -443,18 +444,19 @@ class Window(Adw.ApplicationWindow):
 
     def _build_apps(self):
         """Every feature as a tile, grouped (the rail's "All" entry)."""
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin_top=4,
-                       margin_bottom=26, margin_start=10, margin_end=28,
-                       css_classes=["pl-page"])
+        page = theme.page_margins(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                                          css_classes=["pl-page"]))
         page.append(theme.page_header("All features",
-                                      "Everything PhoneLink can do with your phone."))
+                                      "Everything PhoneLink can do with your phone.",
+                                      icon_name="view-app-grid-symbolic", hue="indigo"))
         for group, items in FEATURE_GROUPS:
-            title = theme.label(group, "pl-section-title")
-            title.set_margin_top(8)
+            title = Gtk.Box(spacing=10, margin_top=12)
+            title.append(theme.label(group, "pl-section-title"))
+            title.append(theme.pill(str(len(items)), "accent"))
             page.append(title)
             grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
                                min_children_per_line=2, max_children_per_line=5,
-                               column_spacing=14, row_spacing=14)
+                               column_spacing=16, row_spacing=16)
             for module, label, icon_name, hue, caption in items:
                 grid.append(theme.feature_tile(label, caption, icon_name, hue,
                                                on_click=lambda _b, m=module: self.navigate(m),
@@ -547,6 +549,9 @@ class Window(Adw.ApplicationWindow):
 
         page = make_workspace(item_id, self)
         self.pages[item_id] = page
+        if item_id in FEATURES and hasattr(page, "set_header_icon"):
+            _id, _title, icon_name, hue, _caption = FEATURES[item_id]
+            page.set_header_icon(icon_name, hue)
         page.on_tick(hub.status())
         page.on_show()
         pending[0].set_child(page)
@@ -858,24 +863,35 @@ class PairingDialog(Adw.Window):
 
     def __init__(self, window):
         super().__init__(transient_for=window, modal=True, title="Pair with PhoneLink",
-                         default_width=440, default_height=680)
+                         default_width=440, default_height=780)
+        self.add_css_class("pl-root")
         self.window = window
         self.address = _bluetooth_address()
         self.code = None
         self.timer = None
 
         view = Adw.ToolbarView()
-        header = Gtk.HeaderBar()
-        header.set_title_widget(Adw.WindowTitle(
-            title="Pair with PhoneLink", subtitle="One scan installs the session key"))
+        header = Gtk.HeaderBar(css_classes=["pl-headerbar"])
+        header.set_title_widget(Gtk.Box())
         view.add_top_bar(header)
 
-        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
-                               margin_top=18, margin_bottom=18, margin_start=18, margin_end=18)
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14,
+                               margin_top=0, margin_bottom=22, margin_start=22, margin_end=22,
+                               css_classes=["pl-page"])
+        intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                        halign=Gtk.Align.CENTER)
+        badge = theme.hue_icon("phone-symbolic", "blue", 52, 24)
+        badge.set_halign(Gtk.Align.CENTER)
+        intro.append(badge)
+        intro.append(Gtk.Label(label="Pair with PhoneLink", css_classes=["pl-device-name"],
+                               margin_top=6))
+        intro.append(Gtk.Label(label="One scan installs the session key",
+                               css_classes=["pl-page-sub"]))
+        self.content.append(intro)
         self.status_holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.content.append(self.status_holder)
 
-        self.qr_frame = Gtk.Box(css_classes=["pl-card"], halign=Gtk.Align.CENTER,
+        self.qr_frame = Gtk.Box(css_classes=["pl-card", "pl-qr"], halign=Gtk.Align.CENTER,
                                 margin_top=4)
         self.qr_image = Gtk.Image()
         self.qr_image.set_pixel_size(240)
@@ -898,20 +914,22 @@ class PairingDialog(Adw.Window):
         self.content.append(self.countdown)
 
         self.copy_button = theme.button("Copy code", icon_name="edit-copy-symbolic",
-                                        css="flat", on_click=self._copy)
+                                        css="pl-soft", on_click=self._copy)
         self.regenerate_button = theme.button("New code", icon_name="view-refresh-symbolic",
-                                              css="flat", on_click=self._regenerate)
+                                              css="pl-soft", on_click=self._regenerate)
         self.revoke_button = theme.button("Remove pairing", css="destructive-action",
                                           on_click=self._revoke)
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
         buttons.append(self.copy_button)
         buttons.append(self.regenerate_button)
-        buttons.append(self.revoke_button)
-        buttons.append(theme.button("Done", css="suggested-action",
-                                    on_click=lambda _b: self.close()))
         self.content.append(buttons)
+        closing = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER, margin_top=2)
+        closing.append(self.revoke_button)
+        closing.append(theme.button("Done", css="suggested-action",
+                                    on_click=lambda _b: self.close()))
+        self.content.append(closing)
 
-        view.set_content(theme.scroll(theme.clamp(self.content, 360)))
+        view.set_content(theme.scroll(theme.clamp(self.content, 380)))
         self.set_content(view)
 
         if self.address is None:

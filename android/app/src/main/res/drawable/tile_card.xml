@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- A feature tile: a tappable card. -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/pressed">
-    <item><shape android:shape="rectangle"><solid android:color="@color/card" /><corners android:radius="16dp" /></shape></item>
+    <item><shape android:shape="rectangle"><solid android:color="@color/card" /><corners android:radius="14dp" /></shape></item>
 </ripple>

@@ -125,7 +125,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(color(R.color.bg));
+        root.setBackgroundResource(R.drawable.canvas);
         root.setOnApplyWindowInsetsListener((v, insets) -> {
             int top, bottom, left, right, imeBottom = 0;
             if (Build.VERSION.SDK_INT >= 30) {
@@ -278,7 +278,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             TextView button = motionSensitivityButtons[i];
             if (button == null) continue;
             boolean selected = i == motionPointerSensitivity;
-            button.setBackground(round(color(selected ? R.color.accent : R.color.card), 10));
+            button.setBackground(Ui.pillShape(this, color(selected ? R.color.accent : R.color.card)));
             button.setTextColor(color(selected ? R.color.on_accent : R.color.text));
             button.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         }
@@ -289,15 +289,13 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         if (motionPointerEnabled) {
             GradientDrawable shine = new GradientDrawable(
                     GradientDrawable.Orientation.LEFT_RIGHT,
-                    new int[]{0xFF32C5FF, color(R.color.accent), 0xFF155EEF});
-            shine.setCornerRadius(dp(16));
-            shine.setStroke(dp(1), 0x99FFFFFF);
+                    new int[]{color(R.color.hue_cyan_b), color(R.color.accent), color(R.color.hue_indigo_b)});
+            shine.setCornerRadius(dp(14));
             motionPointerButton.setBackground(shine);
             motionPointerButton.setTextColor(color(R.color.on_accent));
             motionPointerButton.setElevation(dp(8));
         } else {
-            motionPointerButton.setBackground(new android.graphics.drawable.RippleDrawable(
-                    ColorStateList.valueOf(color(R.color.pressed)), round(color(R.color.card), 16), null));
+            motionPointerButton.setBackground(Ui.ripple(this, round(color(R.color.card), 14)));
             motionPointerButton.setTextColor(color(R.color.text));
             motionPointerButton.setElevation(0);
         }
@@ -342,18 +340,13 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(4), dp(6), dp(16), dp(6));
-        ImageButton back = new ImageButton(this);
-        back.setImageResource(R.drawable.ic_back);
-        back.setImageTintList(ColorStateList.valueOf(color(R.color.text)));
-        back.setBackgroundResource(R.drawable.row_bg);
-        back.setContentDescription("Back");
-        back.setOnClickListener(v -> finish());
-        header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        header.setPadding(dp(16), dp(8), dp(16), dp(10));
+        View back = Ui.circleButton(this, R.drawable.ic_back, "Back", v -> finish());
+        header.addView(back);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(dp(4), 0, 0, 0);
-        TextView title = text(20, R.color.text, true);
+        col.setPadding(dp(12), 0, 0, 0);
+        TextView title = Ui.bold(this, 21, R.color.text);
         title.setText("Control " + Prefs.deviceName(this));
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -370,7 +363,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         tabBar.setPadding(dp(3), dp(3), dp(3), dp(3));
-        tabBar.setBackground(round(color(R.color.tonal), 12));
+        tabBar.setBackground(round(color(R.color.sunken), 10));
         for (int i = 0; i < TABS.length; i++) {
             if (!isTabEnabled(i)) continue;
             TextView t = text(13.5f, R.color.text, false);
@@ -382,10 +375,10 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             int index = i;
             t.setOnClickListener(v -> select(index));
             tabViews[i] = t;
-            tabBar.addView(t, new LinearLayout.LayoutParams(0, dp(34), 1f));
+            tabBar.addView(t, new LinearLayout.LayoutParams(0, dp(36), 1f));
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.setMargins(dp(16), dp(2), dp(16), dp(10));
+        lp.setMargins(dp(16), dp(2), dp(16), dp(12));
         root.addView(tabBar, lp);
     }
 
@@ -409,7 +402,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             boolean on = k == i;
             pages[k].setVisibility(on ? View.VISIBLE : View.GONE);
             if (tabViews[k] != null) {
-                tabViews[k].setBackground(on ? round(color(R.color.card), 10) : null);
+                tabViews[k].setBackground(on ? round(color(R.color.card), 8) : null);
                 tabViews[k].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                 tabViews[k].setTextColor(color(on ? R.color.text : R.color.text2));
             }
@@ -427,7 +420,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private void updateStream() {
         // Stay awake only while watching the computer's screen or presenting slides
         // (no touches for minutes). Elsewhere the phone sleeps and locks as usual.
-        if (resumed && (tab == SCREEN || tab == SLIDES)) {
+        if (resumed && (tab == SCREEN || tab == SLIDES) && Prefs.remoteKeepAwake(this)) {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } else {
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -487,15 +480,11 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     private TextView floatingButton(String label, String description, View.OnClickListener l) {
-        TextView t = text(18, R.color.on_accent, true);
+        TextView t = text(18, R.color.on_scrim, true);
         t.setText(label);
-        t.setTextColor(0xFFFFFFFF);
         t.setGravity(Gravity.CENTER);
         t.setContentDescription(description);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(0x99000000);
-        t.setBackground(bg);
+        t.setBackground(Ui.circle(color(R.color.scrim)));
         t.setClickable(true);
         t.setOnClickListener(l);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(42), dp(42));
@@ -615,9 +604,9 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         TextView t = text(14, accent ? R.color.on_accent : R.color.text, accent);
         t.setText(label);
         t.setGravity(Gravity.CENTER);
-        t.setMinWidth(dp(46));
-        t.setPadding(dp(12), 0, dp(12), 0);
-        t.setBackground(round(color(accent ? R.color.accent : R.color.card), 10));
+        t.setMinWidth(dp(48));
+        t.setPadding(dp(14), 0, dp(14), 0);
+        t.setBackground(Ui.ripple(this, Ui.pillShape(this, color(accent ? R.color.accent : R.color.card))));
         t.setClickable(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(42));
         lp.setMarginEnd(dp(6));
@@ -628,7 +617,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private void paintMods() {
         for (TextView t : modKeys) {
             boolean on = rc.isSticky((String) t.getTag());
-            t.setBackground(round(color(on ? R.color.accent : R.color.card), 10));
+            t.setBackground(Ui.ripple(this, Ui.pillShape(this, color(on ? R.color.accent : R.color.card))));
             t.setTextColor(color(on ? R.color.on_accent : R.color.text));
         }
     }
@@ -737,20 +726,31 @@ public class RemoteActivity extends Activity implements SensorEventListener {
 
         // now playing
         LinearLayout np = card();
-        np.setPadding(dp(18), dp(16), dp(18), dp(18));
+        np.setBackgroundResource(R.drawable.hero_card);
+        np.setPadding(dp(18), dp(18), dp(18), dp(18));
         npApp = text(12.5f, R.color.text2, false);
-        npTitle = text(18, R.color.text, true);
+        npTitle = Ui.bold(this, 19, R.color.text);
         npTitle.setMaxLines(2);
         npTitle.setEllipsize(TextUtils.TruncateAt.END);
         npArtist = text(14, R.color.text2, false);
         npArtist.setSingleLine(true);
-        np.addView(npApp);
-        np.addView(npTitle);
-        np.addView(npArtist);
+        LinearLayout npHead = new LinearLayout(this);
+        npHead.setOrientation(LinearLayout.HORIZONTAL);
+        npHead.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView npIcon = Ui.hueIcon(this, R.drawable.ic_music, Ui.Hue.PURPLE, 52);
+        ((LinearLayout.LayoutParams) npIcon.getLayoutParams()).setMarginEnd(dp(14));
+        npHead.addView(npIcon);
+        LinearLayout npText = new LinearLayout(this);
+        npText.setOrientation(LinearLayout.VERTICAL);
+        npText.addView(npApp);
+        npText.addView(npTitle);
+        npText.addView(npArtist);
+        npHead.addView(npText, new LinearLayout.LayoutParams(0, -2, 1f));
+        np.addView(npHead);
         LinearLayout ctl = new LinearLayout(this);
         ctl.setOrientation(LinearLayout.HORIZONTAL);
         ctl.setGravity(Gravity.CENTER);
-        ctl.setPadding(0, dp(14), 0, 0);
+        ctl.setPadding(0, dp(18), 0, 0);
         ctl.addView(seekButton("−10s", -10));
         ctl.addView(iconButton(R.drawable.ic_prev, "Previous", false, v -> rc.command("media", "previous")));
         playBtn = iconButton(R.drawable.ic_play, "Play or pause", true, v -> rc.command("media", "playpause"));
@@ -765,11 +765,12 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         LinearLayout vol = card();
         vol.setOrientation(LinearLayout.HORIZONTAL);
         vol.setGravity(Gravity.CENTER_VERTICAL);
-        vol.setPadding(dp(8), dp(8), dp(16), dp(8));
+        vol.setPadding(dp(10), dp(10), dp(16), dp(10));
         muteBtn = new ImageButton(this);
         muteBtn.setImageResource(R.drawable.ic_volume);
-        muteBtn.setImageTintList(ColorStateList.valueOf(color(R.color.accent)));
-        muteBtn.setBackgroundResource(R.drawable.row_bg);
+        muteBtn.setImageTintList(ColorStateList.valueOf(color(R.color.on_tonal)));
+        muteBtn.setBackgroundResource(R.drawable.icon_button);
+        muteBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         muteBtn.setContentDescription("Mute");
         muteBtn.setOnClickListener(v -> rc.command("volume", "mute"));
         vol.addView(muteBtn, new LinearLayout.LayoutParams(dp(44), dp(44)));
@@ -807,7 +808,10 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         LinearLayout bright = card();
         bright.setOrientation(LinearLayout.HORIZONTAL);
         bright.setGravity(Gravity.CENTER_VERTICAL);
-        bright.setPadding(dp(16), dp(12), dp(16), dp(12));
+        bright.setPadding(dp(14), dp(10), dp(16), dp(10));
+        ImageView brightIcon = Ui.hueIcon(this, R.drawable.ic_sliders, Ui.Hue.AMBER, 36);
+        ((LinearLayout.LayoutParams) brightIcon.getLayoutParams()).setMarginEnd(dp(4));
+        bright.addView(brightIcon);
         brightBar = new SeekBar(this);
         brightBar.setMax(99);
         brightBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -839,23 +843,23 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     private TextView volumeStep(String label, String action) {
-        TextView t = text(20, R.color.accent, true);
+        TextView t = text(20, R.color.on_tonal, true);
         t.setText(label);
         t.setGravity(Gravity.CENTER);
-        t.setBackgroundResource(R.drawable.row_bg);
+        t.setBackground(Ui.ripple(this, Ui.circle(color(R.color.card_alt))));
         t.setContentDescription("up".equals(action) ? "Volume up" : "Volume down");
         t.setOnClickListener(v -> rc.command("volume", action));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        lp.setMarginEnd(dp(4));
+        lp.setMargins(dp(4), 0, dp(4), 0);
         t.setLayoutParams(lp);
         return t;
     }
 
     private TextView seekButton(String label, int seconds) {
-        TextView t = text(13.5f, R.color.accent, true);
+        TextView t = text(13.5f, R.color.on_tonal, true);
         t.setText(label);
         t.setGravity(Gravity.CENTER);
-        t.setBackgroundResource(R.drawable.row_bg);
+        t.setBackground(Ui.ripple(this, Ui.circle(color(R.color.card_alt))));
         t.setOnClickListener(v -> rc.command("media", "seek", "seconds", seconds));
         t.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
         return t;
@@ -865,15 +869,9 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         ImageButton b = new ImageButton(this);
         b.setImageResource(icon);
         b.setContentDescription(label);
-        b.setImageTintList(ColorStateList.valueOf(color(primary ? R.color.on_accent : R.color.text)));
-        if (primary) {
-            GradientDrawable d = new GradientDrawable();
-            d.setShape(GradientDrawable.OVAL);
-            d.setColor(color(R.color.accent));
-            b.setBackground(d);
-        } else {
-            b.setBackgroundResource(R.drawable.row_bg);
-        }
+        b.setImageTintList(ColorStateList.valueOf(color(primary ? R.color.on_accent : R.color.on_tonal)));
+        b.setBackground(Ui.ripple(this, Ui.circle(color(primary ? R.color.accent : R.color.tonal))));
+        if (primary) b.setElevation(dp(4));
         b.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         b.setPadding(dp(14), dp(14), dp(14), dp(14));
         int size = primary ? 64 : 52;
@@ -961,12 +959,21 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private View buildPower() {
         LinearLayout col = scrollPage();
         LinearLayout info = card();
-        info.setPadding(dp(18), dp(14), dp(18), dp(14));
-        TextView name = text(17, R.color.text, true);
+        info.setBackgroundResource(R.drawable.hero_card);
+        info.setOrientation(LinearLayout.HORIZONTAL);
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        info.setPadding(dp(18), dp(18), dp(18), dp(18));
+        ImageView pcIcon = Ui.hueIcon(this, R.drawable.ic_laptop, Ui.Hue.BLUE, 52);
+        ((LinearLayout.LayoutParams) pcIcon.getLayoutParams()).setMarginEnd(dp(14));
+        info.addView(pcIcon);
+        LinearLayout infoText = new LinearLayout(this);
+        infoText.setOrientation(LinearLayout.VERTICAL);
+        TextView name = Ui.bold(this, 19, R.color.text);
         name.setText(Prefs.deviceName(this));
-        info.addView(name);
+        infoText.addView(name);
         battery = text(14, R.color.text2, false);
-        info.addView(battery);
+        infoText.addView(battery);
+        info.addView(infoText, new LinearLayout.LayoutParams(0, -2, 1f));
         col.addView(info);
 
         LinearLayout powerSection = new LinearLayout(this);
@@ -1023,19 +1030,20 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         page.setPadding(dp(16), 0, dp(16), dp(10));
 
         termScroll = new ScrollView(this);
-        termScroll.setBackground(round(0xFF101418, 14));
-        termScroll.setPadding(dp(12), dp(10), dp(12), dp(10));
+        termScroll.setBackground(round(color(R.color.term_bg), 14));
+        termScroll.setPadding(dp(14), dp(12), dp(14), dp(12));
         termScroll.setClipToPadding(false);
         termText = new TextView(this);
         termText.setTypeface(Typeface.MONOSPACE);
         termText.setTextSize(12.5f);
-        termText.setTextColor(0xFFE6EDF3);
+        termText.setTextColor(color(R.color.term_text));
         termText.setTextIsSelectable(true);
         termScroll.addView(termText, new ViewGroup.LayoutParams(-1, -2));
         page.addView(termScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         LinearLayout keyRow = new LinearLayout(this);
-        keyRow.setPadding(0, dp(8), 0, 0);
+        keyRow.setPadding(0, dp(10), 0, 0);
+        keyRow.setBaselineAligned(false);
         String[][] keysRow = {{"Ctrl-C", "\u0003"}, {"Ctrl-D", "\u0004"}, {"↑", "up"}, {"↓", "down"},
                 {"Clear", "clear"}};
         for (String[] k : keysRow) {
@@ -1052,6 +1060,10 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         termInput = new EditText(this);
         termInput.setTypeface(Typeface.MONOSPACE);
         termInput.setTextSize(14);
+        termInput.setTextColor(color(R.color.text));
+        termInput.setHintTextColor(color(R.color.text2));
+        termInput.setBackgroundResource(R.drawable.field_bg);
+        termInput.setPadding(dp(16), dp(11), dp(16), dp(11));
         termInput.setSingleLine(true);
         termInput.setHint("Type a command");
         termInput.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
@@ -1063,7 +1075,11 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         });
         inputRow.addView(termInput, new LinearLayout.LayoutParams(0, -2, 1f));
         termStart = smallButton("Run", v -> termSend());
-        inputRow.addView(termStart);
+        Ui.stylePill(termStart, Ui.Pill.PRIMARY);
+        LinearLayout.LayoutParams runLp = new LinearLayout.LayoutParams(-2, dp(44));
+        runLp.setMarginStart(dp(8));
+        termStart.setMinWidth(dp(72));
+        inputRow.addView(termStart, runLp);
         page.addView(inputRow);
         return page;
     }
@@ -1165,17 +1181,12 @@ public class RemoteActivity extends Activity implements SensorEventListener {
 
     /** Returns the row's title and subtitle, for rows whose text follows the computer's state. */
     private TextView[] powerRow(LinearLayout group, String title, String sub, String action, String confirm) {
-        if (group.getChildCount() > 0) group.addView(divider(16));
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.VERTICAL);
-        row.setPadding(dp(16), dp(12), dp(16), dp(12));
-        row.setBackgroundResource(R.drawable.row_bg);
-        TextView t = text(16, action.equals("poweroff") || action.equals("reboot") ? R.color.bad : R.color.text, false);
-        t.setText(title);
-        row.addView(t);
-        TextView s = text(13, R.color.text2, false);
-        s.setText(sub);
-        row.addView(s);
+        if (group.getChildCount() > 0) group.addView(divider(68));
+        Ui.Row look = new Ui.Row(this, powerIcon(action), powerHue(action), title, sub);
+        LinearLayout row = look.view;
+        TextView t = look.title;
+        if (action.equals("poweroff") || action.equals("reboot")) t.setTextColor(color(R.color.bad));
+        TextView s = look.sub;
         row.setOnClickListener(v -> {
             if (confirm == null) {
                 sendPower(action, t.getText().toString());
@@ -1190,6 +1201,32 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         });
         group.addView(row);
         return new TextView[]{t, s};
+    }
+
+    private static int powerIcon(String action) {
+        switch (action) {
+            case "screen_toggle": return R.drawable.ic_desktop;
+            case "lock_toggle": return R.drawable.ic_lock;
+            case "suspend": return R.drawable.ic_moon;
+            case "reboot": return R.drawable.ic_refresh;
+            case "poweroff": return R.drawable.ic_power;
+            case "logout": return R.drawable.ic_logout;
+            case "open-url": return R.drawable.ic_link;
+            default: return R.drawable.ic_code;
+        }
+    }
+
+    private static Ui.Hue powerHue(String action) {
+        switch (action) {
+            case "screen_toggle": return Ui.Hue.CYAN;
+            case "lock_toggle": return Ui.Hue.GREEN;
+            case "suspend": return Ui.Hue.INDIGO;
+            case "reboot": return Ui.Hue.ORANGE;
+            case "poweroff": return Ui.Hue.RED;
+            case "logout": return Ui.Hue.PURPLE;
+            case "open-url": return Ui.Hue.BLUE;
+            default: return Ui.Hue.TEAL;
+        }
     }
 
     private void sendPower(String action, String title) {
@@ -1291,18 +1328,15 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         if (cmds.isEmpty()) {
             TextView empty = text(14, R.color.text2, false);
             empty.setText(rc.status() == null ? "Connect to see them" : "None yet");
-            empty.setPadding(dp(16), dp(14), dp(16), dp(14));
+            empty.setPadding(dp(18), dp(16), dp(18), dp(16));
             commandList.addView(empty);
             return;
         }
         for (int i = 0; i < cmds.size(); i++) {
-            if (i > 0) commandList.addView(divider(16));
+            if (i > 0) commandList.addView(divider(68));
             String n = cmds.get(i);
             int index = i;
-            TextView t = text(16, R.color.text, false);
-            t.setText(n);
-            t.setPadding(dp(16), dp(15), dp(16), dp(15));
-            t.setBackgroundResource(R.drawable.row_bg);
+            LinearLayout t = new Ui.Row(this, R.drawable.ic_code, Ui.Hue.TEAL, n, null).view;
             t.setOnClickListener(v -> {
                 rc.runCommand(index, n);
                 toast("Running “" + n + "”");
@@ -1412,35 +1446,19 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     private LinearLayout card() {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackgroundResource(R.drawable.card);
-        l.setClipToOutline(true);
-        return l;
+        return Ui.card(this);
     }
 
     private TextView section(String label) {
-        TextView t = text(13, R.color.text2, false);
-        t.setText(label);
-        t.setPadding(dp(16), dp(22), dp(16), dp(7));
-        return t;
+        return Ui.section(this, label);
     }
 
     private TextView footer(String label) {
-        TextView t = text(12.5f, R.color.text2, false);
-        t.setText(label);
-        t.setLineSpacing(dp(2), 1f);
-        t.setPadding(dp(16), dp(7), dp(16), 0);
-        return t;
+        return Ui.footer(this, label);
     }
 
     private View divider(int startDp) {
-        View v = new View(this);
-        v.setBackgroundColor(color(R.color.divider));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, Math.max(1, dp(0.6f)));
-        lp.setMarginStart(dp(startDp));
-        v.setLayoutParams(lp);
-        return v;
+        return Ui.divider(this, startDp);
     }
 
     private TextView bigButton(String label, boolean primary, View.OnClickListener l) {
@@ -1449,7 +1467,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         t.setGravity(Gravity.CENTER);
         android.graphics.drawable.RippleDrawable ripple = new android.graphics.drawable.RippleDrawable(
                 ColorStateList.valueOf(color(R.color.pressed)),
-                round(color(primary ? R.color.accent : R.color.card), 16), null);
+                round(color(primary ? R.color.accent : R.color.card), 14), null);
         t.setBackground(ripple);
         t.setClickable(true);
         t.setOnClickListener(v -> {
@@ -1462,9 +1480,11 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private TextView smallButton(String label, View.OnClickListener l) {
         TextView t = text(14, R.color.on_tonal, true);
         t.setText(label);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(14), 0, dp(14), 0);
-        t.setBackgroundResource(R.drawable.btn_tonal);
+        Ui.stylePill(t, Ui.Pill.TONAL);
+        t.setPadding(dp(10), 0, dp(10), 0);
+        // five keys share a row: shrink a long label rather than wrap it
+        t.setSingleLine(true);
+        t.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         t.setClickable(true);
         t.setOnClickListener(l);
         t.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(36)));
@@ -1480,10 +1500,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     private GradientDrawable round(int color, float radiusDp) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radiusDp));
-        return d;
+        return Ui.round(this, color, radiusDp);
     }
 
     private int color(int res) {

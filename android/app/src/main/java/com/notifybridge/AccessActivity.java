@@ -9,12 +9,13 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -31,19 +32,26 @@ public final class AccessActivity extends Activity {
 
     private static final String CHANNEL = "access";
     private static final int NOTE_ID = 7401;
-    private LinearLayout list;
+    private LinearLayout list, group;
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         setTitle("Computer access");
         ScrollView scroll = new ScrollView(this);
+        scroll.setClipToPadding(false);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(16);
-        list.setPadding(pad, pad, pad, pad);
+        int pad = dp(20);
+        list.setPadding(pad, dp(16), pad, dp(28));
         scroll.addView(list);
         setContentView(scroll);
+        // Edge to edge (Android 15+): keep clear of the status and navigation bars.
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            int[] bars = Ui.bars(insets);
+            list.setPadding(pad + bars[0], dp(16) + bars[1], pad + bars[2], dp(28) + bars[3]);
+            return insets;
+        });
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.cancel(NOTE_ID);
     }
@@ -56,58 +64,73 @@ public final class AccessActivity extends Activity {
 
     private void build() {
         list.removeAllViews();
-        TextView title = new TextView(this);
-        title.setText("Computer access");
-        title.setTextSize(24);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
+        View back = Ui.circleButton(this, R.drawable.ic_back, "Back", v -> finish());
+        list.addView(back);
+        TextView title = Ui.pageTitle(this, "Computer access");
+        title.setPadding(dp(2), dp(16), 0, 0);
         list.addView(title);
-        TextView sub = new TextView(this);
+        TextView sub = Ui.text(this, 14, R.color.text2, false);
         sub.setText("What " + Prefs.deviceName(this) + " may use on this phone. Only the paired, "
                 + "authenticated computer can reach any of it.");
-        sub.setPadding(0, dp(4), 0, dp(16));
+        sub.setLineSpacing(Ui.dp(this, 2), 1f);
+        sub.setPadding(dp(2), dp(4), 0, dp(20));
         list.addView(sub);
+        group = Ui.card(this);
+        group.setPadding(0, dp(4), 0, dp(4));
+        list.addView(group);
 
-        row("All files", "Browse, upload, rename and delete phone files from File EasyShare",
+        row(R.drawable.ic_folder, Ui.Hue.ORANGE, "All files", "Browse, upload, rename and delete phone files from File EasyShare",
                 allFiles(this), this::askFiles);
-        row("Photos and videos", "Phone gallery, downloads and automatic photo backup",
+        row(R.drawable.ic_photo, Ui.Hue.GREEN, "Photos and videos", "Phone gallery, downloads and automatic photo backup",
                 media(this), () -> request(Build.VERSION.SDK_INT >= 33
                         ? new String[]{Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO}
                         : new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}));
-        row("Calendar", "See and edit phone calendar events on the computer",
+        row(R.drawable.ic_calendar, Ui.Hue.RED, "Calendar", "See and edit phone calendar events on the computer",
                 granted(this, Manifest.permission.READ_CALENDAR) && granted(this, Manifest.permission.WRITE_CALENDAR),
                 () -> request(new String[]{Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}));
-        row("Camera", "Use the phone as the computer's webcam",
+        row(R.drawable.ic_camera, Ui.Hue.PURPLE, "Camera", "Use the phone as the computer's webcam",
                 granted(this, Manifest.permission.CAMERA),
                 () -> request(new String[]{Manifest.permission.CAMERA}));
-        row("Rotate screen", "Let the mirror window turn the phone screen (Modify system settings)",
+        row(R.drawable.ic_rotate, Ui.Hue.CYAN, "Rotate screen", "Let the mirror window turn the phone screen (Modify system settings)",
                 Build.VERSION.SDK_INT < 23 || Settings.System.canWrite(this),
                 () -> startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
                         Uri.parse("package:" + getPackageName()))));
-        row("Control from computer", "Clicks and typing from the computer, second screen and shared mouse",
+        row(R.drawable.ic_mouse, Ui.Hue.INDIGO, "Control from computer", "Clicks and typing from the computer, second screen and shared mouse",
                 PhoneControlService.available(this),
                 () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        list.addView(Ui.footer(this, "Each button opens Android's own permission screen. "
+                + "Change your mind there at any time."));
     }
 
-    private void row(String name, String detail, boolean ok, Runnable grant) {
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setPadding(0, dp(10), 0, dp(10));
-        LinearLayout text = new LinearLayout(this);
-        text.setOrientation(LinearLayout.VERTICAL);
-        TextView t = new TextView(this);
-        t.setText(name);
-        t.setTextSize(17);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        TextView d = new TextView(this);
-        d.setText(detail + (ok ? "\nAllowed" : "\nNot allowed"));
-        text.addView(t);
-        text.addView(d);
-        row.addView(text, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+    /** Icon, name, what it's for, Allowed / Not allowed, and the button to change it. */
+    private void row(int icon, Ui.Hue hue, String name, String detail, boolean ok, Runnable grant) {
+        if (group.getChildCount() > 0) group.addView(Ui.divider(this, 68));
+        Ui.Row row = new Ui.Row(this, icon, hue, name, detail);
+        row.view.setBackground(null);
+        row.view.setGravity(Gravity.TOP);
+        ((LinearLayout.LayoutParams) row.icon.getLayoutParams()).topMargin = dp(2);
+        LinearLayout col = (LinearLayout) row.title.getParent();
+        TextView state = Ui.badge(this, ok ? "Allowed" : "Not allowed",
+                ok ? R.color.good : R.color.warn, ok ? R.color.good_soft : R.color.warn_soft);
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        sl.topMargin = dp(8);
+        col.addView(state, sl);
         Button b = new Button(this);
         b.setText(ok ? "Change" : "Allow");
+        b.setTextSize(14);
+        Ui.stylePill(b, ok ? Ui.Pill.TONAL : Ui.Pill.PRIMARY);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setPadding(dp(16), 0, dp(16), 0);
         b.setOnClickListener(v -> grant.run());
-        row.addView(b);
-        list.addView(row);
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        bl.setMarginStart(dp(10));
+        bl.topMargin = dp(4);
+        row.view.addView(b, bl);
+        group.addView(row.view);
     }
 
     private void askFiles() {

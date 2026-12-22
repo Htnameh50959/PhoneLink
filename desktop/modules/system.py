@@ -1,15 +1,18 @@
 """Notifications and Settings: real receiver control, filters and diagnostics."""
 
 import os
+import subprocess
+import threading
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 import hub  # noqa: E402
 import session as session_layer  # noqa: E402
+import setup_guide  # noqa: E402
 import theme  # noqa: E402
 from notification_policy import load_settings, save_settings  # noqa: E402
 from workspaces import (  # noqa: E402
@@ -19,6 +22,18 @@ from workspaces import (  # noqa: E402
 
 VERSION = "2.0.0-dev"
 SERVICE = "phone-notify.service"
+
+
+def login_unlock_installed():
+    """The root login-unlock service runs and GDM's password check accepts it."""
+    try:
+        active = subprocess.run(["systemctl", "is-active", "phonelink-login.service"],
+                                capture_output=True, text=True, timeout=3, check=False).stdout.strip()
+        with open("/etc/pam.d/gdm-password", encoding="utf-8") as f:
+            pam = "phonelink-login" in f.read()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return active == "active" and pam
 
 
 def _systemctl(*args):
@@ -82,12 +97,6 @@ class NotificationsPage(Page):
                          else str(value or ""))
             row.connect("changed", self._save_rules)
             form.add(row)
-        self.lock_on_disconnect = Adw.SwitchRow(
-            title="Lock this computer when the phone disconnects",
-            subtitle="A Bluetooth interruption can also trigger it; off by default")
-        self.lock_on_disconnect.set_active(bool(self.settings.get("lock_on_disconnect")))
-        self.lock_on_disconnect.connect("notify::active", self._save_rules)
-        form.add(self.lock_on_disconnect)
         self.image_sync = Adw.SwitchRow(
             title="Sync images through the clipboard",
             subtitle="PNG, JPEG and WebP up to 1 MB")
@@ -145,7 +154,6 @@ class NotificationsPage(Page):
         self.settings["quiet_start"] = self.quiet_start.get_text().strip()
         self.settings["quiet_end"] = self.quiet_end.get_text().strip()
         self.settings["canned_replies"] = _split(self.canned_replies.get_text())[:5]
-        self.settings["lock_on_disconnect"] = self.lock_on_disconnect.get_active()
         self.settings["clipboard_image_sync"] = self.image_sync.get_active()
         self.settings["notification_privacy"] = ("full", "hide_text", "app_only")[
             self.privacy_row.get_selected()]
@@ -305,9 +313,12 @@ class SettingsPage(Page):
         self.database = connect_db()
         self.scroller = theme.scroll(self._build())
         self.body.append(self.scroller)
+        # The title scrolls with the settings and lines up with their column.
+        self.remove(self.header)
+        self._content.prepend(self.header)
 
     def _build(self):
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        content = self._content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
 
         general = Adw.PreferencesGroup(
             title="General", description="Appearance and startup on this computer")
@@ -336,6 +347,8 @@ class SettingsPage(Page):
                                            hub.RECEIVED_DIR)))
         general.add(folder)
         content.append(general)
+
+        content.append(self._lock_group())
 
         devices = Adw.PreferencesGroup(
             title="Trusted devices",
@@ -377,6 +390,8 @@ class SettingsPage(Page):
         data.add(clear_workspace)
         content.append(data)
 
+        content.append(self._guide_group())
+
         about = Adw.PreferencesGroup(title="About")
         version = Adw.ActionRow(title="PhoneLink desktop", subtitle=f"Version {VERSION}")
         version.add_suffix(theme.pill("GPL-2.0-or-later", "accent"))
@@ -392,7 +407,154 @@ class SettingsPage(Page):
         about.add(logs)
         content.append(about)
 
-        return theme.clamp(content, 760)
+        return theme.clamp(content, 820)
+
+    # ------------------------------------------------------- lock & unlock
+    def _lock_group(self):
+        group = Adw.PreferencesGroup(
+            title="Lock & unlock",
+            description="Lock and unlock this computer from the phone")
+        settings = load_settings()
+        remote = settings.get("remote") if isinstance(settings.get("remote"), dict) else {}
+        self.unlock_row = Adw.SwitchRow(
+            title="Allow unlocking from the phone",
+            subtitle="The phone asks for its fingerprint or PIN first")
+        self.unlock_row.set_active(bool(remote.get("unlock", True)))
+        self.unlock_row.connect("notify::active", self._save_lock_settings)
+        group.add(self.unlock_row)
+        self.awake_row = Adw.SwitchRow(
+            title="Keep this computer awake while the phone is connected",
+            subtitle="The screen still turns off and locks, and closing the lid still sleeps. "
+                     "Uses more battery")
+        self.awake_row.set_active(bool(settings.get("stay_awake_with_phone", False)))
+        self.awake_row.connect("notify::active", self._save_lock_settings)
+        group.add(self.awake_row)
+        self.walk_away_row = Adw.SwitchRow(
+            title="Lock this computer when the phone disconnects",
+            subtitle="A Bluetooth interruption can also trigger it")
+        self.walk_away_row.set_active(bool(settings.get("lock_on_disconnect")))
+        self.walk_away_row.connect("notify::active", self._save_lock_settings)
+        group.add(self.walk_away_row)
+
+        on = login_unlock_installed()
+        login = self.login_row = Adw.ActionRow(
+            title="Unlock at the login screen",
+            subtitle=("On: approve on the phone, then click your name" if on else
+                      "Not set up: use Setup guide › Unlock at the login screen below"))
+        login.set_subtitle_lines(0)
+        self.login_pill = theme.pill("On" if on else "Not set up", "good" if on else "warn")
+        login.add_suffix(self.login_pill)
+        group.add(login)
+        return group
+
+    def _save_lock_settings(self, *_args):
+        settings = load_settings()
+        remote = dict(settings.get("remote") or {})
+        remote["unlock"] = self.unlock_row.get_active()
+        settings["remote"] = remote
+        settings["stay_awake_with_phone"] = self.awake_row.get_active()
+        settings["lock_on_disconnect"] = self.walk_away_row.get_active()
+        try:
+            save_settings(settings)
+        except OSError as error:
+            self.toast(f"Could not save: {error.strerror}")
+
+    # ---------------------------------------------------------- setup guide
+    def _guide_group(self):
+        group = Adw.PreferencesGroup(
+            title="Setup guide",
+            description="How to set up and use each feature")
+        for title, icon, steps, actions in setup_guide.SECTIONS:
+            row = Adw.ExpanderRow(title=title)
+            row.add_prefix(Gtk.Image(icon_name=icon))
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin_start=12,
+                          margin_end=12, margin_top=8, margin_bottom=12)
+            text = Gtk.Label(label="\n".join(f"• {step}" for step in steps), wrap=True, xalign=0,
+                             selectable=True)
+            text.add_css_class("dim-label")
+            box.append(text)
+            mine = [(label, action[3:]) for label, action in actions if action.startswith("pc:")]
+            if mine:
+                buttons = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, max_children_per_line=4,
+                                      column_spacing=8, row_spacing=8, homogeneous=False)
+                for i, (label, action) in enumerate(mine):
+                    buttons.append(theme.button(label, css="suggested-action" if i == 0 else None,
+                                                on_click=lambda _b, a=action: self._guide_action(a)))
+                box.append(buttons)
+            row.add_row(box)
+            group.add(row)
+        return group
+
+    def _guide_action(self, action):
+        """A setup button in the guide (setup_guide.py "pc:" actions)."""
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if action.startswith("page:"):
+            self.window.navigate(action[len("page:"):])
+        elif action == "pair":
+            self.window.show_pairing()
+        elif action == "received":
+            open_path(hub.RECEIVED_DIR)
+        elif action == "lock_settings":
+            self.unlock_row.grab_focus()
+        elif action == "diagnostics":
+            self._diagnose(None)
+        elif action == "log":
+            _open_journal()
+        elif action == "adb_clipboard":
+            self._run_steps("Clipboard permissions", [
+                ["adb", "shell", "pm", "grant", "com.notifybridge", "android.permission.READ_LOGS"],
+                ["adb", "shell", "appops", "set", "com.notifybridge", "SYSTEM_ALERT_WINDOW", "allow"],
+                ["adb", "shell", "pm", "grant", "com.notifybridge",
+                 "android.permission.WRITE_SECURE_SETTINGS"]],
+                hint="Plug the phone in with USB debugging on, then try again")
+        elif action == "wifi_direct":
+            self._run_steps("Wi-Fi Direct helper",
+                            [["pkexec", "bash", os.path.join(here, "install-wifi-direct.sh")]])
+        elif action == "login_install":
+            self._run_steps("Login unlock", [["pkexec", "bash", os.path.join(here, "login", "install.sh")]],
+                            then=self._refresh_login_row)
+        elif action == "login_enroll":
+            if not os.path.exists("/usr/local/sbin/phonelink-login"):
+                self.toast("Do step 1 (Install) first")
+                return
+            self._run_steps("Registering the phone",
+                            [["pkexec", "/usr/local/sbin/phonelink-login", "enroll"]],
+                            done="Now on the phone: Unlock laptop › Set up (within 2 minutes)")
+        elif action == "login_pam":
+            self._run_steps("Login screen unlock",
+                            [["pkexec", "bash", os.path.join(here, "login", "install.sh"), "--pam"]],
+                            then=self._refresh_login_row)
+
+    def _run_steps(self, what, commands, hint=None, done=None, then=None):
+        """Run commands off the main thread (pkexec asks for the password in a dialog)."""
+        def work():
+            for command in commands:
+                try:
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=300,
+                                            check=False)
+                except (OSError, subprocess.SubprocessError) as error:
+                    return f"{what}: {error}"
+                if result.returncode:
+                    if command[0] == "pkexec" and result.returncode in (126, 127):
+                        return f"{what}: cancelled"
+                    reason = (result.stderr or result.stdout).strip().splitlines()
+                    return f"{what} failed: {reason[-1] if reason else result.returncode}" + (
+                        f". {hint}" if hint else "")
+            return done or f"{what}: done"
+
+        def finish(message):
+            self.toast(message)
+            if then:
+                then()
+            return False
+
+        threading.Thread(target=lambda: GLib.idle_add(finish, work()), daemon=True).start()
+
+    def _refresh_login_row(self):
+        on = login_unlock_installed()
+        self.login_row.set_subtitle("On: approve on the phone, then click your name" if on else
+                                    "Not set up: use Setup guide › Unlock at the login screen below")
+        theme.set_pill(self.login_pill, "On" if on else "Not set up", "good" if on else "warn")
 
     # ------------------------------------------------------------- general
     def _set_scheme(self, combo):
