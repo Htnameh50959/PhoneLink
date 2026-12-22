@@ -1169,6 +1169,9 @@ class Bridge:
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _notify_received(self, title, body, path):
+        if not path:
+            return self._notify(title, body)
+
         def run():
             try:
                 r = subprocess.run(

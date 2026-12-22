@@ -24,6 +24,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import socket
 import struct
 import subprocess
@@ -201,7 +202,6 @@ class TransferNode:
         self.busy = 0                         # transfers in progress (both ways)
         self.paused = threading.Event()       # set: hold the files we're sending (Pause)
         self.pending = None                   # an Accept / Decline question waiting
-        self.ui_polled = 0.0                  # when the PhoneLink window last asked for it
         self.progress = None                  # the batch moving now (for the transfer window)
         self.mcast = None
         self.routes = {}                      # (method, path) → handler(h, query, ip), e.g. the screen stream
@@ -496,9 +496,9 @@ class TransferNode:
         return self._reply(h, 200, {"sessionId": sid, "files": {k: v["token"] for k, v in accepted.items()}})
 
     def _ask(self, sender, names, total):
-        """Accept / Decline, in the PhoneLink window (it polls ``pending_request``)
-        and as a notification for when the window is closed. First answer wins;
-        no answer in a minute means no."""
+        """Accept / Decline, as a notification and in the PhoneLink window (it polls
+        ``pending_request``). Always both: the window can be open but out of sight.
+        First answer wins; no answer in a minute means no."""
         what = names[0] if len(names) == 1 else f"{len(names)} files"
         listing = "\n".join(names[:4]) + (f"\n+{len(names) - 4} more" if len(names) > 4 else "")
         req = {"id": secrets.token_hex(6), "sender": sender, "names": list(names[:50]),
@@ -506,12 +506,8 @@ class TransferNode:
                "expires": time.time() + 60}
         self.pending = req
         proc = None
-        time.sleep(1.5)   # give the PhoneLink window a moment to pick it up
-        self.log(f"Transfer: asking about {what} from {sender}"
-                 + (" in the PhoneLink window" if time.time() - self.ui_polled < 3 else " (notification)"))
+        self.log(f"Transfer: asking about {what} from {sender}")
         try:
-            if time.time() - self.ui_polled < 3 or req["event"].is_set():
-                raise OSError("asked in the PhoneLink window")
             proc = subprocess.Popen(
                 ["notify-send", "--app-name", "PhoneLink", "--icon", "document-send",
                  "--urgency", "critical", "--expire-time", "60000",
@@ -523,18 +519,18 @@ class TransferNode:
                 choice = (proc.stdout.readline() or "").strip()
                 if choice in ("accept", "decline"):
                     self.answer_request(req["id"], choice == "accept")
+                proc.wait()
             threading.Thread(target=read_choice, daemon=True).start()
-        except OSError:
-            pass
+        except OSError as error:
+            self.log(f"Transfer: couldn't show the notification ({error})")
         req["event"].wait(60)
         self.pending = None
         if proc and proc.poll() is None:
-            proc.terminate()   # answered in the window: take the notification away
+            proc.send_signal(signal.SIGINT)   # notify-send takes its notification away (not on SIGTERM)
         return bool(req["answer"])
 
     def pending_request(self):
         """The Accept / Decline question waiting now (for the window), or None."""
-        self.ui_polled = time.time()   # the window is open and asks itself
         req = self.pending
         if not req or req["event"].is_set():
             return None
@@ -654,8 +650,16 @@ class TransferNode:
                 for f in s.files.values():
                     if not f["done"]:
                         _drop_part(f["path"])
+                stopped = not all(f["done"] for f in s.files.values())
+            else:
+                stopped = False
         self._drain(h)
         self._reply(h, 200)
+        if stopped:
+            left = [f["path"] for f in s.files.values() if not f["done"]]
+            self.notify("Transfer stopped on the phone",
+                        f"{os.path.basename(left[0])} wasn't received" if len(left) == 1
+                        else f"{len(left)} files weren't received", None)
 
     def _offset(self, h, ip, q):
         with self.lock:

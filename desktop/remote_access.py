@@ -22,6 +22,7 @@ Off unless settings.json has "remote_access": true.
 """
 
 import asyncio
+import collections
 import concurrent.futures
 import json
 import os
@@ -48,9 +49,52 @@ MAX_STREAMS = 24
 QUIET_S = 150         # the phone pings every 45 s in the background, 15 s in use
 CHUNK = 64 * 1024
 MAX_FRAME = 1 << 20
-SCREEN_WINDOW = 128 * 1024
+SCREEN_WINDOW, MAX_SCREEN_WINDOW = 128 * 1024, 1 << 20    # see LiveWindow
 WINDOW = 1 << 20
 DATA, ACK = 0, 1
+
+
+class LiveWindow:
+    """How much of the live picture may be on the way at once.
+
+    A fixed window caps the speed at window / round trip, however fast the internet is.
+    So it grows while confirmations come back as quickly as they ever did, and shrinks as
+    soon as they take longer: then data is queueing somewhere, which would be lag."""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock
+        self.size = SCREEN_WINDOW
+        self.sent = collections.deque()    # [bytes not confirmed yet, when they left]
+        self.quickest = None
+        self.shrunk = 0.0
+
+    def left(self, n):
+        self.sent.append([n, self.clock()])
+
+    def confirmed(self, n, full):
+        """``n`` bytes arrived; ``full``: the window was holding the picture back."""
+        now, at, arrived = self.clock(), None, n
+        while n > 0 and self.sent:
+            first = self.sent[0]
+            at = first[1]
+            part = min(n, first[0])
+            first[0] -= part
+            n -= part
+            if not first[0]:
+                self.sent.popleft()
+        if at is None:
+            return
+        took = now - at
+        if self.quickest is None:          # nothing to compare it with yet
+            self.quickest = took
+            return
+        self.quickest = min(self.quickest, took)
+        if took > 2 * self.quickest + 0.1:
+            if now - self.shrunk > took:   # once per round trip
+                self.shrunk = now
+                self.size = max(SCREEN_WINDOW, int(self.size * 0.7))
+        elif full and took < 1.5 * self.quickest + 0.03:
+            self.size = min(MAX_SCREEN_WINDOW, self.size + arrived // 2)
 
 
 class Store:
@@ -349,8 +393,8 @@ class RemoteAccess:
                 sock.setblocking(False)
                 sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 32 * 1024)   # no frames waiting here
                 await self.loop.sock_connect(sock, ("127.0.0.1", self.transfer_port()))
-                reader, writer = await asyncio.open_connection(sock=sock, limit=16 * 1024)
-                await self._pump(ws, box, reader, writer, SCREEN_WINDOW)
+                reader, writer = await asyncio.open_connection(sock=sock, limit=32 * 1024)
+                await self._pump(ws, box, reader, writer, LiveWindow())
             elif kind == "accept":
                 owner, future = self.dialbacks.pop(str(opening.get("id")), (None, None))
                 if owner == fp and not future.done():
@@ -434,12 +478,16 @@ class RemoteAccess:
         except Exception as error:  # noqa: BLE001 - one bad message must not end the link
             self.log(f"Internet: {error!r}")
 
-    async def _pump(self, ws, box, reader, writer, window=WINDOW):
-        """Copy both ways until either side closes, at most ``window`` bytes unconfirmed."""
+    async def _pump(self, ws, box, reader, writer, live=None):
+        """Copy both ways until either side closes, at most a window of bytes unconfirmed:
+        WINDOW, or for a live picture what ``live`` (LiveWindow) says."""
         self.streams += 1
         on_the_way = 0
         room = asyncio.Event()
         room.set()
+
+        def window():
+            return live.size if live else WINDOW
         turn = asyncio.Lock()     # frames must leave in the order they were sealed
 
         async def send(kind, data):
@@ -451,8 +499,11 @@ class RemoteAccess:
             async for frame in ws:
                 frame = box.open(frame)
                 if frame[:1] == bytes([ACK]):
-                    on_the_way -= int.from_bytes(frame[1:5], "big")
-                    if on_the_way < window:
+                    arrived = int.from_bytes(frame[1:5], "big")
+                    on_the_way -= arrived
+                    if live:
+                        live.confirmed(arrived, full=not room.is_set())
+                    if on_the_way < window():
                         room.set()
                     continue
                 writer.write(frame[1:])
@@ -463,11 +514,13 @@ class RemoteAccess:
             nonlocal on_the_way
             while True:
                 await room.wait()
-                data = await reader.read(min(CHUNK, window // 8))
+                data = await reader.read(min(CHUNK, window() // 8))
                 if not data:
                     return
                 on_the_way += len(data)
-                if on_the_way >= window:
+                if live:
+                    live.left(len(data))
+                if on_the_way >= window():
                     room.clear()
                 await send(DATA, data)
 

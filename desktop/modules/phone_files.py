@@ -188,7 +188,8 @@ class PhoneStorageView(Gtk.Box):
             from notification_policy import load_settings
             self.queue = phone_client.TransferQueue(
                 self.client, HISTORY_PATH, parallel=2,
-                duplicates=load_settings().get("duplicates", "rename"))
+                duplicates=load_settings().get("duplicates", "rename"),
+                on_batch=phone_client.notify_batch)
         return self.client
 
     def on_show(self):

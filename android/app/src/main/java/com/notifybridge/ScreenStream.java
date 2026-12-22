@@ -151,7 +151,8 @@ final class ScreenStream {
     private void watch(int gen, FileTransfer.Peer peer, String token, Quality q, boolean away) {
         HttpURLConnection c = null;
         try {
-            // Over the internet: a picture a mobile connection can carry without falling behind.
+            // Over the internet this is only the start: the computer raises or lowers the quality
+            // as the connection allows (desktop/screen_quality.py). 960 means Fast, a lower limit.
             String size = away ? (q == Quality.FAST ? "&w=960&q=45&fps=8" : "&w=1280&q=55&fps=8")
                     : "&w=" + q.width + "&q=" + q.jpeg + "&fps=" + q.fps + (q.fullColour ? "&chroma=444" : "");
             c = (HttpURLConnection) new URL(peer.base() + "/screen?token=" + token + size

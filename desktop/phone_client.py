@@ -24,6 +24,7 @@ import hashlib
 import http.client
 import json
 import os
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -451,13 +452,23 @@ class Job:
         return {key: getattr(self, key) for key in self.FIELDS}
 
 
+def notify_batch(title, body):
+    try:
+        subprocess.Popen(["notify-send", "--app-name", "PhoneLink", "--icon", "phone", title, body],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
 class TransferQueue:
     """Downloads and uploads with a few running at once, pause/resume/cancel/
     retry, verification and a persisted history."""
 
     def __init__(self, client, history_path=None, parallel=2, duplicates="rename",
-                 on_change=None):
+                 on_change=None, on_batch=None):
         self.client = client
+        self.on_batch = on_batch or (lambda title, body: None)   # a batch is over
+        self.told = None            # the last batch result told, so it's told once
         self.history_path = history_path
         self.parallel = max(1, int(parallel))
         self.duplicates = duplicates
@@ -769,6 +780,32 @@ class TransferQueue:
             self.history.insert(0, job.to_dict())
             del self.history[HISTORY_MAX:]
             self._save_history()
+        self._batch_over()
+
+    def _batch_over(self):
+        """Nothing left to move: say once how the whole batch went, never per file."""
+        with self.lock:
+            batch = [j for j in self.jobs[self.batch_from:] if not getattr(j, "open_when_done", False)]
+            if any(j.state in ("queued", "running", "paused") for j in self.jobs[self.batch_from:]):
+                return
+            result = [(j.id, j.state) for j in batch]
+            done = [j for j in batch if j.state == "done"]
+            failed = [j for j in batch if j.state == "failed"]
+            if result == self.told or not done and not failed:
+                return
+            self.told = result
+
+        def files(jobs):
+            return jobs[0].name if len(jobs) == 1 else f"{len(jobs)} files"
+        if failed:
+            self.on_batch("Transfer didn't finish", f"{files(failed)}: {failed[0].error or 'failed'}"
+                          + (f" · {len(done)} finished" if done else ""))
+        elif all(j.kind == "upload" for j in done):
+            self.on_batch("Sent to phone", files(done))
+        elif all(j.kind == "download" for j in done):
+            self.on_batch("Received from phone", files(done))
+        else:
+            self.on_batch("Transfer finished", files(done))
 
     # ------------------------------------------------------------- history
     def _load_history(self):

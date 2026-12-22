@@ -231,6 +231,33 @@ def test_screen_stream_waits_for_the_phone(relay):
     asyncio.run(go())
 
 
+def simulate(mbit, trip, seconds):
+    """A sender that always fills the window, over a link with this speed and round trip."""
+    now = [0.0]
+    live = remote_access.LiveWindow(clock=lambda: now[0])
+    flying, on_the_way, free_at, worst = [], 0, 0.0, 0.0
+    while now[0] < seconds:
+        while on_the_way < live.size:
+            n = min(65536, live.size // 8)
+            live.left(n)
+            on_the_way += n
+            free_at = max(free_at, now[0]) + n * 8 / 1e6 / mbit
+            flying.append((free_at + trip, n, now[0]))
+        at, n, left = flying.pop(0)
+        now[0] = at
+        on_the_way -= n
+        live.confirmed(n, full=True)
+        worst = max(worst, at - left)
+    return live.size, worst
+
+
+def test_live_window_follows_the_link():
+    size, _worst = simulate(mbit=100, trip=0.15, seconds=10)
+    assert size == remote_access.MAX_SCREEN_WINDOW
+    size, worst = simulate(mbit=2, trip=0.1, seconds=30)      # slow: hardly any queue, so no lag
+    assert size < 2 * remote_access.SCREEN_WINDOW and worst < 1.2
+
+
 def test_picks_up_when_a_phone_calls(relay, monkeypatch):
     """The switchboard line: announces the rooms, and answers a call on its own connection."""
     seen = {}

@@ -108,7 +108,8 @@ class PhoneGalleryView(Gtk.Box):
             if self.queue is not None:
                 self.queue.close()
             self.queue = phone_client.TransferQueue(
-                self.client, os.path.join(hub.DATA_DIR, "transfer-history.json"))
+                self.client, os.path.join(hub.DATA_DIR, "transfer-history.json"),
+                on_batch=phone_client.notify_batch)
         return self.client
 
     def on_show(self):

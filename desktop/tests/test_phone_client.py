@@ -157,3 +157,24 @@ def test_media_download(phone, tmp_path):
     queue.add_media_download("image", 7, "IMG_1.jpg", 5000, str(tmp_path / "pc"))
     wait(queue)
     assert queue.jobs[0].state == "done" and queue.jobs[0].verified
+
+
+def test_one_notice_per_batch(phone, tmp_path):
+    told = []
+    queue = pc.TransferQueue(client(phone), on_batch=lambda title, body: told.append((title, body)))
+    for name in ("a.txt", "b.txt", "c.txt"):
+        (tmp_path / name).write_text(name)
+    queue.pause_all()
+    with queue.lock:       # all three in before the first one can finish
+        queue.jobs += [pc.Job("upload", str(tmp_path / n), "Download", n, 5) for n in ("a.txt", "b.txt", "c.txt")]
+        queue.wake.notify_all()
+    wait(queue)
+    end = time.time() + 3
+    while not told and time.time() < end:
+        time.sleep(0.02)
+    assert told == [("Sent to phone", "3 files")]
+    queue.add_download("Download/nothing-here.txt", 5, str(tmp_path / "pc"))
+    wait(queue)
+    while len(told) < 2 and time.time() < end + 3:
+        time.sleep(0.02)
+    assert len(told) == 2 and told[1][0] == "Transfer didn't finish"

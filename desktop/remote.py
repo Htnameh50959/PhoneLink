@@ -40,6 +40,7 @@ import gi
 from gi.repository import Gio, GLib
 from mirror_sessions import MirrorSessions
 import screen_lock
+from screen_quality import MAX_FPS, ScreenQuality
 from url_utils import validate_http_url
 
 try:
@@ -782,9 +783,20 @@ class Remote:
             return self._refuse(h, 503, f"Can't capture the screen: {e.message}")
         if s.node is None:
             return self._refuse(h, 503, "GNOME did not start the screen stream")
-        if not width:
-            width = s.size[0] or 1920
-        width -= width % 2
+        # Over the internet (its relay reaches us from this computer itself) the picture
+        # follows the speed of the link; the phone's request says only HD or Fast.
+        adapt = None
+        if ip.startswith("127.") and not virtual:
+            adapt = ScreenQuality(fast=0 < width <= 960)
+            fps = MAX_FPS
+
+        def even(w):
+            w = w or s.size[0] or 1920
+            return w - w % 2
+
+        def size_of(w):
+            return f"video/x-raw,width={even(w)},pixel-aspect-ratio=1/1"
+        width = even(width)
         size_caps = (f"video/x-raw,width={virtual[0]},height={virtual[1]},max-framerate={fps}/1"
                      if virtual else f"video/x-raw,max-framerate={fps}/1")
         pipe = Gst.parse_launch(
@@ -793,15 +805,24 @@ class Remote:
             # For a virtual monitor the caps also choose its size.
             f"pipewiresrc path={s.node} always-copy=true keepalive-time=1000 "
             f"! {size_caps} ! videoconvert ! videoscale "
-            f"! video/x-raw,width={width},pixel-aspect-ratio=1/1 ! videoconvert "
-            f"! video/x-raw,format={chroma} ! jpegenc quality={quality} "
+            f"! capsfilter name=size caps={size_of(width)} ! videoconvert "
+            f"! capsfilter name=colour caps=video/x-raw,format={chroma} ! jpegenc name=jpeg quality={quality} "
             f"! appsink name=out max-buffers=1 drop=true sync=false")
         sink = pipe.get_by_name("out")
+
+        def use(level):
+            pipe.get_by_name("size").set_property(
+                "caps", Gst.Caps.from_string(size_of(min(level.width, s.size[0] or level.width))))
+            pipe.get_by_name("colour").set_property("caps", Gst.Caps.from_string(
+                "video/x-raw,format=" + ("Y444" if level.full_colour else "I420")))
+            pipe.get_by_name("jpeg").set_property("quality", level.jpeg)
+            return 1.0 / level.fps
         with self.lock:
             self.viewers += 1
             self.viewer_gen += 1
             gen = self.viewer_gen
-        self.log(f"Screen: {ip} is watching ({width}px, {fps} fps)")
+        self.log(f"Screen: {ip} is watching "
+                 + ("(quality follows the internet speed)" if adapt else f"({width}px, {fps} fps)"))
         frames = 0
         try:
             h.close_connection = True
@@ -820,8 +841,8 @@ class Remote:
                                         16 * 1024 if ip.startswith("127.") else 192 * 1024)
             except OSError:
                 pass
+            gap, next_at = use(adapt.level) if adapt else 1.0 / fps, 0.0
             pipe.set_state(Gst.State.PLAYING)
-            gap, next_at = 1.0 / fps, 0.0
             while gen == self.viewer_gen and not s.closed:
                 wait = next_at - time.monotonic()
                 if wait > 0:
@@ -832,8 +853,13 @@ class Remote:
                     continue
                 buf = sample.get_buffer()
                 data = buf.extract_dup(0, buf.get_size())
+                started = time.monotonic()
                 h.wfile.write(struct.pack(">Iq", len(data), int(time.time() * 1000)) + data)
                 next_at = time.monotonic() + gap
+                if adapt and adapt.sent(time.monotonic() - started):
+                    level = adapt.level
+                    gap = use(level)
+                    self.log(f"Screen: now {even(level.width)}px, quality {level.jpeg}, up to {level.fps} fps")
                 frames += 1
                 if frames % 20 == 0:
                     self.touch()

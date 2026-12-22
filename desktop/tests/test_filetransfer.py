@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+import time
 
 from filetransfer import Session, TransferNode, safe_name, unique_path
 
@@ -113,3 +114,44 @@ def test_resumable_path_reuses_matching_partial(tmp_path):
     assert resumable_path(str(tmp_path), "video.mp4", 101, "ab", "fp") is None
     assert resumable_path(str(tmp_path), "video.mp4", 100, "cd", "fp") is None
     assert resumable_path(str(tmp_path), "video.mp4", 100, "ab", "other") is None
+
+
+def asking_node(tmp_path, monkeypatch, says):
+    """A node whose notify-send is a script that prints ``says`` and notes SIGINT."""
+    tool = tmp_path / "notify-send"
+    tool.write_text(f"""#!/bin/bash
+trap 'echo closed > {tmp_path}/closed; exit 0' INT
+echo shown > {tmp_path}/shown
+{says}
+while true; do sleep 0.05; done
+""")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    node = TransferNode.__new__(TransferNode)
+    node.log = lambda _message: None
+    node.pending = None
+    return node
+
+
+def wait_for(check):
+    end = time.time() + 5
+    while not check() and time.time() < end:
+        time.sleep(0.02)
+    assert check()
+
+
+def test_asks_in_a_notification_even_with_the_window_open(tmp_path, monkeypatch):
+    node = asking_node(tmp_path, monkeypatch, "")
+    answer = []
+    asking = threading.Thread(target=lambda: answer.append(node._ask("Phone", ["a.txt"], 5)))
+    asking.start()
+    wait_for(lambda: node.pending_request() and (tmp_path / "shown").exists())
+    assert node.answer_request(node.pending_request()["id"], True)     # answered in the window
+    asking.join(5)
+    assert answer == [True]
+    wait_for((tmp_path / "closed").exists)                             # and the notification goes
+
+
+def test_answer_in_the_notification(tmp_path, monkeypatch):
+    assert asking_node(tmp_path, monkeypatch, "echo accept; exit 0")._ask("Phone", ["a"], 5) is True
+    assert asking_node(tmp_path, monkeypatch, "echo decline; exit 0")._ask("Phone", ["a"], 5) is False

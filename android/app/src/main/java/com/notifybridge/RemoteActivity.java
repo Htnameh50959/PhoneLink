@@ -70,7 +70,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private long lastStatusAsk;
     private int shownStatus = -1;
 
-    private LinearLayout root, header, tabBar;
+    private LinearLayout root, header;
+    private HorizontalScrollView tabBar;
     private TextView subtitle;
     private final TextView[] tabViews = new TextView[TABS.length];
     private final View[] pages = new View[TABS.length];
@@ -360,22 +361,26 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     private void buildTabs() {
-        tabBar = new LinearLayout(this);
-        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        // Each tab is as wide as its word; they share spare room, and scroll when there is none.
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar = new HorizontalScrollView(this);
+        tabBar.setHorizontalScrollBarEnabled(false);
+        tabBar.setFillViewport(true);
         tabBar.setPadding(dp(3), dp(3), dp(3), dp(3));
         tabBar.setBackground(round(color(R.color.sunken), 10));
+        tabBar.addView(row, new FrameLayout.LayoutParams(-2, -2));
         for (int i = 0; i < TABS.length; i++) {
             if (!isTabEnabled(i)) continue;
             TextView t = text(13.5f, R.color.text, false);
             t.setText(TABS[i]);
             t.setGravity(Gravity.CENTER);
             t.setSingleLine(true);
-            // six tabs on a narrow phone: shrink the label rather than cut it off
-            t.setAutoSizeTextTypeUniformWithConfiguration(9, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+            t.setPadding(dp(7), 0, dp(7), 0);
             int index = i;
             t.setOnClickListener(v -> select(index));
             tabViews[i] = t;
-            tabBar.addView(t, new LinearLayout.LayoutParams(0, dp(36), 1f));
+            row.addView(t, new LinearLayout.LayoutParams(-2, dp(36), 1f));
         }
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(dp(16), dp(2), dp(16), dp(12));
@@ -406,6 +411,10 @@ public class RemoteActivity extends Activity implements SensorEventListener {
                 tabViews[k].setTypeface(on ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
                 tabViews[k].setTextColor(color(on ? R.color.text : R.color.text2));
             }
+        }
+        TextView chosen = tabViews[i];
+        if (chosen != null) {
+            tabBar.post(() -> tabBar.smoothScrollTo(chosen.getLeft() - (tabBar.getWidth() - chosen.getWidth()) / 2, 0));
         }
         if (i != TOUCHPAD && i != SCREEN) keys.hide();
         if (i == MEDIA || i == POWER) rc.requestStatus();
@@ -674,7 +683,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         controls.addView(row);
         TextView help = text(12.5f, R.color.text2, false);
         help.setText("Tap to click · two-finger tap: right-click · long-press to drag · two fingers scroll, pinch to zoom. "
-                + "HD: the computer's full resolution; Fast: smoother on a busy Wi-Fi.");
+                + "HD: the computer's full resolution (over the internet, as sharp as its speed allows); "
+                + "Fast: smoother on a busy Wi-Fi, and uses less mobile data.");
         help.setPadding(dp(4), dp(6), dp(4), 0);
         controls.addView(help);
         screenKeyBar = keyBar();

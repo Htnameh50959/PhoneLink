@@ -377,8 +377,8 @@
             style="@style/Footer"
             android:text="Same Wi-Fi, or Wi-Fi Direct when you're not on the same network. Files land in Download/PhoneLink." />
 
-        <!-- The three things you can do with the computer -->
-        <TextView style="@style/SectionLabel" android:text="Use your computer" />
+        <!-- What you can do with the computer: each its own card -->
+        <TextView style="@style/SectionLabel" android:text="Remote control" />
 
         <LinearLayout style="@style/Group">
 
@@ -389,13 +389,34 @@
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_mouse" />
                 <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Remote control" />
+                    <TextView style="@style/RowTitle" android:text="Control the computer" />
                     <TextView style="@style/RowSub" android:text="Touchpad, live screen, media, slides, power" />
                 </LinearLayout>
                 <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
             </LinearLayout>
+        </LinearLayout>
 
-            <View style="@style/Divider" />
+        <TextView style="@style/SectionLabel" android:text="Computer files" />
+
+        <LinearLayout style="@style/Group">
+
+            <LinearLayout android:id="@+id/rowPcFiles" style="@style/Row.Tappable">
+                <ImageView
+                    style="@style/RowIcon"
+                    android:background="@drawable/hue_orange"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_folder" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Browse files" />
+                    <TextView style="@style/RowSub" android:text="Open, download and add files on the computer" />
+                </LinearLayout>
+                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView style="@style/SectionLabel" android:text="This phone on the computer" />
+
+        <LinearLayout style="@style/Group">
 
             <LinearLayout android:id="@+id/rowMirror" style="@style/Row.Tappable">
                 <ImageView
@@ -427,21 +448,6 @@
                         android:id="@+id/phoneControlSub"
                         style="@style/RowSub"
                         android:text="Off" />
-                </LinearLayout>
-                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
-            </LinearLayout>
-
-            <View style="@style/Divider" />
-
-            <LinearLayout android:id="@+id/rowPcFiles" style="@style/Row.Tappable">
-                <ImageView
-                    style="@style/RowIcon"
-                    android:background="@drawable/hue_orange"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_folder" />
-                <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Computer files" />
-                    <TextView style="@style/RowSub" android:text="Browse and download the computer's files" />
                 </LinearLayout>
                 <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
             </LinearLayout>
