@@ -79,7 +79,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private KeySink keys;
     private ScreenView screen;
     private View screenControls;
-    private View touchpadPad, touchpadButtons, touchpadKeyBar, screenKeyBar;
+    private TouchpadView touchpadPad;
+    private View touchpadButtons, touchpadKeyBar, screenKeyBar;
     private View fullKeyboardButton, computerPowerControls, computerLinkControl, customCommandsSection;
     private TextView motionPointerButton;
     private final TextView[] motionSensitivityButtons = new TextView[MOTION_SENSITIVITY_LABELS.length];
@@ -515,6 +516,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         // Pointer speed: how far the computer's pointer travels per swipe.
         float speed = pointerSpeed();
         pad.setSpeed(speed);
+        pad.setGestures(rc.gestures());
         LinearLayout speedRow = new LinearLayout(this);
         speedRow.setOrientation(LinearLayout.HORIZONTAL);
         speedRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -554,6 +556,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         for (int i = 0; i < b.length; i++) {
             String which = b[i][1];
             TextView t = bigButton(b[i][0], false, v -> rc.button(which, "click"));
+            if (i == 0) longPressGestures(t);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(50), i == 1 ? 0.7f : 1f);
             if (i > 0) lp.setMarginStart(dp(8));
             buttons.addView(t, lp);
@@ -566,6 +569,22 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         page.addView(touchpadKeyBar, keyBarParams());
         updateTouchpadFeatures();
         return page;
+    }
+
+    /** Holding Left is the laptop's long press of the touchpad button (P03, P04). It doesn't
+     *  click then: a click would undo the selection the gesture is about. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private void longPressGestures(View left) {
+        left.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() != android.view.MotionEvent.ACTION_UP || !v.isPressed()) return false;
+            long held = e.getEventTime() - e.getDownTime();
+            String id = held >= 1500 ? "P04" : "P03";
+            if (held < 600 || !rc.gestures().contains(id)) return false;
+            v.setPressed(false);
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            rc.gesture(id, null);
+            return true;
+        });
     }
 
     /** Keyboard button, sticky modifiers and the keys a phone keyboard lacks. */
@@ -1389,6 +1408,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     private void renderStatus(JSONObject s) {
+        // A failed command's reply can come without the list: keep the one we have
+        if (touchpadPad != null && s.has("gestures")) touchpadPad.setGestures(rc.gestures());
         JSONObject p = s.optJSONObject("player");
         if (p != null) {
             npApp.setText(p.optString("app"));

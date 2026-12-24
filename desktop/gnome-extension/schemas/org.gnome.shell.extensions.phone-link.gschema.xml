@@ -10,6 +10,11 @@
       <summary>PhoneLink top bar icon position</summary>
       <description>The top bar area where the PhoneLink icon is displayed.</description>
     </key>
+    <key name="shortcuts" type="as">
+      <default>['ring', 'hotspot', 'mirror', 'send-files', 'calls', 'share-mouse', 'webcam', 'phone-files', 'open-link', 'clipboard', 'mute', 'received']</default>
+      <summary>Shortcuts in the menu</summary>
+      <description>Which shortcuts the PhoneLink menu shows, in order (see shortcuts.js).</description>
+    </key>
     <key name="collab-shortcut" type="as">
       <default><![CDATA[['<Super><Alt>p']]]></default>
       <summary>Move the mouse and keyboard to the phone</summary>

@@ -16,7 +16,7 @@ if command -v gnome-extensions >/dev/null 2>&1; then
     mkdir -p "$EXTENSIONS"
     gnome-extensions disable phone-link@hemanth >/dev/null 2>&1 || true
     cp "$DIR/gnome-extension/metadata.json" "$DIR/gnome-extension/extension.js" \
-       "$DIR/gnome-extension/prefs.js" "$DIR/gnome-extension/action.py" \
+       "$DIR/gnome-extension/prefs.js" "$DIR/gnome-extension/shortcuts.js" "$DIR/gnome-extension/action.py" \
        "$DIR/gnome-extension/stylesheet.css" "$EXTENSIONS/"
     mkdir -p "$EXTENSIONS/schemas"
     cp "$DIR/gnome-extension/schemas/org.gnome.shell.extensions.phone-link.gschema.xml" \

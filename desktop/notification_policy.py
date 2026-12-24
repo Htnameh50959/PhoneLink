@@ -36,7 +36,7 @@ DEFAULTS = {
     "clipboard_auto_sync": False,
     "clipboard_filter_sensitive": True,
     # Webcam (Phase 8).
-    "camera": {"facing": "back", "width": 1280, "height": 720, "fps": 30, "rotate": 0,
+    "camera": {"facing": "back", "width": 1280, "height": 720, "fps": 30, "mic": True, "rotate": 0,
                "mirror": False},
     # Sync (Phase 9).
     "photo_backup": {"enabled": False, "videos": False, "folder": "~/Pictures/PhoneLink Backup"},

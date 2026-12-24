@@ -152,6 +152,11 @@
         <item name="android:textColor">@color/text</item>
     </style>
     <!-- primary action under the connection status -->
+    <!-- An activity that looks like a dialog (RingActivity) -->
+    <style name="AppDialog.Popup">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@drawable/dialog_bg</item>
+    </style>
     <style name="ActionPrimary" parent="android:Widget.Material.Button.Borderless">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">42dp</item>

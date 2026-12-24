@@ -15,4 +15,4 @@ if lsmod | grep -q '^v4l2loopback'; then
     sudo modprobe -r v4l2loopback || echo "v4l2loopback is in use; reboot to apply the PhoneLink options."
 fi
 sudo modprobe v4l2loopback devices=1 video_nr="$NR" card_label="PhoneLink Camera" exclusive_caps=1
-echo "Ready: /dev/video$NR is \"PhoneLink Camera\". Start the webcam from PhoneLink → Camera."
+echo "Ready: /dev/video$NR is \"PhoneLink Camera\". Start the webcam from PhoneLink → Camera & Mic."

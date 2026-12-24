@@ -43,8 +43,6 @@ FEATURE_GROUPS = (
         ("mirror", "Screen Mirroring", "phone-symbolic", "blue", "Your phone screen, live"),
         ("files", "File EasyShare", "folder-symbolic", "orange", "Browse and send files"),
         ("clipboard", "Super Clipboard", "edit-paste-symbolic", "teal", "Copy here, paste there"),
-        ("devices", "Cross-Screen Collaboration", "bluetooth-active-symbolic", "indigo",
-         "Devices and pairing"),
         ("extension", "Screen Extension", "video-display-symbolic", "cyan",
          "A second screen"),
         ("handoff", "Task Handoff", "mail-send-symbolic", "purple", "Continue on the other device"),
@@ -53,7 +51,7 @@ FEATURE_GROUPS = (
     )),
     ("Create", (
         ("gallery", "Gallery", "emblem-photos-symbolic", "green", "Photos from your phone"),
-        ("camera", "Camera", "camera-photo-symbolic", "red", "Phone as a webcam"),
+        ("camera", "Camera & Mic", "camera-photo-symbolic", "red", "For Zoom, Meet and more"),
         ("calendar", "Calendar", "x-office-calendar-symbolic", "orange", "Your schedule"),
     )),
     ("Control", (
@@ -62,12 +60,14 @@ FEATURE_GROUPS = (
          "Alerts and calls"),
         ("remote", "Remote PC", "input-mouse-symbolic", "teal", "Drive this computer"),
         ("media", "Media", "audio-x-generic-symbolic", "purple", "Playback and volume"),
-        ("assistant", "AI Assistant", "applications-engineering-symbolic", "indigo",
-         "Search your stuff"),
         ("settings", "Settings", "emblem-system-symbolic", "cyan", "Preferences and privacy"),
     )),
 )
 FEATURES = {item[0]: item for _group, items in FEATURE_GROUPS for item in items}
+
+# Devices and pairing: opened from Home and the top-bar menu, so without a tile of its own.
+PAGES = {**FEATURES, "devices": ("devices", "Devices", "bluetooth-active-symbolic", "indigo",
+                                 "Devices and pairing")}
 
 # The slim rail: the everyday features, then "All features"; Settings sits at the bottom.
 RAIL = (
@@ -115,6 +115,7 @@ class Window(Adw.ApplicationWindow):
         self.pages = {}
         self._pending_workspace_loads = {}
         self.current = "home"
+        self._history = []          # pages to go back through, oldest first
         self.collapsed = preference(self.database, "sidebar_collapsed", "0") == "1"
         self._phone_signature = None
         self._updating_phone = False
@@ -127,6 +128,10 @@ class Window(Adw.ApplicationWindow):
         view = Adw.ToolbarView(top_bar_style=Adw.ToolbarStyle.FLAT)
         header = Adw.HeaderBar(css_classes=["pl-headerbar"])
 
+        self.back_button = theme.button(icon_name="go-previous-symbolic", css="flat circular",
+                                        tooltip="Back (Alt+Left)", on_click=lambda _b: self.go_back())
+        self.back_button.set_visible(False)
+        header.pack_start(self.back_button)
         brand = Gtk.Box(spacing=10, margin_start=10, valign=Gtk.Align.CENTER)
         brand.append(brand_image(28))
         brand.append(Gtk.Label(label="PhoneLink", css_classes=["pl-brand-name"]))
@@ -174,6 +179,12 @@ class Window(Adw.ApplicationWindow):
         wrapper.set_child(Adw.Clamp(maximum_size=1320, tightening_threshold=1200, child=home))
         self.stack.add_named(wrapper, "home")
 
+        # The mouse's own Back button
+        mouse_back = Gtk.GestureClick(button=8, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        mouse_back.connect("pressed", lambda *_: self.go_back())
+        self.add_controller(mouse_back)
+
+        self.add_action(Gio.SimpleAction.new("back", None))
         self.add_action(Gio.SimpleAction.new("home", None))
         self.add_action(Gio.SimpleAction.new("settings", None))
         self.add_action(Gio.SimpleAction.new("notifications", None))
@@ -183,6 +194,7 @@ class Window(Adw.ApplicationWindow):
         self.add_action(Gio.SimpleAction.new("toggle-sidebar", None))
         self.add_action(Gio.SimpleAction.new("quit", None))
         for name, handler in (
+            ("back", lambda *_: self.go_back()),
             ("home", lambda *_: self.navigate("home")),
             ("settings", lambda *_: self.navigate("settings")),
             ("notifications", lambda *_: self.navigate("notifications")),
@@ -263,6 +275,7 @@ class Window(Adw.ApplicationWindow):
         content.append(text)
         button.set_child(content)
         button.connect("toggled", self._nav_toggled, item_id, full)
+        button.connect("clicked", self._nav_clicked, item_id, full)
         self.nav_items[item_id] = button
         self.nav_labels[item_id] = text
         return button
@@ -271,6 +284,15 @@ class Window(Adw.ApplicationWindow):
         if self._syncing_nav or not button.get_active():
             return
         self.navigate(item_id, label)
+
+    def _nav_clicked(self, _button, item_id, label):
+        """"All" is already lit on a page opened from it, so clicking it doesn't toggle it."""
+        if self.current != item_id:
+            self.navigate(item_id, label)
+
+    def go_back(self):
+        if self._history:
+            self.navigate(self._history.pop(), back=True)
 
     def _navigate_buttons(self, item_id):
         # Modules without their own rail entry light up "All features".
@@ -474,7 +496,9 @@ class Window(Adw.ApplicationWindow):
             self.show_pairing()
 
     # -------------------------------------------------------------- navigation
-    def navigate(self, item_id, label=None):
+    def navigate(self, item_id, label=None, back=False):
+        if item_id != self.current and not back:
+            self._history = [*self._history[-29:], self.current]
         defer_workspace = False
         if item_id == "home":
             self.stack.set_visible_child_name("home")
@@ -505,6 +529,7 @@ class Window(Adw.ApplicationWindow):
             if label is None:
                 label = _label_for(item_id)
         self.current = item_id
+        self.back_button.set_visible(bool(self._history))
         self.title_widget.set_subtitle(label)
         self.title_widget.set_title("PhoneLink")
         self.set_title(f"PhoneLink · {label}" if item_id != "home" else "PhoneLink")
@@ -549,8 +574,8 @@ class Window(Adw.ApplicationWindow):
 
         page = make_workspace(item_id, self)
         self.pages[item_id] = page
-        if item_id in FEATURES and hasattr(page, "set_header_icon"):
-            _id, _title, icon_name, hue, _caption = FEATURES[item_id]
+        if item_id in PAGES and hasattr(page, "set_header_icon"):
+            _id, _title, icon_name, hue, _caption = PAGES[item_id]
             page.set_header_icon(icon_name, hue)
         page.on_tick(hub.status())
         page.on_show()
@@ -806,8 +831,8 @@ class Window(Adw.ApplicationWindow):
 
 
 def _label_for(item_id):
-    if item_id in FEATURES:
-        return FEATURES[item_id][1]
+    if item_id in PAGES:
+        return PAGES[item_id][1]
     return {"home": "Home", "apps": "All features"}.get(item_id, item_id)
 
 
@@ -1118,7 +1143,7 @@ class App(Adw.Application):
         page = options.get("page")
         window = self.get_active_window()
         if page and isinstance(window, Window):
-            window.navigate(page if page in FEATURES or page in ("home", "apps") else "home")
+            window.navigate(page if page in PAGES or page in ("home", "apps") else "home")
         return 0
 
     def do_startup(self):
@@ -1130,6 +1155,7 @@ class App(Adw.Application):
             saved = theme.DEFAULT_SCHEME
         Adw.StyleManager.get_default().set_color_scheme(theme.color_scheme(saved))
         for action, accels in (
+            ("back", ["<Alt>Left"]),
             ("home", ["<Control>1"]),
             ("files", ["<Control>2"]),
             ("notifications", ["<Control>3"]),

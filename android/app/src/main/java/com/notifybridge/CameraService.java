@@ -8,6 +8,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.hardware.camera2.CameraAccessException;
 import android.hardware.camera2.CameraCaptureSession;
@@ -16,9 +17,12 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
 import android.media.MediaFormat;
+import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -52,6 +56,7 @@ import java.util.concurrent.TimeUnit;
  * format as {@link MirrorService}:
  *   kind 0  JSON {"w","h","facing","orientation","fps","camera":true}
  *   kind 1  parameter sets   kind 2  frame   kind 3  keep-alive   kind 4  timing
+ *   kind 5  microphone: 16-bit little-endian mono samples at 48 kHz
  * The computer decodes it into a v4l2loopback device ("PhoneLink Camera") that
  * any Linux app can open, plus a preview window.
  *
@@ -104,7 +109,9 @@ public final class CameraService extends Service {
         if (instance != null) return START_NOT_STICKY;
         Notification n = notification("Starting the camera…");
         if (Build.VERSION.SDK_INT >= 30) {
-            startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA);
+            // Naming the microphone without its permission would stop the camera from starting too.
+            startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                    | (micAllowed() ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
         } else {
             startForeground(NOTE_ID, n);
         }
@@ -198,7 +205,57 @@ public final class CameraService extends Service {
         }, "camera-watch").start();
         update("Webcam for " + Prefs.deviceName(this));
         DataOutputStream out = new DataOutputStream(new BufferedOutputStream(raw, 256 * 1024));
-        while (!stopped) capture(out);
+        // Beside the camera, not in capture(): switching camera must not cut the sound.
+        Thread mic = micAllowed() ? new Thread(() -> microphone(out), "camera-mic") : null;
+        if (mic != null) mic.start();
+        try {
+            while (!stopped) capture(out);
+        } finally {
+            if (mic != null) {
+                mic.interrupt();
+                try {
+                    s.close();      // frees a write the sound may be waiting in
+                } catch (IOException ignored) {
+                }
+                try {
+                    mic.join(1000);
+                } catch (InterruptedException ignored) {
+                }
+            }
+        }
+    }
+
+    private boolean micAllowed() {
+        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** The phone's microphone until the stream ends. Without it the picture carries on. */
+    @SuppressLint("MissingPermission")
+    private void microphone(DataOutputStream out) {
+        final int rate = 48_000, chunk = rate / 50 * 2;     // 20 ms
+        AudioRecord rec = null;
+        try {
+            int min = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT);
+            rec = new AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(min, chunk * 4));
+            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
+                Log.i(TAG, "the microphone is not available");
+                return;
+            }
+            rec.startRecording();
+            byte[] buf = new byte[chunk];
+            while (!stopped && !Thread.currentThread().isInterrupted()) {
+                int n = rec.read(buf, 0, chunk);
+                if (n < 0) break;
+                if (n > 0) packet(out, 5, buf, n);
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.i(TAG, "microphone ended: " + e);
+        } finally {
+            if (rec != null) rec.release();
+        }
     }
 
     /** One camera + encoder run; returns on reconfigure or stop. */
@@ -370,10 +427,12 @@ public final class CameraService extends Service {
     }
 
     private static void packet(DataOutputStream out, int kind, byte[] b, int len) throws IOException {
-        out.writeInt(len);
-        out.writeByte(kind);
-        if (len > 0) out.write(b, 0, len);
-        out.flush();
+        synchronized (out) {        // picture and sound come from two threads
+            out.writeInt(len);
+            out.writeByte(kind);
+            if (len > 0) out.write(b, 0, len);
+            out.flush();
+        }
     }
 
     private static String readHead(InputStream in) throws IOException {
@@ -411,7 +470,7 @@ public final class CameraService extends Service {
                 new Intent(this, CameraService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_laptop)
-                .setContentTitle("Camera in use by computer")
+                .setContentTitle(micAllowed() ? "Camera and microphone in use by computer" : "Camera in use by computer")
                 .setContentText(text)
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
@@ -443,7 +502,7 @@ public final class CameraService extends Service {
         nm.notify(ASK_ID, new Notification.Builder(c, ASK_CHANNEL)
                 .setSmallIcon(R.drawable.ic_laptop)
                 .setContentTitle("Use this phone as " + Prefs.deviceName(c) + "'s webcam?")
-                .setContentText("Tap to start the camera")
+                .setContentText("Tap to start the camera and microphone")
                 .setContentIntent(PendingIntent.getActivity(c, 2, open,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .setAutoCancel(true)

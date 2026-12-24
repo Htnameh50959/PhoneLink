@@ -5,11 +5,13 @@ The phone's camera as this computer's webcam.
 Started by the receiver (remote.py, serve_camera) when the phone streams its
 camera (CameraService.java). The stream arrives on stdin in the mirror packet
 format ([4-byte length][1-byte kind][payload]; kinds 0 info, 1 parameter sets,
-2 frame, 3 keep-alive, 4 timing) and is decoded with GStreamer into:
+2 frame, 3 keep-alive, 4 timing, 5 microphone) and is decoded with GStreamer into:
 
   * the v4l2loopback device "PhoneLink Camera" (see install-webcam.sh), which
     any app opens directly or through PipeWire, and
   * the preview in this window.
+
+The sound goes to "PhoneLink Microphone" (phone_mic.py).
 
 Controls go out on stdout, one JSON object per line, and the receiver passes
 them to the phone: {"e": "camera_config", facing, width, height, fps}. Every two
@@ -19,6 +21,7 @@ latency, output device). Closing the window stops the camera on the phone.
 
 import json
 import os
+import signal
 import struct
 import sys
 import threading
@@ -34,8 +37,9 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gst, Gtk  # noqa: E402
 
 import theme  # noqa: E402
 
+import phone_mic  # noqa: E402
 import webcam  # noqa: E402
-from notification_policy import load_settings, save_settings  # noqa: E402
+from notification_policy import SETTINGS_PATH, load_settings, save_settings  # noqa: E402
 
 Gst.init(None)
 
@@ -55,8 +59,10 @@ def send(obj):
 class Pipeline:
     """H.264 → decoder → rotate/mirror → (v4l2loopback, preview)."""
 
-    def __init__(self, device, rotate, mirror, on_frame):
+    def __init__(self, device, size, rotate, mirror, on_frame, on_error=None):
+        self.on_error = on_error
         self.device = device
+        self.out_size = size        # of the virtual camera; stays the same while it runs
         self.on_frame = on_frame
         self.config = None
         self.lock = threading.Lock()
@@ -73,10 +79,7 @@ class Pipeline:
                 self.pipe.set_state(Gst.State.NULL)
                 self.pipe = None
             rotation, flip = webcam.flip_methods(rotate, mirror)
-            sink = ""
-            if self.device:
-                sink = (f"t. ! queue leaky=downstream max-size-buffers=2 ! videoconvert "
-                        f"! video/x-raw,format=YUY2 ! v4l2sink device={self.device} sync=false ")
+            sink = webcam.sink(self.device, *self.out_size) if self.device else ""
             for decoder in DECODERS:
                 name = decoder.split()[0]
                 if Gst.ElementFactory.find(name) is None:
@@ -111,6 +114,8 @@ class Pipeline:
     def _bus_error(self, _bus, message):
         error, _debug = message.parse_error()
         self.error = error.message
+        if self.on_error:
+            self.on_error(error.message)
 
     def push(self, data, config=False):
         if config:
@@ -138,7 +143,7 @@ class Pipeline:
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app, name):
-        super().__init__(application=app, title=f"{name} camera")
+        super().__init__(application=app, title=f"{name} · Camera & Mic")
         self.add_css_class("pl-root")
         self.app = app
         self.pending = None
@@ -150,21 +155,28 @@ class Window(Adw.ApplicationWindow):
         self.ended = False
         settings = load_settings().get("camera") or {}
         self.settings = {"facing": "back", "width": 1280, "height": 720, "fps": 30,
-                         "rotate": 0, "mirror": False, **settings}
+                         "rotate": 0, "mirror": False, "mic": True, **settings}
 
         self.toasts = Adw.ToastOverlay()
         view = Adw.ToolbarView()
         header = Adw.HeaderBar(css_classes=["pl-toolbar-header"])
-        self.title = Adw.WindowTitle(title=f"{name} camera", subtitle="Waiting for the camera…")
+        self.title = Adw.WindowTitle(title=f"{name} · Camera & Mic", subtitle="Waiting for the camera…")
         header.set_title_widget(self.title)
         switch = Gtk.Button(icon_name="camera-switch-symbolic", tooltip_text="Switch camera")
         switch.connect("clicked", lambda _b: self._switch())
         header.pack_start(switch)
+        self.mic_button = theme.button("Mic", css="flat", on_click=lambda _b: self._toggle_mic())
+        header.pack_start(self.mic_button)
+        self.show_mic()
+        # The Camera & Mic page has the same button and keeps it in the settings.
+        self.settings_file = Gio.File.new_for_path(SETTINGS_PATH).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.settings_file.connect("changed", lambda *_a: self._settings_changed())
         menu = Gtk.MenuButton(icon_name="preferences-other-symbolic", tooltip_text="Camera settings")
         menu.set_popover(self._settings_popover())
         header.pack_end(menu)
         view.add_top_bar(header)
-        self.banner = Adw.Banner()
+        self.banner = Adw.Banner(button_label="Turn on")
+        self.banner.connect("button-clicked", lambda _b: self._set_up_device())
         view.add_top_bar(self.banner)
         self.picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True,
                                    hexpand=True, vexpand=True)
@@ -182,6 +194,29 @@ class Window(Adw.ApplicationWindow):
         self.toasts.set_child(view)
         self.set_content(self.toasts)
         self.set_default_size(800, 520)
+
+    def show_mic(self):
+        on = self.settings["mic"]
+        self.mic_button.set_child(Adw.ButtonContent(
+            icon_name="audio-input-microphone-symbolic" if on else "microphone-disabled-symbolic",
+            label="Mic on" if on else "Mic off"))
+        self.mic_button.set_tooltip_text("Turn the phone's microphone off" if on
+                                         else "Turn the phone's microphone on")
+
+    def _toggle_mic(self):
+        self.settings["mic"] = not self.settings["mic"]
+        self._save()
+        self.show_mic()
+        self.app.mic.muted = not self.settings["mic"]
+        if self.settings["mic"] and not self.app.mic.on:
+            self.toast("The phone sends no sound: allow the microphone for PhoneLink in the phone's settings")
+
+    def _settings_changed(self):
+        on = (load_settings().get("camera") or {}).get("mic", True)
+        if on != self.settings["mic"]:
+            self.settings["mic"] = on
+            self.show_mic()
+            self.app.mic.muted = not on
 
     def _settings_popover(self):
         popover = Gtk.Popover()
@@ -275,11 +310,24 @@ class Window(Adw.ApplicationWindow):
         if device:
             self.banner.set_revealed(False)
         else:
-            self.banner.set_title("Preview only: no virtual camera device. Run desktop/install-webcam.sh "
-                                  "once (sudo) so other apps can use this camera.")
+            self.banner.set_title("Only this window has the picture. Turn on the virtual camera "
+                                  "to use it in Zoom, Meet and other apps.")
             self.banner.set_revealed(True)
         if error:
             self.toast(error)
+
+    def _set_up_device(self):
+        self.banner.set_sensitive(False)
+
+        def finish(error):
+            self.banner.set_sensitive(True)
+            if error:
+                self.toast(error)
+            else:
+                self.app.use_device()
+            return False
+
+        threading.Thread(target=lambda: GLib.idle_add(finish, webcam.set_up()), daemon=True).start()
 
     def ended_by_phone(self, why):
         if self.ended:
@@ -301,6 +349,8 @@ class App(Adw.Application):
         self.pipeline = None
         self.device = None
         self.rx_bytes = 0
+        self.mic = phone_mic.Microphone()
+        self._mic_seen = False
         self._last = (time.monotonic(), 0, 0)
 
     def do_activate(self):
@@ -312,16 +362,45 @@ class App(Adw.Application):
         self.win = Window(self, self.name)
         self.device = webcam.loopback_device()
         settings = self.win.settings
-        self.pipeline = Pipeline(self.device, settings["rotate"], settings["mirror"], self.win.frame)
+        self.mic.muted = not settings["mic"]
+        size = int(settings["width"]), int(settings["height"])
+        self.pipeline = Pipeline(self.device, size, settings["rotate"], settings["mirror"], self.win.frame,
+                                 self._video_error)
         if self.pipeline.pipe is None and self.device:
             # The loopback device refused (busy with other caps?): keep the preview working.
             self.device = None
-            self.pipeline = Pipeline(None, settings["rotate"], settings["mirror"], self.win.frame)
+            self.pipeline = Pipeline(None, size, settings["rotate"], settings["mirror"], self.win.frame)
         self.win.device_state(self.device, self.pipeline.error if self.pipeline.pipe is None else "")
         self.win.connect("close-request", lambda *_a: self.quit() or False)
         self.win.present()
         threading.Thread(target=self._read, daemon=True).start()
         GLib.timeout_add_seconds(2, self._report)
+
+    def use_device(self):
+        """The virtual camera has just been created: send the picture there too."""
+        self.device = self.pipeline.device = webcam.loopback_device()
+        self.rebuild()
+        if self.pipeline.pipe is None:
+            error, self.device, self.pipeline.device = self.pipeline.error, None, None
+            self.rebuild()
+            self.win.device_state(None, error)
+            return
+        self.win.device_state(self.device, "")
+        self.win.toast(f"Now pick “{webcam.LABEL}” as the camera in Zoom, Meet or any other app")
+
+    def _video_error(self, message):
+        """The virtual camera refused the picture: that must not stop the preview as well."""
+        if self.device:
+            self.device = self.pipeline.device = None
+            self.rebuild()
+            self.win.device_state(None, f"The virtual camera stopped: {message}")
+        else:
+            self.win.toast(message)
+
+    def _mic_state(self):
+        self.win.toast(f"The phone's microphone is “{phone_mic.LABEL}” in other apps" if self.mic.on
+                       else "The phone's microphone couldn't be added to this computer")
+        return False
 
     def rebuild(self):
         settings = self.win.settings
@@ -368,6 +447,11 @@ class App(Adw.Application):
                     GLib.idle_add(self.win.set_info, json.loads(data or b"{}"))
                 elif kind in (1, 2):
                     self.pipeline.push(data, config=kind == 1)
+                elif kind == 5:
+                    self.mic.push(data)
+                    if not self._mic_seen:
+                        self._mic_seen = True
+                        GLib.idle_add(self._mic_state)
                 elif kind == 4:
                     try:
                         latency = int(time.time() * 1000) - int(json.loads(data)["capture"])
@@ -382,9 +466,12 @@ class App(Adw.Application):
 def main():
     name = sys.argv[1] if len(sys.argv) > 1 else "Phone"
     app = App(name)
+    # "Stop" on the computer ends this program: the microphone has to go with it.
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, lambda: app.quit() or False)
     app.run([sys.argv[0]])
     if app.pipeline is not None:
         app.pipeline.stop()
+    app.mic.stop()
     try:
         sys.stdout.flush()
     except (OSError, ValueError):

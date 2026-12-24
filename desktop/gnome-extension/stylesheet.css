@@ -136,6 +136,7 @@
 .pl-tile:checked .pl-tile-icon { background-color: #0A84FF; color: #ffffff; }
 .pl-tile-ring:checked .pl-tile-icon { background-color: #FF9F0A; }
 .pl-tile-mute:checked .pl-tile-icon { background-color: #5E5CE6; }
+.pl-tile-hotspot:checked .pl-tile-icon { background-color: #30D158; }
 .pl-tile:checked .pl-tile-label { color: #ffffff; }
 
 /* --------------------------------------------------------- phone media -- */

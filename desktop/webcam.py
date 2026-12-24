@@ -7,6 +7,8 @@ cameras, so the GNOME camera portal and Flatpak apps see it as well.
 
 import glob
 import os
+import subprocess
+import time
 
 LABEL = "PhoneLink Camera"
 
@@ -37,8 +39,37 @@ def loopback_device(sysfs="/sys/class/video4linux"):
     return devices[0][0] if devices else None
 
 
+def set_up():
+    """Create the "PhoneLink Camera" device, now and at every start. Asks for the password in a
+    dialog (pkexec), so call it off the main thread. Returns an error message, or None."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "install-webcam.sh")
+    try:
+        result = subprocess.run(["pkexec", "bash", script], capture_output=True, text=True,
+                                timeout=600, check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"Virtual camera: {error}"
+    if result.returncode in (126, 127):
+        return "Virtual camera: cancelled"
+    if result.returncode:
+        reason = (result.stderr or result.stdout).strip().splitlines()
+        return f"Virtual camera failed: {reason[-1] if reason else result.returncode}"
+    for _ in range(30):         # the device and our access to it follow a moment later
+        device = loopback_device()
+        if device and os.access(device, os.W_OK):
+            return None
+        time.sleep(0.1)
+    return "The virtual camera isn't there yet. Restart the computer once."
+
+
+def sink(device, width, height):
+    """The GStreamer branch into the virtual camera. Always the same size, with bars at the
+    sides when the phone is upright: an app in a call can't follow a change of size."""
+    return (f"t. ! queue leaky=downstream max-size-buffers=2 ! videoconvert ! videoscale add-borders=true "
+            f"! video/x-raw,format=YUY2,width={width},height={height},pixel-aspect-ratio=1/1 "
+            f"! v4l2sink device={device} sync=false ")
+
+
 def module_available():
-    import subprocess
     try:
         return subprocess.run(["modinfo", "v4l2loopback"], capture_output=True,
                               timeout=5).returncode == 0

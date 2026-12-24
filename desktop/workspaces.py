@@ -281,7 +281,6 @@ def make_workspace(module_id, window):
         "calendar": productivity.CalendarPage,
         "handoff": productivity.HandoffPage,
         "clipboard": productivity.ClipboardPage,
-        "assistant": productivity.AssistantPage,
         "gallery": media.GalleryPage,
         "camera": media.CameraPage,
         "media": media.MediaPage,

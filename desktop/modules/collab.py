@@ -37,7 +37,7 @@ class DevicesPage(Page):
     def __init__(self, window):
         super().__init__(
             window,
-            "Cross-Screen Collaboration",
+            "Devices",
             "Pair once, then PhoneLink reconnects to your phones on their own.",
             theme.button("Pair a device", "view-grid-symbolic", css="suggested-action",
                          on_click=lambda _b: window.show_pairing()),
@@ -182,6 +182,12 @@ class DevicesPage(Page):
                  lambda: self.command({"cmd": "ring", "phone": self.phone()}, "Ringing your phone")),
                 ("Stop ringing", "audio-volume-muted-symbolic",
                  lambda: self.command({"cmd": "stop_ring", "phone": self.phone()}, "Stopped ringing")),
+                ("Turn hotspot on", "network-wireless-hotspot-symbolic",
+                 lambda: self.command({"cmd": "hotspot", "on": True, "phone": self.phone()},
+                                      "Asked the phone to turn its hotspot on")),
+                ("Turn hotspot off", "network-wireless-offline-symbolic",
+                 lambda: self.command({"cmd": "hotspot", "on": False, "phone": self.phone()},
+                                      "Asked the phone to turn its hotspot off")),
                 ("Reconnect", "view-refresh-symbolic",
                  lambda: self.command({"cmd": "reconnect_phone", "phone": self.phone()},
                                       "Asked the phone to reconnect")),

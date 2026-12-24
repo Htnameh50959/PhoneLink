@@ -3,7 +3,9 @@ Control this computer from the phone, the way KDE Connect and Chrome Remote
 Desktop do.
 
   Bluetooth (always on)   "input"   touchpad, mouse buttons, scrolling, keys
-                                    and typed text
+                                    and typed text; "gesture", "window" and "zoom"
+                                    are touchpad gestures. The Laptop Gestures
+                                    extension runs them, with its own settings
                           "remote"  media (MPRIS), volume, brightness, screen off/on, lock,
                                     sleep, restart, shut down, sign out, the
                                     user's own commands, and a status reply
@@ -53,6 +55,9 @@ except (ValueError, ImportError):
 RD = "org.gnome.Mutter.RemoteDesktop"
 SC = "org.gnome.Mutter.ScreenCast"
 PROPS = "org.freedesktop.DBus.Properties"
+# Laptop Gestures (GNOME extension): what each touchpad gesture does is set there
+GESTURES = ("org.gnome.Shell", "/org/gnome/Shell/Extensions/LaptopGestures",
+            "org.gnome.Shell.Extensions.LaptopGestures")
 IDLE_CLOSE_S = 180
 TOKEN_TTL_S = 15 * 60
 COMMANDS_PATH = os.path.expanduser("~/.config/phone-notify/commands.json")
@@ -82,6 +87,7 @@ def _v(fmt, *args):
 
 QUALITY_PRESETS = ("smooth", "balanced", "sharp")
 INPUT_PERMISSION = {"move": "pointer", "abs": "pointer", "button": "pointer", "scroll": "pointer",
+                    "gesture": "pointer", "window": "pointer", "zoom": "pointer",
                     "key": "keyboard", "text": "keyboard"}
 COMMAND_PERMISSION = {"media": "media", "volume": "media", "brightness": "media",
                       "power": "power", "run": "commands"}
@@ -315,6 +321,9 @@ class Remote:
         if not input_allowed(self.policy(), msg.get("e")):
             return   # turned off in Remote PC on this computer
         try:
+            if msg.get("e") in ("gesture", "window"):
+                self._gesture(msg)
+                return
             if msg.get("target") == "extension":
                 s = self.extension
                 if s is None or s.closed:
@@ -334,6 +343,8 @@ class Remote:
             elif e == "scroll":
                 flags = AXIS_FINGER | (AXIS_FINISH if msg.get("end") else 0)
                 s.input("NotifyPointerAxis", _v("(ddu)", float(msg.get("dx", 0)), float(msg.get("dy", 0)), flags))
+            elif e == "zoom":
+                self._zoom(s, int(msg.get("steps", 0)))
             elif e == "key":
                 self._key(s, msg.get("key"), msg.get("mods") or [])
             elif e == "text":
@@ -345,6 +356,50 @@ class Remote:
             with self.lock:
                 if self.session and "not found" in str(err).lower():
                     self.session.closed = True  # recreate next time
+
+    def _gesture(self, msg):
+        """Hand a touchpad gesture to the Laptop Gestures extension, without waiting for it."""
+        if msg["e"] == "window":     # three fingers dragging the window in front
+            self.bus.call(*GESTURES, "DragWindow",
+                          _v("(sdd)", str(msg.get("a")), float(msg.get("dx", 0)), float(msg.get("dy", 0))),
+                          None, Gio.DBusCallFlags.NO_AUTO_START, 2000, None, None)
+            return
+
+        def done(bus, result):
+            try:
+                (action,) = bus.call_finish(result).unpack()
+            except GLib.Error as err:
+                if time.time() - self.input_error_at > 10:
+                    self.input_error_at = time.time()
+                    self.log(f"Touchpad gesture: {_brief(err)}")
+                return
+            if action == "display-sleep":
+                # The extension waits for the finger to lift first; after that, the next touch wakes it
+                timer = threading.Timer(1.0, lambda: setattr(self, "screen_off", True))
+                timer.daemon = True
+                timer.start()
+
+        self.bus.call(*GESTURES, "Gesture", _v("(ss)", str(msg.get("id")), str(msg.get("detail") or "")),
+                      GLib.VariantType("(s)"), Gio.DBusCallFlags.NO_AUTO_START, 2000, None, done)
+
+    def _active_gestures(self):
+        """The gestures Laptop Gestures has an action for; empty when it isn't running (or the PC is locked)."""
+        try:
+            return self.bus.call_sync(*GESTURES, "Active", None, GLib.VariantType("(as)"),
+                                      Gio.DBusCallFlags.NO_AUTO_START, 1000, None).unpack()[0]
+        except GLib.Error:
+            return []
+
+    def _zoom(self, s, steps):
+        """Ctrl + wheel: Mutter's remote input has no pinch. Positive zooms in."""
+        if not steps:
+            return
+        self._keysym(s, KEYSYMS["Control"], True)
+        try:
+            for _ in range(min(abs(steps), 10)):
+                s.input("NotifyPointerAxisDiscrete", _v("(ui)", 0, -1 if steps > 0 else 1))
+        finally:
+            self._keysym(s, KEYSYMS["Control"], False)
 
     def _button(self, s, code, action):
         if action in ("down", "click", "double"):
@@ -477,7 +532,7 @@ class Remote:
                 "battery": self._battery(), "player": self._player_status(),
                 "commands": [c["name"] for c in self._commands()],
                 "screen": Gst is not None, "display_on": self._display_is_on(),
-                "locked": screen_lock.is_locked()}
+                "locked": screen_lock.is_locked(), "gestures": self._active_gestures()}
 
     # media ---------------------------------------------------------------
     def _players(self):

@@ -1,7 +1,6 @@
-"""Calendar, Task Handoff, Super Clipboard and the local assistant."""
+"""Calendar, Task Handoff and Super Clipboard."""
 
 import datetime
-import os
 import re
 import urllib.parse
 
@@ -594,95 +593,3 @@ class ClipboardPage(Page):
 
         confirm(self.window, "Clear clipboard history?",
                "Every saved entry is deleted from this computer.", clear)
-
-
-class AssistantPage(Page):
-    """A consent-first assistant. Only local search is live in this build."""
-
-    module_id = "assistant"
-
-    def __init__(self, window):
-        super().__init__(
-            window,
-            "AI Assistant",
-            "Search your clipboard and received files — locally, by default.",
-        )
-        self.database = connect_db()
-        self.consent = preference(self.database, "ai_consent", "0") == "1"
-        self.endpoint = os.environ.get("PHONELINK_AI_ENDPOINT", "")
-
-        self.body.append(theme.alert(
-            "No external AI provider is configured, so nothing leaves this computer. "
-            "Local search below is real; provider chat is Phase 11 work.", "info"))
-
-        search_row = Gtk.Box(spacing=8, css_classes=["pl-toolbar"])
-        self.query = Gtk.SearchEntry(placeholder_text="Search clipboard and files",
-                                     hexpand=True)
-        self.query.connect("search-changed", lambda _e: self._search())
-        search_row.append(self.query)
-        search_row.append(theme.button("Search", css="suggested-action",
-                                       on_click=lambda _b: self._search()))
-        self.body.append(search_row)
-
-        results = theme.panel(vexpand=True)
-        results.append(theme.panel_header("Results"))
-        self.results = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0,
-                               margin_start=6, margin_end=6, margin_bottom=8)
-        results.append(theme.scroll(self.results))
-        self.body.append(results)
-
-        consent_panel = theme.panel()
-        consent_panel.append(theme.panel_header("External provider"))
-        consent_body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8,
-                               margin_start=14, margin_end=14, margin_bottom=14)
-        consent_body.append(list_row(
-            "Provider endpoint",
-            self.endpoint or "Not configured (set PHONELINK_AI_ENDPOINT)",
-            "network-server-symbolic", "good" if self.endpoint else "warn",
-            theme.pill("Set" if self.endpoint else "Unset",
-                       "good" if self.endpoint else "off")))
-        switch_row = Gtk.Box(spacing=10, css_classes=["pl-row"])
-        switch_row.append(Gtk.Label(label="Allow sending my content to a provider",
-                                    xalign=0, hexpand=True))
-        consent = Gtk.Switch(active=self.consent, valign=Gtk.Align.CENTER)
-        consent.connect("notify::active", self._consent)
-        switch_row.append(consent)
-        consent_body.append(switch_row)
-        consent_panel.append(consent_body)
-        self.body.append(consent_panel)
-        self._search()
-
-    def _consent(self, switch, _pspec):
-        self.consent = switch.get_active()
-        set_preference(self.database, "ai_consent", "1" if self.consent else "0")
-        self.toast("Consent saved" if self.consent else "External sharing disabled")
-
-    def _search(self):
-        query = self.query.get_text().strip().casefold()
-        while (child := self.results.get_first_child()) is not None:
-            self.results.remove(child)
-        if not query:
-            self.results.append(theme.label(
-                "Type a word to search your clipboard history and received files.", "pl-dim"))
-            return
-        hits = 0
-        for row in self.database.execute(
-            "SELECT content, created_at FROM clipboard_history WHERE lower(content) LIKE ? "
-            "ORDER BY created_at DESC LIMIT 8", (f"%{query}%",)
-        ):
-            self.results.append(list_row(row["content"][:90],
-                                         f"Clipboard · {hub.when(row['created_at'])}",
-                                         "edit-paste-symbolic", "good",
-                                         theme.pill("Clipboard", "good")))
-            hits += 1
-        for item in hub.received_files(limit=300):
-            if query in item["name"].casefold():
-                self.results.append(list_row(item["name"],
-                                             f"{hub.human_size(item['size'])} · {item['path']}",
-                                             "folder-symbolic", "warn",
-                                             theme.pill("File", "warn")))
-                hits += 1
-        if not hits:
-            self.results.append(theme.empty_state(
-                "system-search-symbolic", "No matches",
-                "Nothing in your clipboard history or received files matches that word."))

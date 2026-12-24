@@ -9,31 +9,27 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
+import {SHORTCUTS, chosen} from './shortcuts.js';
+
 // The PhoneLink top-bar menu: a quick panel for the connected phone.
 //
 //   top bar      phone icon + battery (dimmed while no phone is connected)
 //   phone card   name, battery, link quality; open the app / reconnect
 //   call         "Mom is calling" with Decline / Answer, then Hang up
-//   tiles        Find phone, Mirror, Send files, Calls, Open link,
-//                Clipboard, Mute alerts, Received
+//   tiles        the shortcuts chosen in Preferences (shortcuts.js)
 //   media        the phone's previous / play-pause / next
 //
 // Status and buttons talk to the receiver's control socket directly; file
 // pickers, link entry and settings changes go through action.py.
 
-const TILES = [
-    // [id, label, icon]
-    ['ring', 'Find phone', 'find-location-symbolic'],
-    ['mirror', 'Mirror', 'phone-symbolic'],
-    ['send-files', 'Send files', 'document-send-symbolic'],
-    ['calls', 'Calls', 'call-start-symbolic'],
-    ['open-link', 'Open link', 'web-browser-symbolic'],
-    ['clipboard', 'Clipboard', 'edit-paste-symbolic'],
-    ['mute', 'Mute alerts', 'notifications-disabled-symbolic'],
-    ['received', 'Received', 'folder-download-symbolic'],
-];
 // What still works without a connected phone.
-const OFFLINE_OK = new Set(['received', 'mute', 'calls']);
+const OFFLINE_OK = new Set(['received', 'mute', 'calls', 'remote-pc', 'alerts']);
+// Shortcuts that open a page of the PhoneLink window.
+const PAGES = {
+    'calls': 'calls', 'webcam': 'camera', 'phone-files': 'files', 'gallery': 'gallery',
+    'second-screen': 'extension', 'remote-pc': 'remote', 'alerts': 'notifications',
+};
+const HOTSPOT_S = 25;   // how long to wait for the phone to say how it went
 // What the menu keeps on the lock screen: nothing that opens a window (it can't
 // show over the lock screen) or sends this computer's files or clipboard.
 const LOCKED_OK = new Set(['ring', 'mute']);
@@ -45,6 +41,7 @@ export default class PhoneLinkExtension extends Extension {
         this._status = null;     // receiver status, or null when it isn't running
         this._calls = [];
         this._ringingUntil = 0;
+        this._hotspotWanted = null;     // {on, until} while the phone is switching it
 
         this._indicator = new PanelMenu.Button(0.0, 'PhoneLink', false);
         const panelBox = new St.BoxLayout({style_class: 'panel-status-menu-box pl-panel'});
@@ -57,6 +54,10 @@ export default class PhoneLinkExtension extends Extension {
         this._positionChangedId = this._settings.connect('changed::position', () => this._placeIndicator());
 
         this._buildMenu();
+        this._shortcutsChangedId = this._settings.connect('changed::shortcuts', () => {
+            this._fillGrid();
+            this._render();
+        });
         this._menuOpenId = this._indicator.menu.connect('open-state-changed', (_m, open) => {
             this._fastPoll(open);
             if (open)
@@ -92,6 +93,10 @@ export default class PhoneLinkExtension extends Extension {
             this._settings.disconnect(this._positionChangedId);
             this._positionChangedId = null;
         }
+        if (this._settings && this._shortcutsChangedId) {
+            this._settings.disconnect(this._shortcutsChangedId);
+            this._shortcutsChangedId = null;
+        }
         if (this._indicator && this._menuOpenId) {
             this._indicator.menu.disconnect(this._menuOpenId);
             this._menuOpenId = null;
@@ -99,6 +104,7 @@ export default class PhoneLinkExtension extends Extension {
         this._indicator?.destroy();
         this._indicator = null;
         this._tiles = null;
+        this._grid = null;
         this._settings = null;
     }
 
@@ -139,15 +145,8 @@ export default class PhoneLinkExtension extends Extension {
         // Tiles, four to a row
         const grid = this._section('pl-grid');
         grid.box.vertical = true;
-        this._tiles = {};
-        let row = null;
-        TILES.forEach(([id, label, icon], i) => {
-            if (i % 4 === 0) {
-                row = new St.BoxLayout({style_class: 'pl-grid-row', x_expand: true});
-                grid.box.add_child(row);
-            }
-            row.add_child(this._tile(id, label, icon));
-        });
+        this._grid = grid;
+        this._fillGrid();
         menu.addMenuItem(grid.item);
 
         // Phone media
@@ -165,11 +164,35 @@ export default class PhoneLinkExtension extends Extension {
         menu.addMenuItem(media.item);
 
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
+        const edit = new PopupMenu.PopupImageMenuItem('Edit shortcuts', 'document-edit-symbolic');
+        edit.add_style_class_name('pl-settings');
+        edit.connect('activate', () => this.openPreferences());
+        menu.addMenuItem(edit);
+        this._editItem = edit;
+
         const settings = new PopupMenu.PopupImageMenuItem('PhoneLink settings', 'emblem-system-symbolic');
         settings.add_style_class_name('pl-settings');
         settings.connect('activate', () => this._action('page:settings'));
         menu.addMenuItem(settings);
         this._settingsItem = settings;
+    }
+
+    _fillGrid() {
+        this._grid.box.destroy_all_children();
+        this._tiles = {};
+        const ids = chosen(this._settings.get_strv('shortcuts'));
+        let row = null;
+        ids.forEach((id, i) => {
+            if (i % 4 === 0) {
+                row = new St.BoxLayout({style_class: 'pl-grid-row', x_expand: true});
+                this._grid.box.add_child(row);
+            }
+            const [, label, icon] = SHORTCUTS.find(s => s[0] === id);
+            row.add_child(this._tile(id, label, icon));
+        });
+        // Empty places keep a short last row as wide as the others
+        for (let i = ids.length; i % 4; i++)
+            row.add_child(new St.Bin({style_class: 'pl-tile', x_expand: true}));
     }
 
     // A menu row that holds our own widgets rather than one text label.
@@ -203,6 +226,11 @@ export default class PhoneLinkExtension extends Extension {
     // -------------------------------------------------------------- actions --
     _onTile(id) {
         const close = () => this._indicator.menu.close();
+        if (PAGES[id]) {
+            close();
+            this._action(`page:${PAGES[id]}`);
+            return;
+        }
         switch (id) {
         case 'ring':
             if (this._ringing()) {
@@ -222,9 +250,21 @@ export default class PhoneLinkExtension extends Extension {
             close();
             this._action('send-files');
             break;
-        case 'calls':
+        case 'hotspot': {
+            const on = !this._hotspot();
+            this._hotspotWanted = {on, since: Date.now() / 1000, until: GLib.get_monotonic_time() / 1e6 + HOTSPOT_S};
+            this._request({cmd: 'hotspot', on}).then(r => {
+                if (this._failed(r)) {
+                    this._hotspotWanted = null;
+                    this._render();
+                }
+            });
+            this._render();
+            break;
+        }
+        case 'share-mouse':
             close();
-            this._action('page:calls');
+            this._request({cmd: 'collab_enter'}).then(r => this._failed(r));
             break;
         case 'open-link':
             close();
@@ -291,6 +331,12 @@ export default class PhoneLinkExtension extends Extension {
             return;
         this._status = status && status.ok ? status : null;
         this._calls = calls && calls.ok ? calls.calls ?? [] : [];
+        // Stopped on the phone, or rung from somewhere else: the tile follows.
+        const ringing = this._phone()?.ringing;
+        if (ringing === false)
+            this._ringingUntil = 0;
+        else if (ringing && !this._ringing())
+            this._ringingUntil = GLib.get_monotonic_time() / 1e6 + 5;
         this._render();
     }
 
@@ -314,6 +360,20 @@ export default class PhoneLinkExtension extends Extension {
 
     _ringing() {
         return GLib.get_monotonic_time() / 1e6 < this._ringingUntil;
+    }
+
+    _hotspot() {
+        return !!this._phone()?.status?.hotspot;
+    }
+
+    /** Still waiting for the phone to switch it. */
+    _hotspotBusy() {
+        const wanted = this._hotspotWanted;
+        // Couldn't: the phone's owner may still press the switch there, but don't keep the button waiting
+        const failed = wanted && Number(this._phone()?.status?.hotspot_failed_at ?? 0) >= wanted.since;
+        if (wanted && (failed || this._hotspot() === wanted.on || GLib.get_monotonic_time() / 1e6 > wanted.until))
+            this._hotspotWanted = null;
+        return !!this._hotspotWanted;
     }
 
     _muted() {
@@ -393,21 +453,31 @@ export default class PhoneLinkExtension extends Extension {
         const locked = this._locked();
         this._cardButton.visible = !locked;
         this._settingsItem.visible = !locked;
+        this._editItem.visible = !locked;
 
         // tiles
         for (const [id, button] of Object.entries(this._tiles)) {
             button.visible = !locked || LOCKED_OK.has(id);
-            const usable = !!phone || OFFLINE_OK.has(id);
+            const usable = (!!phone || OFFLINE_OK.has(id)) && !(id === 'hotspot' && this._hotspotBusy());
             button.reactive = usable;
             button.opacity = usable ? 255 : 110;
-            const active = (id === 'ring' && this._ringing()) || (id === 'mute' && this._muted());
+            const active = (id === 'ring' && this._ringing()) || (id === 'mute' && this._muted()) ||
+                (id === 'hotspot' && this._hotspot());
             if (active)
                 button.add_style_pseudo_class('checked');
             else
                 button.remove_style_pseudo_class('checked');
         }
-        this._tiles.ring.child.get_last_child().text = this._ringing() ? 'Stop ringing' : 'Find phone';
-        this._tiles.mute.child.get_last_child().text = this._muted() ? 'Muted 1 h' : 'Mute alerts';
+        const label = (id, text) => {
+            const tile = this._tiles[id];
+            if (tile)
+                tile.child.get_last_child().text = text;
+        };
+        label('ring', this._ringing() ? 'Stop ringing' : 'Find phone');
+        label('mute', this._muted() ? 'Muted 1 h' : 'Mute alerts');
+        label('hotspot', this._hotspotBusy() ? 'Switching…' : this._hotspot() ? 'Turn off hotspot' : 'Turn on hotspot');
+        const shown = Object.keys(this._tiles);
+        this._grid.item.visible = shown.some(id => !locked || LOCKED_OK.has(id));
         this._mediaItem.visible = !!phone;
     }
 

@@ -8,6 +8,7 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -34,8 +35,8 @@ final class RemoteControl {
     private final Context ctx;
     private final ExecutorService out = Executors.newSingleThreadExecutor();
     private final Object pending = new Object();
-    private float moveX, moveY, scrollX, scrollY;
-    private boolean moveQueued, scrollQueued, absQueued;
+    private float moveX, moveY, scrollX, scrollY, windowX, windowY;
+    private boolean moveQueued, scrollQueued, absQueued, windowQueued;
     private float absX, absY;
     /** Ctrl / Alt / Shift / Super held for the next key, from the key row. */
     final Set<String> sticky = new LinkedHashSet<>();
@@ -76,6 +77,53 @@ final class RemoteControl {
         JSONArray a = s == null ? null : s.optJSONArray("commands");
         if (a != null) for (int i = 0; i < a.length(); i++) list.add(a.optString(i));
         return list;
+    }
+
+    /** The touchpad gestures the computer has an action for; empty without Laptop Gestures there. */
+    Set<String> gestures() {
+        Set<String> ids = new HashSet<>();
+        JSONObject s = status;
+        JSONArray a = s == null ? null : s.optJSONArray("gestures");
+        if (a != null) for (int i = 0; i < a.length(); i++) ids.add(a.optString(i));
+        return ids;
+    }
+
+    // ----------------------------------------------------------- gestures --
+
+    /** A touchpad gesture (TouchGestures); the computer's settings say what it does. */
+    void gesture(String id, String detail) {
+        J j = input("gesture").put2("id", id);
+        if (detail != null) j.put2("detail", detail);
+        out.execute(() -> live(j));
+    }
+
+    /** Ctrl + wheel on the computer: positive zooms in. */
+    void zoom(int steps) {
+        out.execute(() -> live(input("zoom").put2("steps", Integer.valueOf(steps))));
+    }
+
+    /** Take hold of the window in front ("begin"), or let go ("end"). */
+    void window(String phase) {
+        out.execute(() -> live(input("window").put2("a", phase)));
+    }
+
+    void moveWindow(float dx, float dy) {
+        synchronized (pending) {
+            windowX += dx;
+            windowY += dy;
+            if (windowQueued) return;
+            windowQueued = true;
+        }
+        out.execute(() -> {
+            float x, y;
+            synchronized (pending) {
+                x = windowX;
+                y = windowY;
+                windowX = windowY = 0;
+                windowQueued = false;
+            }
+            if (x != 0 || y != 0) live(input("window").put2("a", "move").put2("dx", round(x)).put2("dy", round(y)));
+        });
     }
 
     // ------------------------------------------------------------ pointer --
@@ -176,6 +224,12 @@ final class RemoteControl {
     void toggleSticky(String mod) {
         synchronized (sticky) {
             if (!sticky.remove(mod)) sticky.add(mod);
+        }
+    }
+
+    void clearSticky() {
+        synchronized (sticky) {
+            sticky.clear();
         }
     }
 

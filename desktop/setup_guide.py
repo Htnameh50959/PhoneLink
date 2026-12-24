@@ -57,7 +57,8 @@ SECTIONS = [
       ("Install Wi-Fi Direct helper", "pc:wifi_direct"), ("Open received files", "pc:received")]),
     ("Control the computer from the phone", "input-mouse-symbolic", [
         "Phone app › Remote control.",
-        "Touchpad: one finger moves, tap clicks, two-finger tap right-clicks, two fingers scroll. "
+        "Touchpad: one finger moves, tap clicks, two-finger tap right-clicks, two fingers scroll, pinch zooms. "
+        "With Laptop Gestures on this computer, its edge, corner and 3–5 finger gestures work there too. "
         "Keyboard types on the computer.",
         "Screen: the computer's screen, live, with touch control (same Wi-Fi or Wi-Fi Direct).",
         "Media: play/pause, skip, volume, brightness. Slides: a presentation clicker.",

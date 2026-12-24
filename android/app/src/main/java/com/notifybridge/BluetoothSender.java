@@ -479,7 +479,7 @@ final class BluetoothSender {
                 "clipboard_image", "files", "ring", "media", "links", "screen",
                 "remote", "calls", "status", "auth", "ping", "mirror_quality", "rotate",
                 "phone_api", "camera", "extension", "collab", "p2p_host", "terminal", "pc_files", "phone_api_tunnel",
-                "remote_access"}) {
+                "remote_access", "hotspot"}) {
             capabilities.put(capability);
         }
         hello.put("capabilities", capabilities);

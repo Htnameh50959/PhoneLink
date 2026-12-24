@@ -215,7 +215,8 @@ final class FastLink {
     private static final String OFF_NETWORK = "Not on the same Wi-Fi as the computer. "
             + "Turn on your hotspot, connect the computer to it, then try again.";
     private Ringtone ringing;
-    private Runnable stopRing;
+    private volatile Runnable stopRing;
+    private static final int RING_MS = 20_000;     // ringing.py RING_S
     private volatile boolean statusReporterRunning;
 
     private volatile long batchStartedAt, lastUi;
@@ -1002,6 +1003,9 @@ final class FastLink {
             case "mirror_keyframe":
                 MirrorService.requestSyncFrame();
                 break;
+            case "hotspot":
+                main.post(() -> Hotspot.set(ctx, msg.optBoolean("on")));
+                break;
             case "rotate":
                 main.post(this::rotate);
                 break;
@@ -1049,9 +1053,10 @@ final class FastLink {
                 break;
             case "ring":
                 if (Prefs.phoneRing(ctx)) main.post(this::ringPhone);
+                else ringState(false, "“Ring phone remotely” is turned off on the phone");
                 break;
             case "ring_stop":
-                if (Prefs.phoneRing(ctx)) main.post(this::stopRinging);
+                main.post(this::stopRinging);
                 break;
         }
     }
@@ -1791,6 +1796,8 @@ final class FastLink {
                     || status == BatteryManager.BATTERY_STATUS_FULL;
             j.put("charging", charging);
         }
+        Boolean hotspot = Hotspot.isOn(ctx);
+        if (hotspot != null) j.put("hotspot", hotspot.booleanValue());
         try {
             TelephonyManager tm = (TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
             if (tm != null && Build.VERSION.SDK_INT >= 28) {
@@ -1802,7 +1809,7 @@ final class FastLink {
     }
 
     private void ringPhone() {
-        stopRinging();
+        silence();
         try {
             Uri alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
             if (alarm == null) alarm = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
@@ -1834,10 +1841,29 @@ final class FastLink {
             android.util.Log.w("PhoneLink", "Couldn't vibrate phone while ringing", e);
         }
         stopRing = this::stopRinging;
-        main.postDelayed(stopRing, 20_000);
+        main.postDelayed(stopRing, RING_MS);
+        ringState(true, null);
+        RingActivity.show(ctx);
     }
 
-    private void stopRinging() {
+    boolean isRinging() { return stopRing != null; }
+
+    /** Stopped on the phone, from the computer, or by itself: both popups close. Main thread. */
+    void stopRinging() {
+        silence();
+        RingActivity.hide(ctx);
+        ringState(false, null);
+    }
+
+    private void ringState(boolean on, String error) {
+        try {
+            JSONObject j = new JSONObject().put("type", "ring_state").put("on", on);
+            if (error != null) j.put("error", error);
+            BluetoothSender.get(ctx).sendNow(j);
+        } catch (JSONException ignored) { }
+    }
+
+    private void silence() {
         if (stopRing != null) {
             main.removeCallbacks(stopRing);
             stopRing = null;

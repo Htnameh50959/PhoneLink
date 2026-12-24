@@ -28,7 +28,8 @@ import org.json.JSONObject;
  * positions from 0 to 1 across the screen.
  *
  * Android only lets an Accessibility service do this, so it has to be turned
- * on once in Settings › Accessibility › PhoneLink.
+ * on once in Settings › Accessibility › PhoneLink. Hotspot uses it too, to press
+ * the hotspot switch when the computer asks.
  */
 public final class PhoneControlService extends AccessibilityService {
 
@@ -95,6 +96,9 @@ public final class PhoneControlService extends AccessibilityService {
         }
         cursor = null;
     }
+
+    /** The service while it runs, else null. */
+    static PhoneControlService running() { return instance; }
 
     /** Turned on in Accessibility settings (and running). */
     static boolean enabled() { return instance != null; }

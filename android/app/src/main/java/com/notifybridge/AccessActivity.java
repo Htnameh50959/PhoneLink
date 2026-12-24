@@ -91,11 +91,11 @@ public final class AccessActivity extends Activity {
         row(R.drawable.ic_camera, Ui.Hue.PURPLE, "Camera", "Use the phone as the computer's webcam",
                 granted(this, Manifest.permission.CAMERA),
                 () -> request(new String[]{Manifest.permission.CAMERA}));
-        row(R.drawable.ic_rotate, Ui.Hue.CYAN, "Rotate screen", "Let the mirror window turn the phone screen (Modify system settings)",
+        row(R.drawable.ic_rotate, Ui.Hue.CYAN, "Rotate screen and hotspot", "Turn the screen from the mirror window, and the hotspot on or off (Modify system settings)",
                 Build.VERSION.SDK_INT < 23 || Settings.System.canWrite(this),
                 () -> startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
                         Uri.parse("package:" + getPackageName()))));
-        row(R.drawable.ic_mouse, Ui.Hue.INDIGO, "Control from computer", "Clicks and typing from the computer, second screen and shared mouse",
+        row(R.drawable.ic_mouse, Ui.Hue.INDIGO, "Control from computer", "Clicks and typing from the computer, second screen, shared mouse and the hotspot switch",
                 PhoneControlService.available(this),
                 () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         list.addView(Ui.footer(this, "Each button opens Android's own permission screen. "
@@ -191,6 +191,7 @@ public final class AccessActivity extends Activity {
             case "calendar": label = "your calendar"; break;
             case "camera": label = "the camera"; break;
             case "rotate": label = "screen rotation"; break;
+            case "hotspot": label = "the hotspot (Modify system settings)"; break;
             default: label = "more of this phone";
         }
         PendingIntent open = PendingIntent.getActivity(c, 3,

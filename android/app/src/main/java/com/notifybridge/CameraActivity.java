@@ -7,23 +7,31 @@ import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.widget.Toast;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** Starts the webcam from a screen the user is on (Android only allows camera use then). */
 public final class CameraActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
-        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
-            return;
+        List<String> missing = new ArrayList<>();
+        for (String p : new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}) {
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) missing.add(p);
         }
-        begin();
+        if (missing.isEmpty()) {
+            begin();
+        } else {
+            requestPermissions(missing.toArray(new String[0]), 1);
+        }
     }
 
+    /** The microphone is optional: without it the computer gets the picture only. */
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) {
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             begin();
         } else {
             Toast.makeText(this, "The computer can't use the camera without permission", Toast.LENGTH_LONG).show();

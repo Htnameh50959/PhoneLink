@@ -38,8 +38,10 @@ import threading
 import time
 from filetransfer import API, TransferNode, local_ips, PORT
 from calls import Calls
+from ringing import Ringing
 from notification_policy import load_settings, set_lock_on_disconnect
 from phone_group import PhoneGroup
+from phone_hotspot import PhoneHotspot, bluetooth_name
 from remote import Remote
 from terminal import Terminals
 from pc_files import PcFiles
@@ -183,6 +185,9 @@ class Bridge:
         self.p2p_lock = threading.Lock()
         self.hosted = None         # {"event", "info"}: waiting for the phone's group
         self.phone_group = PhoneGroup(log)
+        self.hotspot = PhoneHotspot(log, self._notify, busy=lambda: self.p2p_up or self.p2p_lock.locked(),
+                                    changed=self._hotspot_seen)
+        self.hotspot_failed = {}           # phone id: when it last said it couldn't switch the hotspot
         self.last_activity = time.time()
         self.sending = 0
         self.cancel_requested = threading.Event()
@@ -201,6 +206,7 @@ class Bridge:
         self.node.routes[("POST", API + "/mirror")] = self.remote.serve_mirror
         self.node.routes[("POST", API + "/camera")] = self.remote.serve_camera
         self.calls = Calls(log=log, send=self._bt_send, remote=self.remote)
+        self.ringing = Ringing(log=log, stop=self.stop_phone_ringing)
         self.terminals = Terminals(log=log, send=self._bt_send, policy=self.remote.policy)
         self.tunnel = api_tunnel.Tunnel(send=self._bt_send)   # PhoneApi over Bluetooth
         self.pc_files = PcFiles(log=log, send=self._bt_send, policy=self.remote.policy,
@@ -278,9 +284,15 @@ class Bridge:
         changes this computer's address. Tell the phones the new one, or the screen
         and files look for us at the old address and fall back to Wi-Fi Direct."""
         last = sorted(local_ips())
+        looked = None
         while True:
             time.sleep(3)
             now = sorted(local_ips())
+            with self.lock:
+                phones = dict(self.phone_devices)
+            if phones and now == last and looked != (now, set(phones)):   # settled: is this a phone's hotspot?
+                looked = (now, set(phones))
+                self._learn_hotspot(phones)
             if now == last:
                 continue
             last = now
@@ -290,6 +302,16 @@ class Bridge:
                 self.log(f"Network changed ({', '.join(now) or 'no address'}): telling the phone")
             for link in links:
                 self._send_hello(link, now)
+
+    def _learn_hotspot(self, phones):
+        def answers(device, gateway):
+            peer = device.get("fingerprint") and self.node.find(
+                device["fingerprint"], [f"{gateway}:{device.get('port') or PORT}"])
+            return bool(peer) and peer.ip == gateway
+        try:
+            self.hotspot.learn(phones, answers)
+        except (OSError, subprocess.SubprocessError) as error:
+            self.log(f"Looking for the phone's hotspot: {error}")
 
     def bt_detached(self, link):
         with self.lock:
@@ -516,13 +538,26 @@ class Bridge:
             self.log(f"Phone couldn't join Wi-Fi Direct: {msg.get('error')}")
         elif t == "phone_status":
             with self.lock:
+                hotspot = msg.get("hotspot")
+                if hotspot is None and not msg.get("disabled"):   # the phone doesn't say: what we last heard
+                    hotspot = self.phone_status.get(phone_id or phone, {}).get("hotspot")
                 self.phone_status[phone_id or phone] = {
                     "phone": phone,
                     "battery": msg.get("battery"),
                     "charging": bool(msg.get("charging")),
                     "signal": msg.get("signal"),
+                    "hotspot": hotspot,
                     "at": time.time(),
                 }
+            if msg.get("hotspot"):
+                self.hotspot.is_on(phone_id or phone)
+        elif t == "ring_state":
+            if not msg.get("on"):
+                self.ringing.ended(phone_id or phone)
+                if msg.get("error"):
+                    self._notify("The phone didn't ring", str(msg["error"])[:300])
+        elif t == "hotspot_result":
+            self._hotspot_result(msg, phone_id or phone)
 
     # ------------------------------------------------------- public actions --
     def send_files(self, paths, phone=None):
@@ -863,7 +898,9 @@ class Bridge:
                 "mirror": mirrors.get(device["id"]),
                 "camera": cameras.get(device["id"]),
                 "id": device["id"], "name": device["alias"],
-                "status": self.phone_status.get(device["id"], {}),
+                "status": {**self.phone_status.get(device["id"], {}),
+                           "hotspot_failed_at": self.hotspot_failed.get(device["id"])},
+                "ringing": self.ringing.active(device["id"]),
                 "address": device.get("address") or getattr(link, "address", None),
                 "session": {"mode": getattr(link, "auth_mode", "address"),
                             "address": device.get("address") or getattr(link, "address", None),
@@ -881,12 +918,53 @@ class Bridge:
                 "mdns": self.discovery_status}
 
     def ring_phone(self, phone=None):
-        if not self._bt_send({"type": "ring"}, phone):
+        device = self._device(phone)
+        if not device or not self._bt_send({"type": "ring"}, device["id"]):
             raise RuntimeError("Phone is not connected")
+        self.ringing.started(device["id"], device.get("alias") or "Your phone")
+
+    def set_hotspot(self, on=None, phone=None):
+        """Ask the phone to turn its mobile hotspot on or off (None: the other way round)."""
+        device = self._device(phone)
+        if not device:
+            raise RuntimeError("Phone is not connected")
+        if "hotspot" not in ((device.get("hello") or {}).get("capabilities") or []):
+            raise RuntimeError("Update the PhoneLink app on the phone to use this")
+        if on is None:
+            on = not self.phone_status.get(device["id"], {}).get("hotspot")
+        address = getattr(device.get("link"), "address", None)
+        watch = self.hotspot.expect if on else self.hotspot.expect_off
+        watch(device["id"], lambda: bluetooth_name(address))
+        if not self._bt_send({"type": "hotspot", "on": bool(on)}, device["id"]):
+            self.hotspot.cancel()
+            raise RuntimeError("Phone is not connected")
+        return bool(on)
+
+    def _hotspot_seen(self, phone, on):
+        """The phone reports its hotspot once a minute; this computer's own Wi-Fi knows sooner."""
+        with self.lock:
+            if phone in self.phone_devices:
+                self.phone_status.setdefault(phone, {})["hotspot"] = on
+
+    def _hotspot_result(self, msg, phone):
+        with self.lock:
+            if "on" in msg:
+                self.phone_status.setdefault(phone, {})["hotspot"] = bool(msg["on"])
+        if not msg.get("ok"):
+            error = str(msg.get("error") or "The phone couldn't switch its hotspot")[:300]
+            self.hotspot_failed[phone] = time.time()
+            self.log(f"Hotspot: {error}")
+            self._notify("Phone hotspot", error)
+            return
+        self.log(f"Phone hotspot is {'on' if msg.get('on') else 'off'}")
+        if msg.get("on"):
+            self.hotspot.is_on(phone)
 
     def stop_phone_ringing(self, phone=None):
-        if not self._bt_send({"type": "ring_stop"}, phone):
+        device = self._device(phone)
+        if not device or not self._bt_send({"type": "ring_stop"}, device["id"]):
             raise RuntimeError("Phone is not connected")
+        self.ringing.ended(device["id"])
 
     def _set_paused(self, paused, tell_phone=True):
         """Pause/resume the transfer between phone and computer, on both sides."""
@@ -1309,6 +1387,8 @@ class Bridge:
                     elif cmd == "ring":
                         self.ring_phone(req.get("phone"))
                         resp = {"ok": True}
+                    elif cmd == "hotspot":
+                        resp = {"ok": True, "on": self.set_hotspot(req.get("on"), req.get("phone"))}
                     elif cmd == "stop_ring":
                         self.stop_phone_ringing(req.get("phone"))
                         resp = {"ok": True}

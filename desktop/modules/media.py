@@ -1,12 +1,13 @@
 """Gallery, Camera and Media: real local media plus honest capability states."""
 
 import os
+import threading
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 import hub  # noqa: E402
 import theme  # noqa: E402
@@ -211,8 +212,8 @@ class CameraPage(Page):
     def __init__(self, window):
         super().__init__(
             window,
-            "Camera",
-            "Use the phone's camera as this computer's webcam, in any app.",
+            "Camera & Mic",
+            "Use the phone's camera and microphone in Zoom, Meet and any other app.",
         )
         import webcam
         from notification_policy import load_settings
@@ -239,6 +240,10 @@ class CameraPage(Page):
                                         on_click=lambda _b: self._stop())
         buttons.append(self.start_button)
         buttons.append(self.stop_button)
+        self.mic_on = bool(self.settings.get("mic", True))
+        self.mic_button = theme.button("Mic", css="flat", on_click=lambda _b: self._toggle_mic())
+        buttons.append(self.mic_button)
+        self._show_mic()
         for widget in (self.state_icon, self.state_title, self.state_detail, buttons):
             self.stage.append(widget)
         stage.append(self.stage)
@@ -274,6 +279,32 @@ class CameraPage(Page):
         self.body.append(columns)
         self._render_device()
         self.on_tick(hub.status())
+
+    def _show_mic(self):
+        self.mic_button.set_child(Adw.ButtonContent(
+            icon_name="audio-input-microphone-symbolic" if self.mic_on else "microphone-disabled-symbolic",
+            label="Mic on" if self.mic_on else "Mic off"))
+        self.mic_button.set_tooltip_text("Turn the phone's microphone off" if self.mic_on
+                                         else "Turn the phone's microphone on")
+
+    def _toggle_mic(self):
+        """Kept in the settings; a running preview window follows them (phone_camera.py)."""
+        from notification_policy import load_settings, save_settings
+        settings = load_settings()
+        settings["camera"] = {**(settings.get("camera") or {}), "mic": not self.mic_on}
+        try:
+            save_settings(settings)
+        except OSError as error:
+            self.toast(f"Couldn't save that: {error}")
+            return
+        self.mic_on = not self.mic_on
+        self._show_mic()
+
+    def on_show(self):
+        super().on_show()
+        from notification_policy import load_settings
+        self.mic_on = bool((load_settings().get("camera") or {}).get("mic", True))
+        self._show_mic()
 
     def _config(self):
         _label, width, height = self.SIZES[self.size_row.get_selected()]
@@ -311,26 +342,29 @@ class CameraPage(Page):
             self.device_rows.append(list_row(name, f"{path} · apps pick “{name}” as their camera; "
                                              "PipeWire lists it too", "camera-web-symbolic", "good"))
             return
-        available = self.webcam.module_available()
         self.device_rows.append(theme.alert(
-            "No virtual camera yet, so only the preview window gets the picture. Run this once "
-            "to create “PhoneLink Camera” (needs sudo; kept after reboots):", "warn"))
-        command = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                               "install-webcam.sh")
-        code = Gtk.Label(label=command, selectable=True, wrap=True, xalign=0,
-                         css_classes=["pl-code"])
-        self.device_rows.append(code)
-        row = Gtk.Box(spacing=8)
-        row.append(theme.button("Copy command", "edit-copy-symbolic", css="flat",
-                                on_click=lambda _b: self.toast(
-                                    "Command copied" if hub.clip_write(command)[0]
-                                    else "Copy it from the box above")))
-        row.append(theme.button("Check again", "view-refresh-symbolic", css="flat",
-                                on_click=lambda _b: self._render_device()))
-        self.device_rows.append(row)
-        if not available:
-            self.device_rows.append(theme.label("The script also installs v4l2loopback-dkms.",
-                                                "pl-dim", wrap=True))
+            "Only the preview window gets the picture for now. Turn on the virtual camera to pick "
+            f"“{self.webcam.LABEL}” in Zoom, Meet and other apps. You do this once.", "warn"))
+        self.setup_button = theme.button("Turn on", "camera-web-symbolic", css="suggested-action",
+                                         on_click=lambda _b: self._set_up_device())
+        self.setup_button.set_halign(Gtk.Align.START)
+        self.device_rows.append(self.setup_button)
+        self.device_rows.append(theme.label(
+            "Asks for this computer's password." + ("" if self.webcam.module_available()
+                                                    else " Also installs v4l2loopback."),
+            "pl-dim", wrap=True))
+
+    def _set_up_device(self):
+        self.setup_button.set_sensitive(False)
+
+        def finish(error):
+            self._render_device()
+            live = any((p.get("camera") or {}).get("running") for p in hub.phones(hub.status()))
+            self.toast(error or ("Virtual camera is on. Stop the webcam and start it again to use it"
+                                 if live else "Virtual camera is on. Now start the webcam"))
+            return False
+
+        threading.Thread(target=lambda: GLib.idle_add(finish, self.webcam.set_up()), daemon=True).start()
 
     def on_tick(self, data):
         phones = hub.phones(data)
