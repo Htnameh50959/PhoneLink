@@ -74,6 +74,8 @@ public sealed class Settings
     {
         Settings s;
         try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); } catch (Exception e) when (e is IOException or JsonException) { s = new(); }
+        // Empty in a damaged file: the usual folders, or every page that reads them fails.
+        var usual = new Settings(); if (string.IsNullOrWhiteSpace(s.Folder)) s.Folder = usual.Folder; if (string.IsNullOrWhiteSpace(s.BackupFolder)) s.BackupFolder = usual.BackupFolder;
         if (s.Fingerprint.Length != 64) { s.Fingerprint = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)); s.Save(); }
         return s;
     }
