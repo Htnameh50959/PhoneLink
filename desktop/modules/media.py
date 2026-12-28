@@ -220,6 +220,7 @@ class CameraPage(Page):
         self.webcam = webcam
         self.settings = {"facing": "back", "width": 1280, "height": 720, "fps": 30,
                          **(load_settings().get("camera") or {})}
+        self.mode = webcam.mode(self.settings)
         self._signature = None
         columns = Gtk.Box(spacing=16, vexpand=True)
 
@@ -234,7 +235,7 @@ class CameraPage(Page):
         self.state_detail = Gtk.Label(label="", wrap=True, justify=Gtk.Justification.CENTER,
                                       max_width_chars=60, css_classes=["pl-dim"])
         buttons = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
-        self.start_button = theme.button("Start webcam", "camera-web-symbolic",
+        self.start_button = theme.button("Start", "camera-web-symbolic",
                                          css="suggested-action", on_click=lambda _b: self._start())
         self.stop_button = theme.button("Stop", "media-playback-stop-symbolic", css="flat",
                                         on_click=lambda _b: self._stop())
@@ -251,8 +252,10 @@ class CameraPage(Page):
 
         side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, width_request=330)
         options = theme.panel()
-        options.append(theme.panel_header("Camera"))
+        options.append(theme.panel_header("Camera and microphone"))
         form = Adw.PreferencesGroup(margin_start=12, margin_end=12, margin_bottom=12)
+        self.mode_row = Adw.ComboRow(title="Use", model=Gtk.StringList.new([label for _m, label in webcam.MODES]))
+        self.mode_row.set_selected(webcam.mode_index(self.mode))
         self.facing_row = Adw.ComboRow(title="Camera", model=Gtk.StringList.new(["Back", "Front"]))
         self.facing_row.set_selected(1 if self.settings.get("facing") == "front" else 0)
         self.size_row = Adw.ComboRow(title="Resolution",
@@ -263,11 +266,12 @@ class CameraPage(Page):
                                      model=Gtk.StringList.new([f"{r} fps" for r in self.RATES]))
         rate = int(self.settings.get("fps", 30))
         self.rate_row.set_selected(self.RATES.index(rate) if rate in self.RATES else 2)
-        for row in (self.facing_row, self.size_row, self.rate_row):
+        for row in (self.mode_row, self.facing_row, self.size_row, self.rate_row):
             row.connect("notify::selected", self._changed)
             form.add(row)
         options.append(form)
         side.append(options)
+        self._show_mode()
 
         device = theme.panel()
         device.append(theme.panel_header("Virtual camera"))
@@ -279,6 +283,16 @@ class CameraPage(Page):
         self.body.append(columns)
         self._render_device()
         self.on_tick(hub.status())
+
+    def _show_mode(self):
+        """Only the controls that belong to what is used."""
+        picture = self.webcam.uses_camera(self.mode)
+        for row in (self.facing_row, self.size_row, self.rate_row):
+            row.set_sensitive(picture)
+        self.mic_button.set_visible(self.webcam.uses_mic(self.mode))
+        self.start_button.set_child(Adw.ButtonContent(
+            icon_name="camera-web-symbolic" if picture else "audio-input-microphone-symbolic",
+            label="Start webcam" if picture else "Start microphone"))
 
     def _show_mic(self):
         self.mic_button.set_child(Adw.ButtonContent(
@@ -303,18 +317,28 @@ class CameraPage(Page):
     def on_show(self):
         super().on_show()
         from notification_policy import load_settings
-        self.mic_on = bool((load_settings().get("camera") or {}).get("mic", True))
+        saved = load_settings().get("camera") or {}
+        self.mic_on = bool(saved.get("mic", True))
         self._show_mic()
+        self.mode = self.webcam.mode(saved)     # also changed in the preview window
+        self.mode_row.set_selected(self.webcam.mode_index(self.mode))
+        self._show_mode()
 
     def _config(self):
         _label, width, height = self.SIZES[self.size_row.get_selected()]
-        return {"facing": "front" if self.facing_row.get_selected() == 1 else "back",
+        return {"mode": self.webcam.MODES[self.mode_row.get_selected()][0],
+                "facing": "front" if self.facing_row.get_selected() == 1 else "back",
                 "width": width, "height": height, "fps": self.RATES[self.rate_row.get_selected()]}
 
     def _changed(self, *_args):
         from notification_policy import load_settings, save_settings
         config = self._config()
+        self.mode = config["mode"]
+        self._show_mode()
+        self._signature = None      # the text follows the choice
         settings = load_settings()
+        if config.items() <= (settings.get("camera") or {}).items():
+            return      # the page only caught up with the preview window
         settings["camera"] = {**(settings.get("camera") or {}), **config}
         try:
             save_settings(settings)
@@ -326,12 +350,14 @@ class CameraPage(Page):
 
     def _start(self):
         self.command({"cmd": "camera_start", "phone": self.phone(), **self._config()},
-                     "Confirm on the phone to start its camera")
+                     "Confirm on the phone to start its "
+                     + ("camera" if self.webcam.uses_camera(self.mode) else "microphone"))
 
     def _stop(self):
         live = [p for p in hub.phones(hub.status()) if (p.get("camera") or {}).get("running")]
         for phone in live or [{"id": self.phone()}]:
-            self.command({"cmd": "camera_stop", "phone": phone["id"]}, "Camera stopped")
+            self.command({"cmd": "camera_stop", "phone": phone["id"]},
+                         "Camera stopped" if self.webcam.uses_camera(self.mode) else "Microphone stopped")
 
     def _render_device(self):
         while (child := self.device_rows.get_first_child()) is not None:
@@ -377,8 +403,14 @@ class CameraPage(Page):
         self.stop_button.set_visible(live is not None)
         if live:
             cam = live["camera"]
+            mode = self.webcam.mode(cam)
+            if mode == "mic":
+                self.state_title.set_label(f"Microphone on · {live['name']}")
+                self.state_detail.set_label("The phone's camera is off. Pick “PhoneLink Microphone” as the "
+                                            "microphone in the other app.")
+                return
             self.state_title.set_label(f"Webcam on · {live['name']}")
-            parts = []
+            parts = ["no microphone"] if mode == "camera" else []
             if cam.get("width"):
                 parts.append(f"{cam['width']}×{cam['height']}")
             if cam.get("fps") is not None:
@@ -390,6 +422,12 @@ class CameraPage(Page):
             parts.append(f"to {cam.get('device')}" if cam.get("device") else "preview only")
             self.state_detail.set_label(" · ".join(parts))
         elif phones:
+            if self.mode == "mic":
+                self.state_title.set_label("Microphone off")
+                self.state_detail.set_label(
+                    "Starting asks once on the phone. Other apps get “PhoneLink Microphone”; "
+                    "the phone's camera stays off.")
+                return
             self.state_title.set_label("Camera off")
             self.state_detail.set_label(
                 "Starting asks once on the phone. The picture goes to the virtual camera and "

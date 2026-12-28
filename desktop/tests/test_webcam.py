@@ -51,3 +51,11 @@ def test_setup_says_when_it_was_cancelled(monkeypatch):
         returncode, stdout, stderr = 126, "", ""
     monkeypatch.setattr(webcam.subprocess, "run", lambda *_a, **_k: Result())
     assert webcam.set_up() == "Virtual camera: cancelled"
+
+
+def test_camera_or_microphone_only():
+    assert webcam.mode({}) == webcam.mode(None) == webcam.mode({"mode": "nonsense"}) == "both"
+    assert [(webcam.uses_camera(m), webcam.uses_mic(m)) for m, _label in webcam.MODES] == [
+        (True, True), (True, False), (False, True)]
+    assert webcam.MODES[webcam.mode_index("mic")][0] == "mic"
+    assert "mode" in webcam.CONFIG_KEYS         # or the phone would never hear of it

@@ -199,7 +199,7 @@ Open **PhoneLink → Remote control**. Like KDE Connect and Chrome Remote Deskto
 
 **Laptop touchpad gestures.** When the Laptop Gestures GNOME extension is running, the phone's touchpad has the same edge slides, edge swipes and holds, corner taps, and three- to five-finger gestures, and they do whatever you set in that extension's settings. Thin lines on the touchpad mark the edges. For the corner gestures with Ctrl, Shift or Alt, tap that key in the key row first. Holding the **Left** button is the long press of the laptop's touchpad button. Two-finger rotate isn't available: GNOME's remote input has no such event. While the PC is locked, or without the extension, the touchpad works the plain way.
 
-**Phone as webcam and microphone in Zoom, Meet and other apps.** On the PC, open **PhoneLink → Camera & Mic** and press **Turn on** under *Virtual camera* once (it asks for your password; kept after restarts). Then start the webcam and pick **PhoneLink Camera** as the camera in the other app. For the sound, pick **PhoneLink Microphone** as the microphone (no setup on the PC; the phone asks once for its microphone permission, and **Mic on / Mic off** on the same page or in the preview window mutes it). Start the webcam first: apps list the camera and microphone only while it's running. The preview window can be minimised, but closing it stops the camera.
+**Phone as webcam and microphone in Zoom, Meet and other apps.** On the PC, open **PhoneLink → Camera & Mic** and press **Turn on** under *Virtual camera* once (it asks for your password; kept after restarts). Then start the webcam and pick **PhoneLink Camera** as the camera in the other app. For the sound, pick **PhoneLink Microphone** as the microphone (no setup on the PC; the phone asks once for its microphone permission, and **Mic on / Mic off** on the same page or in the preview window mutes it). To use only one of them, choose **Camera only** or **Microphone only** under *Use*, on the same page or in the preview window's settings: the phone then leaves the other one off, and you can change it while it's running. Start the webcam first: apps list the camera and microphone only while it's running. The preview window can be minimised, but closing it stops the camera.
 
 **Your own commands** live in `~/.config/phone-notify/commands.json` (made with two examples the first time):
 
@@ -210,7 +210,7 @@ Open **PhoneLink → Remote control**. Like KDE Connect and Chrome Remote Deskto
 ]
 ```
 
-Only commands written in that file can run. While the phone is in control, GNOME shows its screen-sharing indicator in the top bar; it closes three minutes after the last touch. Control uses GNOME's own remote-desktop interface (Mutter), so it needs GNOME on Wayland or X11. The screen view shows the main monitor.
+Only commands written in that file can run. While the phone is in control, GNOME shows its screen-sharing indicator in the top bar; it closes when you leave Remote PC on the phone, or three minutes after the last touch if the phone went out of range. Control uses GNOME's own remote-desktop interface (Mutter), so it needs GNOME on Wayland or X11. The screen view shows the main monitor.
 
 ## How it works
 

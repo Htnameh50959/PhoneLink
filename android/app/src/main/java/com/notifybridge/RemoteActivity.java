@@ -205,6 +205,12 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        if (rc != null && !isChangingConfigurations()) rc.leave();
+    }
+
+    @Override
     public void onSensorChanged(SensorEvent event) {
         if (!motionPointerEnabled || tab != SLIDES || event.sensor.getType() != Sensor.TYPE_GYROSCOPE) return;
         if (lastGyroscopeTimestamp == 0) {

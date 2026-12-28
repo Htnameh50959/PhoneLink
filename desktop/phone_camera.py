@@ -11,10 +11,11 @@ format ([4-byte length][1-byte kind][payload]; kinds 0 info, 1 parameter sets,
     any app opens directly or through PipeWire, and
   * the preview in this window.
 
-The sound goes to "PhoneLink Microphone" (phone_mic.py).
+The sound goes to "PhoneLink Microphone" (phone_mic.py). "mode" in the camera settings
+uses only one of the two; the phone then leaves the other off.
 
 Controls go out on stdout, one JSON object per line, and the receiver passes
-them to the phone: {"e": "camera_config", facing, width, height, fps}. Every two
+them to the phone: {"e": "camera_config", mode, facing, width, height, fps}. Every two
 seconds the window also writes {"e": "stats", …} (measured fps, bitrate, size,
 latency, output device). Closing the window stops the camera on the phone.
 """
@@ -59,7 +60,7 @@ def send(obj):
 class Pipeline:
     """H.264 → decoder → rotate/mirror → (v4l2loopback, preview)."""
 
-    def __init__(self, device, size, rotate, mirror, on_frame, on_error=None):
+    def __init__(self, device, size, rotate, mirror, on_frame, on_error=None, start=True):
         self.on_error = on_error
         self.device = device
         self.out_size = size        # of the virtual camera; stays the same while it runs
@@ -71,7 +72,8 @@ class Pipeline:
         self.frames = 0
         self.decoder = ""
         self.error = ""
-        self.build(rotate, mirror)
+        if start:       # microphone only: no picture, and no virtual camera in other apps
+            self.build(rotate, mirror)
 
     def build(self, rotate, mirror):
         with self.lock:
@@ -138,7 +140,7 @@ class Pipeline:
         with self.lock:
             if self.pipe is not None:
                 self.pipe.set_state(Gst.State.NULL)
-                self.pipe = None
+                self.pipe = self.src = None
 
 
 class Window(Adw.ApplicationWindow):
@@ -156,15 +158,16 @@ class Window(Adw.ApplicationWindow):
         settings = load_settings().get("camera") or {}
         self.settings = {"facing": "back", "width": 1280, "height": 720, "fps": 30,
                          "rotate": 0, "mirror": False, "mic": True, **settings}
+        self.settings["mode"] = webcam.mode(self.settings)
 
         self.toasts = Adw.ToastOverlay()
         view = Adw.ToolbarView()
         header = Adw.HeaderBar(css_classes=["pl-toolbar-header"])
         self.title = Adw.WindowTitle(title=f"{name} · Camera & Mic", subtitle="Waiting for the camera…")
         header.set_title_widget(self.title)
-        switch = Gtk.Button(icon_name="camera-switch-symbolic", tooltip_text="Switch camera")
-        switch.connect("clicked", lambda _b: self._switch())
-        header.pack_start(switch)
+        self.switch = Gtk.Button(icon_name="camera-switch-symbolic", tooltip_text="Switch camera")
+        self.switch.connect("clicked", lambda _b: self._switch())
+        header.pack_start(self.switch)
         self.mic_button = theme.button("Mic", css="flat", on_click=lambda _b: self._toggle_mic())
         header.pack_start(self.mic_button)
         self.show_mic()
@@ -212,7 +215,12 @@ class Window(Adw.ApplicationWindow):
             self.toast("The phone sends no sound: allow the microphone for PhoneLink in the phone's settings")
 
     def _settings_changed(self):
-        on = (load_settings().get("camera") or {}).get("mic", True)
+        saved = load_settings().get("camera") or {}
+        mode = webcam.mode(saved)
+        if mode != self.settings["mode"]:       # chosen on the Camera & Mic page, which told the phone
+            self.settings["mode"] = mode
+            self.app.apply_mode()
+        on = saved.get("mic", True)
         if on != self.settings["mic"]:
             self.settings["mic"] = on
             self.show_mic()
@@ -222,6 +230,8 @@ class Window(Adw.ApplicationWindow):
         popover = Gtk.Popover()
         grid = Gtk.Grid(column_spacing=10, row_spacing=8, margin_top=10, margin_bottom=10,
                         margin_start=10, margin_end=10)
+        self.mode_choice = Gtk.DropDown.new_from_strings([label for _mode, label in webcam.MODES])
+        self.mode_choice.set_selected(webcam.mode_index(self.settings["mode"]))
         self.size_choice = Gtk.DropDown.new_from_strings([label for label, _w, _h in SIZES])
         self.size_choice.set_selected(next((i for i, (_l, w, _h) in enumerate(SIZES)
                                             if w == int(self.settings["width"])), 1))
@@ -231,7 +241,8 @@ class Window(Adw.ApplicationWindow):
         self.rotate_choice = Gtk.DropDown.new_from_strings(["0°", "90°", "180°", "270°"])
         self.rotate_choice.set_selected((int(self.settings["rotate"]) % 360) // 90)
         self.mirror_choice = Gtk.Switch(active=bool(self.settings["mirror"]), halign=Gtk.Align.START)
-        for row, (text, widget) in enumerate((("Resolution", self.size_choice),
+        for row, (text, widget) in enumerate((("Use", self.mode_choice),
+                                               ("Resolution", self.size_choice),
                                                ("Frame rate", self.rate_choice),
                                                ("Rotate", self.rotate_choice),
                                                ("Mirror image", self.mirror_choice))):
@@ -239,7 +250,7 @@ class Window(Adw.ApplicationWindow):
             grid.attach(widget, 1, row, 1, 1)
         apply = Gtk.Button(label="Apply", css_classes=["suggested-action"])
         apply.connect("clicked", lambda _b: (popover.popdown(), self._apply()))
-        grid.attach(apply, 0, 4, 2, 1)
+        grid.attach(apply, 0, 5, 2, 1)
         popover.set_child(grid)
         return popover
 
@@ -265,17 +276,21 @@ class Window(Adw.ApplicationWindow):
         fps = RATES[self.rate_choice.get_selected()]
         rotate = self.rotate_choice.get_selected() * 90
         mirror = self.mirror_choice.get_active()
+        mode = webcam.MODES[self.mode_choice.get_selected()][0]
+        mode_change = mode != self.settings["mode"]
         phone_change = (width, height, fps) != (int(self.settings["width"]),
                                                 int(self.settings["height"]),
                                                 int(self.settings["fps"]))
         local_change = (rotate, mirror) != (int(self.settings["rotate"]) % 360,
                                             bool(self.settings["mirror"]))
-        self.settings.update(width=width, height=height, fps=fps, rotate=rotate, mirror=mirror)
+        self.settings.update(mode=mode, width=width, height=height, fps=fps, rotate=rotate, mirror=mirror)
         self._save()
-        if phone_change:
-            send({"e": "camera_config", "facing": self.settings["facing"], "width": width,
+        if phone_change or mode_change:
+            send({"e": "camera_config", "mode": mode, "facing": self.settings["facing"], "width": width,
                   "height": height, "fps": fps})
-        if local_change:
+        if mode_change:
+            self.app.apply_mode()
+        elif local_change:
             self.app.rebuild()
         self.toast("Camera settings applied")
 
@@ -287,10 +302,30 @@ class Window(Adw.ApplicationWindow):
         if first:
             GLib.idle_add(self._draw)
 
+    def show_mode(self, device):
+        """The window for camera and microphone, or for one of them."""
+        mode = self.settings["mode"]
+        picture = webcam.uses_camera(mode)
+        self.mode_choice.set_selected(webcam.mode_index(mode))
+        self.switch.set_sensitive(picture)
+        self.mic_button.set_visible(webcam.uses_mic(mode))
+        self.stats.set_visible(picture)
+        self.size = None
+        self.latency_ms = None
+        self.picture.set_paintable(None)
+        self.status.set_label("Starting the phone camera…" if picture else
+                              "Microphone only. The phone's camera is off.")
+        self.status.set_visible(True)
+        self.title.set_subtitle("Waiting for the camera…" if picture else "Microphone only")
+        if picture:
+            self.device_state(device, "")
+        else:
+            self.banner.set_revealed(False)
+
     def _draw(self):
         with self.lock:
             p, self.pending = self.pending, None
-        if not p:
+        if not p or not webcam.uses_camera(self.settings["mode"]):
             return False
         w, h, data = p
         self.picture.set_paintable(Gdk.MemoryTexture.new(w, h, Gdk.MemoryFormat.R8G8B8A8,
@@ -302,6 +337,10 @@ class Window(Adw.ApplicationWindow):
 
     def set_info(self, info):
         self.info = info
+        if self.settings["mode"] != "both" and "mode" not in info:
+            self.toast("Update PhoneLink on the phone: this version always uses its camera and microphone")
+        if not webcam.uses_camera(self.settings["mode"]) or not info.get("w"):
+            return
         facing = info.get("facing", self.settings["facing"])
         self.title.set_subtitle(f"{facing.capitalize()} camera · {info.get('w')}×{info.get('h')} · "
                                 f"{info.get('fps')} fps")
@@ -364,13 +403,16 @@ class App(Adw.Application):
         settings = self.win.settings
         self.mic.muted = not settings["mic"]
         size = int(settings["width"]), int(settings["height"])
+        picture = webcam.uses_camera(settings["mode"])
         self.pipeline = Pipeline(self.device, size, settings["rotate"], settings["mirror"], self.win.frame,
-                                 self._video_error)
-        if self.pipeline.pipe is None and self.device:
+                                 self._video_error, start=picture)
+        if picture and self.pipeline.pipe is None and self.device:
             # The loopback device refused (busy with other caps?): keep the preview working.
             self.device = None
             self.pipeline = Pipeline(None, size, settings["rotate"], settings["mirror"], self.win.frame)
-        self.win.device_state(self.device, self.pipeline.error if self.pipeline.pipe is None else "")
+        self.win.show_mode(self.device)
+        if picture and self.pipeline.pipe is None:
+            self.win.device_state(self.device, self.pipeline.error)
         self.win.connect("close-request", lambda *_a: self.quit() or False)
         self.win.present()
         threading.Thread(target=self._read, daemon=True).start()
@@ -402,8 +444,19 @@ class App(Adw.Application):
                        else "The phone's microphone couldn't be added to this computer")
         return False
 
+    def apply_mode(self):
+        """Camera, microphone or both, also while the phone is streaming."""
+        self.pipeline.config = None         # the phone starts its camera afresh
+        if webcam.uses_camera(self.win.settings["mode"]):
+            self.rebuild()
+        else:
+            self.pipeline.stop()
+        self.win.show_mode(self.device)
+
     def rebuild(self):
         settings = self.win.settings
+        if not webcam.uses_camera(settings["mode"]):
+            return
         self.pipeline.build(settings["rotate"], settings["mirror"])
 
     def _report(self):
@@ -417,7 +470,7 @@ class App(Adw.Application):
         stats = {"e": "stats", "fps": fps, "kbps": kbps, "width": size[0], "height": size[1],
                  "decoder": self.pipeline.decoder, "frames": self.pipeline.frames,
                  "latency_ms": self.win.latency_ms, "device": self.device or "",
-                 "facing": self.win.info.get("facing")}
+                 "facing": self.win.info.get("facing"), "mode": self.win.settings["mode"]}
         send(stats)
         if size[0]:
             text = f"{size[0]}×{size[1]} · {fps:g} fps · {kbps / 1000:.1f} Mb/s"
@@ -443,11 +496,18 @@ class App(Adw.Application):
                 if len(data) < length:
                     break
                 self.rx_bytes += length
+                mode = self.win.settings["mode"]
+                if self.mic.on and not webcam.uses_mic(mode):
+                    self.mic.stop()     # here, not in the window: this thread is the one that plays it
+                    self._mic_seen = False
                 if kind == 0:
                     GLib.idle_add(self.win.set_info, json.loads(data or b"{}"))
                 elif kind in (1, 2):
-                    self.pipeline.push(data, config=kind == 1)
+                    if webcam.uses_camera(mode):
+                        self.pipeline.push(data, config=kind == 1)
                 elif kind == 5:
+                    if not webcam.uses_mic(mode):
+                        continue
                     self.mic.push(data)
                     if not self._mic_seen:
                         self._mic_seen = True

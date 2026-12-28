@@ -11,6 +11,27 @@ import subprocess
 import time
 
 LABEL = "PhoneLink Camera"
+# What the phone is used for. It leaves the other one off, not just unused here.
+MODES = (("both", "Camera and microphone"), ("camera", "Camera only"), ("mic", "Microphone only"))
+CONFIG_KEYS = ("mode", "facing", "width", "height", "fps")      # camera settings the phone gets
+
+
+def mode(settings):
+    """The chosen mode; settings from before there was a choice mean both."""
+    value = (settings or {}).get("mode")
+    return value if value in [name for name, _label in MODES] else "both"
+
+
+def mode_index(value):
+    return [name for name, _label in MODES].index(value)
+
+
+def uses_camera(value):
+    return value != "mic"
+
+
+def uses_mic(value):
+    return value != "camera"
 
 
 def loopback_devices(sysfs="/sys/class/video4linux"):

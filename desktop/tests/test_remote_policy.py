@@ -79,3 +79,38 @@ def test_unlock_from_phone_is_allowed_by_default_and_can_be_turned_off():
     from remote import remote_policy
     assert remote_policy({})["unlock"] is True
     assert remote_policy({"remote": {"unlock": False}})["unlock"] is False
+
+
+def _session_open(viewers=0):
+    import threading
+    import types
+
+    import remote as remote_module
+    r = remote_module.Remote.__new__(remote_module.Remote)
+    r.lock, r.viewers, r.last_input = threading.Lock(), viewers, 1.0
+    stopped = threading.Event()
+    r.session = types.SimpleNamespace(stop=stopped.set, closed=False)
+    return r, stopped
+
+
+def test_leaving_on_the_phone_ends_the_session_at_once():
+    r, stopped = _session_open()
+    r._command({"cmd": "leave"}, "phone")
+    assert stopped.wait(2) and r.session is None
+
+
+def test_leaving_waits_for_the_picture_to_hang_up():
+    r, stopped = _session_open(viewers=1)
+    r.leave()
+    assert not stopped.wait(0.6)
+    r.viewers = 0
+    assert stopped.wait(2)
+
+
+def test_coming_straight_back_keeps_the_session():
+    import time
+    r, stopped = _session_open(viewers=1)
+    r.leave()
+    r.last_input = time.time() + 1
+    r.viewers = 0
+    assert not stopped.wait(0.8) and r.session is not None

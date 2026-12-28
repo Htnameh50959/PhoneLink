@@ -261,6 +261,12 @@ final class RemoteControl {
         out.execute(() -> live(new J().put2("type", "remote").put2("cmd", "status")));
     }
 
+    /** Remote PC was closed: the computer ends the session now instead of minutes later. */
+    void leave() {
+        // After anything still on its way. Not live(): nothing to reconnect for.
+        out.execute(() -> BluetoothSender.get(ctx).sendLive(new J().put2("type", "remote").put2("cmd", "leave")));
+    }
+
     /** A fresh one-time token for watching the screen, sent over the control link; null if not connected. */
     String allowScreen() {
         String token = FileTransfer.randomHex(32);

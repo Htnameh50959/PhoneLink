@@ -17,9 +17,8 @@ public final class CameraActivity extends Activity {
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         List<String> missing = new ArrayList<>();
-        for (String p : new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}) {
-            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) missing.add(p);
-        }
+        if (CameraService.usesCamera() && !allowed(Manifest.permission.CAMERA)) missing.add(Manifest.permission.CAMERA);
+        if (CameraService.usesMic() && !allowed(Manifest.permission.RECORD_AUDIO)) missing.add(Manifest.permission.RECORD_AUDIO);
         if (missing.isEmpty()) {
             begin();
         } else {
@@ -27,16 +26,21 @@ public final class CameraActivity extends Activity {
         }
     }
 
-    /** The microphone is optional: without it the computer gets the picture only. */
+    /** With the camera, the microphone is optional: without it the computer gets the picture only. */
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
-        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+        if (allowed(CameraService.usesCamera() ? Manifest.permission.CAMERA : Manifest.permission.RECORD_AUDIO)) {
             begin();
         } else {
-            Toast.makeText(this, "The computer can't use the camera without permission", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "The computer can't use the " + (CameraService.usesCamera() ? "camera" : "microphone")
+                    + " without permission", Toast.LENGTH_LONG).show();
             finish();
         }
+    }
+
+    private boolean allowed(String permission) {
+        return checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED;
     }
 
     private void begin() {

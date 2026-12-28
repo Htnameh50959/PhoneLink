@@ -44,6 +44,7 @@ from mirror_sessions import MirrorSessions
 import screen_lock
 from screen_quality import MAX_FPS, ScreenQuality
 from url_utils import validate_http_url
+import webcam
 
 try:
     gi.require_version("Gst", "1.0")
@@ -274,6 +275,27 @@ class Remote:
             session.stop()
         self.log("Remote control: session ended from this computer")
 
+    def leave(self):
+        """The phone closed Remote PC: stop using this computer now, not after the idle time.
+        Not when it came straight back, or while another phone still watches the screen."""
+        left = time.time()
+
+        def close():
+            for _ in range(40):     # its own picture takes a moment to hang up
+                with self.lock:
+                    if self.last_input > left:
+                        return
+                    if not self.viewers:
+                        session, self.session = self.session, None
+                        break
+                time.sleep(0.25)
+            else:
+                return
+            if session:
+                session.stop()
+
+        threading.Thread(target=close, name="remote-leave", daemon=True).start()
+
     def remote_status(self):
         with self.lock:
             session = self.session
@@ -464,6 +486,9 @@ class Remote:
 
     def _command(self, msg, phone=None):
         cmd, action = msg.get("cmd"), msg.get("action")
+        if cmd == "leave":
+            self.leave()
+            return
         policy = self.policy()
         if not command_allowed(policy, cmd):
             self.log(f"Remote control: {cmd} refused (turned off on this computer)")
@@ -1028,7 +1053,7 @@ class Remote:
             return
         if kind == "camera":
             if ev["e"] == "camera_config":
-                config = {k: ev[k] for k in ("facing", "width", "height", "fps") if k in ev}
+                config = {k: ev[k] for k in webcam.CONFIG_KEYS if k in ev}
                 self.send({"type": "camera_config", **config}, phone)
             return
         if ev["e"] == "quality":

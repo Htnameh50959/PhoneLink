@@ -60,7 +60,10 @@ import java.util.concurrent.TimeUnit;
  * The computer decodes it into a v4l2loopback device ("PhoneLink Camera") that
  * any Linux app can open, plus a preview window.
  *
- * "camera_config" from the computer switches camera, resolution or frame rate
+ * "mode" picks what is used: "both", "camera" or "mic". The other one is not even opened.
+ * With "mic" the kind 0 packet has "camera":false and there is no picture.
+ *
+ * "camera_config" from the computer switches mode, camera, resolution or frame rate
  * live (the encoder restarts at the new settings).
  */
 public final class CameraService extends Service {
@@ -74,12 +77,19 @@ public final class CameraService extends Service {
     private static volatile CameraService instance;
     private static volatile String facing = "back";
     private static volatile int width = 1280, height = 720, fps = 30;
+    private static volatile String mode = "both";
     private static volatile boolean reconfigure;
 
     static boolean running() { return instance != null; }
 
+    static boolean usesCamera() { return !mode.equals("mic"); }
+
+    static boolean usesMic() { return !mode.equals("camera"); }
+
     static void configure(JSONObject m) {
         if (m == null) return;
+        String use = m.optString("mode", mode);
+        if (use.equals("both") || use.equals("camera") || use.equals("mic")) mode = use;
         String f = m.optString("facing", facing);
         if (f.equals("front") || f.equals("back")) facing = f;
         if (m.has("width") && m.has("height")) {
@@ -107,10 +117,11 @@ public final class CameraService extends Service {
             return START_NOT_STICKY;
         }
         if (instance != null) return START_NOT_STICKY;
-        Notification n = notification("Starting the camera…");
+        Notification n = notification(usesCamera() ? "Starting the camera…" : "Starting the microphone…");
         if (Build.VERSION.SDK_INT >= 30) {
-            // Naming the microphone without its permission would stop the camera from starting too.
-            startForeground(NOTE_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+            // Both when allowed, whatever the mode: the computer can change it later, when Android
+            // no longer lets this start one. Naming one without its permission would stop the start.
+            startForeground(NOTE_ID, n, (cameraAllowed() ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA : 0)
                     | (micAllowed() ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
         } else {
             startForeground(NOTE_ID, n);
@@ -203,26 +214,67 @@ public final class CameraService extends Service {
             }
             if (!stopped) main.post(this::stopSelf);
         }, "camera-watch").start();
-        update("Webcam for " + Prefs.deviceName(this));
         DataOutputStream out = new DataOutputStream(new BufferedOutputStream(raw, 256 * 1024));
         // Beside the camera, not in capture(): switching camera must not cut the sound.
-        Thread mic = micAllowed() ? new Thread(() -> microphone(out), "camera-mic") : null;
-        if (mic != null) mic.start();
+        Thread mic = new Thread(() -> microphones(out), "camera-mic");
+        mic.start();
         try {
-            while (!stopped) capture(out);
+            while (!stopped) {
+                reconfigure = false;        // before the mode is read, so no change is missed
+                if (usesCamera()) capture(out);
+                else soundOnly(out);
+            }
         } finally {
-            if (mic != null) {
-                mic.interrupt();
-                try {
-                    s.close();      // frees a write the sound may be waiting in
-                } catch (IOException ignored) {
-                }
-                try {
-                    mic.join(1000);
-                } catch (InterruptedException ignored) {
-                }
+            mic.interrupt();
+            try {
+                s.close();      // frees a write the sound may be waiting in
+            } catch (IOException ignored) {
+            }
+            try {
+                mic.join(1000);
+            } catch (InterruptedException ignored) {
             }
         }
+    }
+
+    /** Microphone only: says so, then keeps the connection alive until the settings change. */
+    private void soundOnly(DataOutputStream out) throws IOException {
+        if (!micAllowed()) {
+            fail("Allow the microphone for PhoneLink, then start it again");
+            throw new IOException("no microphone permission");
+        }
+        byte[] head = "{\"camera\":false,\"mode\":\"mic\"}".getBytes(StandardCharsets.UTF_8);
+        packet(out, 0, head, head.length);
+        update("Microphone for " + Prefs.deviceName(this));
+        long sent = SystemClock.elapsedRealtime();
+        while (!stopped && !reconfigure) {
+            SystemClock.sleep(100);
+            long now = SystemClock.elapsedRealtime();
+            if (now - sent > 1000) {
+                packet(out, 3, head, 0);
+                sent = now;
+            }
+        }
+    }
+
+    /** The microphone whenever the mode has it. */
+    private void microphones(DataOutputStream out) {
+        try {
+            while (!stopped) {
+                if (usesMic() && micAllowed()) {
+                    microphone(out);
+                    if (usesMic()) Thread.sleep(2000);      // taken by another app: try again later
+                }
+                Thread.sleep(100);
+            }
+        } catch (InterruptedException ignored) {
+            // the stream ended
+        }
+    }
+
+    private boolean cameraAllowed() {
+        return checkSelfPermission(android.Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     private boolean micAllowed() {
@@ -230,7 +282,7 @@ public final class CameraService extends Service {
                 == PackageManager.PERMISSION_GRANTED;
     }
 
-    /** The phone's microphone until the stream ends. Without it the picture carries on. */
+    /** The phone's microphone until the stream ends or the mode drops it. Without it the picture carries on. */
     @SuppressLint("MissingPermission")
     private void microphone(DataOutputStream out) {
         final int rate = 48_000, chunk = rate / 50 * 2;     // 20 ms
@@ -246,7 +298,7 @@ public final class CameraService extends Service {
             }
             rec.startRecording();
             byte[] buf = new byte[chunk];
-            while (!stopped && !Thread.currentThread().isInterrupted()) {
+            while (!stopped && usesMic() && !Thread.currentThread().isInterrupted()) {
                 int n = rec.read(buf, 0, chunk);
                 if (n < 0) break;
                 if (n > 0) packet(out, 5, buf, n);
@@ -261,7 +313,11 @@ public final class CameraService extends Service {
     /** One camera + encoder run; returns on reconfigure or stop. */
     @SuppressLint("MissingPermission")
     private void capture(DataOutputStream out) throws IOException {
-        reconfigure = false;
+        if (!cameraAllowed()) {
+            fail("Allow the camera for PhoneLink, then start it again");
+            throw new IOException("no camera permission");
+        }
+        String use = mode;
         CameraManager cm = getSystemService(CameraManager.class);
         String id;
         CameraCharacteristics ch;
@@ -326,7 +382,7 @@ public final class CameraService extends Service {
             try {
                 info.put("w", size.getWidth()).put("h", size.getHeight()).put("facing", facing)
                         .put("orientation", orientation != null ? orientation : 0).put("fps", rate)
-                        .put("camera", true);
+                        .put("camera", true).put("mode", use);
             } catch (JSONException ignored) {
             }
             byte[] head = info.toString().getBytes(StandardCharsets.UTF_8);
@@ -470,7 +526,8 @@ public final class CameraService extends Service {
                 new Intent(this, CameraService.class).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_laptop)
-                .setContentTitle(micAllowed() ? "Camera and microphone in use by computer" : "Camera in use by computer")
+                .setContentTitle(!usesCamera() ? "Microphone in use by computer"
+                        : usesMic() && micAllowed() ? "Camera and microphone in use by computer" : "Camera in use by computer")
                 .setContentText(text)
                 .setOngoing(true)
                 .addAction(new Notification.Action.Builder(null, "Stop", stop).build())
@@ -483,6 +540,7 @@ public final class CameraService extends Service {
 
     /** The computer asked for the camera: start from an activity (Android requires the user to be there). */
     static void ask(Context c, JSONObject config) {
+        mode = "both";      // what a computer without the choice means
         configure(config);
         if (running()) return;
         Intent open = new Intent(c, CameraActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -501,8 +559,9 @@ public final class CameraService extends Service {
         }
         nm.notify(ASK_ID, new Notification.Builder(c, ASK_CHANNEL)
                 .setSmallIcon(R.drawable.ic_laptop)
-                .setContentTitle("Use this phone as " + Prefs.deviceName(c) + "'s webcam?")
-                .setContentText("Tap to start the camera and microphone")
+                .setContentTitle("Use this phone as " + Prefs.deviceName(c) + (usesCamera() ? "'s webcam?" : "'s microphone?"))
+                .setContentText(!usesCamera() ? "Tap to start the microphone" : usesMic()
+                        ? "Tap to start the camera and microphone" : "Tap to start the camera")
                 .setContentIntent(PendingIntent.getActivity(c, 2, open,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .setAutoCancel(true)

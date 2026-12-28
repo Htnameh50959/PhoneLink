@@ -19,7 +19,7 @@ import time
 
 STATS_KEYS = ("fps", "kbps", "width", "height", "decoder", "control", "recording",
               "frames", "dropped", "paused", "latency_ms", "target_kbps", "preset",
-              "device", "facing")
+              "device", "facing", "mode")
 
 
 class MirrorSession:

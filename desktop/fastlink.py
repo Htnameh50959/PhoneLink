@@ -54,6 +54,7 @@ import quality
 import session as sessions
 from store import load_trusted, save_trusted
 from url_utils import validate_http_url
+import webcam
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
 IDLE_CLOSE_S = 120
@@ -1334,16 +1335,16 @@ class Bridge:
                         resp = {"ok": True, **self.clipboard_from_pc(req.get("text"))}
                     elif cmd == "camera_start":
                         config = dict(load_settings().get("camera") or {})
-                        config.update({k: req[k] for k in ("facing", "width", "height", "fps")
+                        config.update({k: req[k] for k in webcam.CONFIG_KEYS
                                        if k in req})
                         self.remote.request_camera(req.get("phone"), {
-                            k: config[k] for k in ("facing", "width", "height", "fps") if k in config})
+                            k: config[k] for k in webcam.CONFIG_KEYS if k in config})
                         resp = {"ok": True}
                     elif cmd == "camera_stop":
                         self.remote.stop_camera(req.get("phone"))
                         resp = {"ok": True}
                     elif cmd == "camera_config":
-                        config = {k: req[k] for k in ("facing", "width", "height", "fps") if k in req}
+                        config = {k: req[k] for k in webcam.CONFIG_KEYS if k in req}
                         if not self._bt_send({"type": "camera_config", **config}, req.get("phone")):
                             raise RuntimeError("Phone is not connected")
                         resp = {"ok": True}
