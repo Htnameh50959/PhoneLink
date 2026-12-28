@@ -1,177 +1,183 @@
-using System.IO;
-using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using PhoneLink.Core;
-using QRCoder;
 using WinCommon;
 
 namespace PhoneLinkApp;
 
+/// <summary>One page of the window. Built on its first visit and kept.</summary>
+public abstract class Page : Grid
+{
+    protected readonly MainWindow Win; protected Hub Hub => Win.Hub; protected Settings Set => Win.Hub.Settings;
+    protected Page(MainWindow w) => Win = w;
+    /// <param name="fill">The page fills the window and scrolls inside, instead of scrolling as a whole.</param>
+    protected void Put(FrameworkElement content, bool fill = false, double widest = double.PositiveInfinity)
+    {
+        content.Margin = new Thickness(14, 6, 30, 28); if (!double.IsInfinity(widest)) { content.MaxWidth = widest + 44; content.HorizontalAlignment = HorizontalAlignment.Stretch; }
+        Children.Clear(); Children.Add(fill ? content : Ui.Scroll(content));
+    }
+    protected FrameworkElement Header(string id, string text, UIElement? suffix = null) { var f = Features.All[id]; return Ui.PageHeader(f.Title, text, f.Icon, f.Hue, suffix); }
+    /// <summary>The page came into view.</summary>
+    public virtual void Shown() { }
+    /// <summary>Something about the phone changed, or a second passed, while the page is in view.</summary>
+    public virtual void Tick() { }
+    /// <summary>The window became narrow or wide.</summary>
+    public virtual void Compact(bool on) { }
+}
+
+public sealed record Feature(string Id, string Title, string Icon, string Hue, string Text);
+
+public static class Features
+{
+    public static readonly (string Group, Feature[] Items)[] Groups =
+    [
+        ("Connect",
+        [
+            new("mirror", "Screen Mirroring", "phone", "blue", "Your phone screen, live"), new("files", "File EasyShare", "folder", "orange", "Browse and send files"), new("clipboard", "Super Clipboard", "edit-paste", "teal", "Copy here, paste there"),
+            new("extension", "Screen Extension", "video-display", "cyan", "A second screen"), new("handoff", "Task Handoff", "mail-send", "purple", "Continue on the other device"), new("infinite", "Infinite Collaboration", "network-workgroup", "blue", "Arrange your devices"),
+        ]),
+        ("Create", [new("gallery", "Gallery", "emblem-photos", "green", "Photos from your phone"), new("camera", "Camera & Mic", "camera-photo", "red", "For Zoom, Meet and more"), new("calendar", "Calendar", "x-office-calendar", "orange", "Your schedule")]),
+        ("Control",
+        [
+            new("calls", "Calls", "call-start", "green", "Answer, reply or dial"), new("notifications", "Notifications", "preferences-system-notifications", "pink", "Alerts and calls"), new("remote", "Remote PC", "input-mouse", "teal", "Drive this computer"),
+            new("media", "Media", "audio-x-generic", "purple", "Playback and volume"), new("settings", "Settings", "emblem-system", "cyan", "Preferences and privacy"),
+        ]),
+    ];
+    public static readonly Dictionary<string, Feature> All = Groups.SelectMany(g => g.Items).Append(new("devices", "Devices", "bluetooth-active", "indigo", "Devices and pairing")).ToDictionary(f => f.Id);
+    public static readonly string[] Home = ["mirror", "files", "clipboard", "notifications", "calls", "camera", "remote", "gallery"];
+    public static readonly (string Id, string Label, string Icon)[] Rail = [("home", "Home", "go-home"), ("mirror", "Mirror", "phone"), ("files", "Files", "folder"), ("clipboard", "Clipboard", "edit-paste"), ("notifications", "Alerts", "preferences-system-notifications"), ("gallery", "Gallery", "emblem-photos"), ("apps", "All", "view-app-grid")];
+}
+
+/// <summary>The window: a header, the slim rail, and a page for each feature, as in the Linux app.</summary>
 public sealed class MainWindow : Window
 {
-    readonly Hub _hub;
-    readonly TextBlock _name = new() { FontSize = 22, FontWeight = FontWeights.Bold }, _detail = Dim(""), _said = Dim("");
-    readonly Border _dot = new() { Width = 14, Height = 14, CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
-    readonly TabControl _tabs = new() { Margin = new Thickness(16, 0, 16, 16) };
-    readonly StackPanel _controls = new(), _move = new() { Margin = new Thickness(0, 14, 0, 0), Visibility = Visibility.Collapsed }, _phones = new();
-    readonly ProgressBar _bar = new() { Height = 6, Maximum = 1, Margin = new Thickness(0, 6, 0, 6) }; readonly TextBlock _moveText = new();
-    readonly Button _stop, _ring, _hotspot, _pause;
-    readonly Image _qr = new() { Width = 240, Height = 240, Margin = new Thickness(12) }; readonly TextBox _code = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, FontFamily = new FontFamily("Consolas"), FontSize = 11, MaxWidth = 420 };
-    readonly TextBlock _codeNote = Dim(""); readonly StackPanel _codePanel = new() { Visibility = Visibility.Collapsed }; DateTime _codeEnds;
-    readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(1) }; readonly TabItem _pairTab; DateTime _saidAt;
-
-    static TextBlock Dim(string t) => new() { Text = t, Opacity = .7, TextWrapping = TextWrapping.Wrap };
-    static TextBlock Head(string t) => new() { Text = t, FontSize = 16, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 20, 0, 8) };
-    static Button Btn(string t, Action a, bool main = false) { var b = new Button { Content = t, Margin = new Thickness(0, 0, 8, 8), Padding = new Thickness(14, 7, 14, 7) }; if (main) b.SetResourceReference(StyleProperty, "AccentButtonStyle"); b.Click += (_, _) => a(); return b; }
-    static WrapPanel Wrap(params UIElement[] all) { var p = new WrapPanel(); foreach (var e in all) p.Children.Add(e); return p; }
-    static ScrollViewer Page(StackPanel p) { p.Margin = new Thickness(4, 4, 12, 16); return new() { Content = p, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }; }
-    TabItem Tab(string t, UIElement c) { var i = new TabItem { Header = t, Content = c }; _tabs.Items.Add(i); return i; }
+    const double CompactBelow = 1360;
+    public Hub Hub { get; }
+    readonly Grid _pages = new(), _root; readonly Dictionary<string, Page> _made = []; readonly Dictionary<string, RadioButton> _rail = []; readonly List<string> _past = []; string _at = "";
+    readonly Button _back, _bell, _max; readonly Round _state = Ui.Pill("Waiting for phone", "warn"), _dot = Ui.Dot("warn"), _railBox; readonly ComboBox _phones = new() { MinWidth = 180, Background = Brushes.Transparent }; string _phonesShown = ""; bool _filling;
+    readonly StackPanel _toasts = new() { VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 24) };
+    readonly DispatcherTimer _second = new() { Interval = TimeSpan.FromSeconds(1) };
+    public bool IsCompact { get; private set; }
 
     public MainWindow(Hub hub)
     {
-        _hub = hub; Title = "PhoneLink"; Width = 760; Height = 720; MinWidth = 520; MinHeight = 420; WindowStartupLocation = WindowStartupLocation.CenterScreen; Icon = BitmapFrame.Create(new Uri("pack://application:,,,/app.ico")); AllowDrop = true;
-        var head = new DockPanel { Margin = new Thickness(24, 18, 24, 12) }; DockPanel.SetDock(_dot, Dock.Left); head.Children.Add(_dot); head.Children.Add(new StackPanel { Children = { _name, _detail } });
-        _said.Margin = new Thickness(24, 0, 24, 10); DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(_said, Dock.Top); Content = new DockPanel { Children = { head, _said, _tabs } };
+        Hub = hub; Title = "PhoneLink"; Icon = BitmapFrame.Create(new Uri("pack://application:,,,/app.ico")); FontFamily = Ui.Font; FontSize = 14; AllowDrop = true; UseLayoutRounding = true; this.Fill("bg").Ink("text");
+        var area = SystemParameters.WorkArea; MinWidth = Math.Min(980, area.Width); MinHeight = Math.Min(600, area.Height); Width = Math.Clamp(hub.Settings.Width, MinWidth, area.Width); Height = Math.Clamp(hub.Settings.Height, MinHeight, area.Height); WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 56, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false });
 
-        // phone
-        _ring = Btn("Ring", hub.Ring); _hotspot = Btn("Turn on hotspot", () => hub.SetHotspot(!hub.Hotspot));
-        _stop = Btn("Stop", hub.StopTransfer); _pause = Btn("Pause", () => { hub.Files.Paused = !hub.Files.Paused; hub.Send(new() { ["type"] = "transfer_pause", ["paused"] = hub.Files.Paused }); Refresh(); });
-        _controls.Children.Add(Wrap(Btn("Send files…", PickFiles, true), Btn("Phone screen", hub.ShowPhoneScreen), Btn("Send clipboard", hub.SendClipboard), _ring, _hotspot));
-        _controls.Children.Add(Dim("You can also drop files anywhere on this window."));
-        _controls.Children.Add(_move); _move.Children.Add(_moveText); _move.Children.Add(_bar); _move.Children.Add(Wrap(_pause, _stop));
-        _controls.Children.Add(Head("Music on the phone")); _controls.Children.Add(Wrap(Btn("Previous", () => hub.PhoneMedia("previous")), Btn("Play / pause", () => hub.PhoneMedia("play_pause")), Btn("Next", () => hub.PhoneMedia("next"))));
-        _controls.Children.Add(Head("Open a web page on the phone")); var url = new TextBox { Width = 340, Margin = new Thickness(0, 0, 8, 8) }; _controls.Children.Add(Wrap(url, Btn("Open", () => hub.OpenOnPhone(url.Text.Trim()))));
-        url.KeyDown += (_, e) => { if (e.Key == Key.Enter) hub.OpenOnPhone(url.Text.Trim()); };
-        _controls.Children.Add(Head("Received files")); _controls.Children.Add(Wrap(Btn("Open folder", () => { Directory.CreateDirectory(hub.Settings.Folder); AppHost.Open(hub.Settings.Folder); })));
-        Tab("Phone", Page(_controls));
+        // header
+        Button Head(string icon, string tip, Action run) => Hit(Ui.Button(null, icon, "head", run, tip));
+        _back = Head("go-previous", "Back (Alt+Left)", Back).Show(false); _bell = Head("preferences-system-notifications", "Notifications", () => Go("notifications"));
+        var brand = Ui.Row(10, new Image { Source = Icon, Width = 28, Height = 28 }, Ui.Text("PhoneLink", 16, true)).At(left: 10); brand.VerticalAlignment = VerticalAlignment.Center;
+        _phones.SelectionChanged += (_, _) => { if (!_filling && _phones.SelectedIndex >= 0 && _phones.SelectedIndex < Hub.Phones.Count) Hub.Select(Hub.Phones[_phones.SelectedIndex]); };
+        var chip = Hit(new Round { Max = 999, Padding = new Thickness(6, 3, 6, 3), VerticalAlignment = VerticalAlignment.Center, Child = Ui.Row(6, _state, _phones.Tip("Active phone")) }.Fill("surface_glass"));
+        Button Caption(string shape, string tip, Action run, string style = "caption") { var p = new System.Windows.Shapes.Path { Data = Geometry.Parse(shape), StrokeThickness = 1.2, Width = 10, Height = 10 }; var b = Hit(Ui.Plain(p, style, run, tip)); p.SetBinding(System.Windows.Shapes.Shape.StrokeProperty, new System.Windows.Data.Binding(nameof(Foreground)) { Source = b }); return b; }
+        _max = Caption("M .5 .5 H 9.5 V 9.5 H .5 Z", "Maximize", () => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized);
+        var head = new DockPanel { Height = 56, Margin = new Thickness(12, 0, 8, 0), LastChildFill = false }; void Dock_(UIElement e, Dock d) { DockPanel.SetDock(e, d); head.Children.Add(e); }
+        Dock_(_back, Dock.Left); Dock_(brand, Dock.Left);
+        Dock_(Ui.Row(0, Caption("M 0 5 H 10", "Minimize", () => WindowState = WindowState.Minimized), _max, Caption("M .5 .5 L 9.5 9.5 M 9.5 .5 L .5 9.5", "Close", Close, "captionClose")).At(left: 8), Dock.Right); Dock_(_bell, Dock.Right); Dock_(chip.At(right: 8), Dock.Right);
 
-        // notifications
-        var notes = new ListView { ItemsSource = hub.Notes, ItemTemplate = Row("Title", "Text", "App", "When"), HorizontalContentAlignment = HorizontalAlignment.Stretch }; ScrollViewer.SetHorizontalScrollBarVisibility(notes, ScrollBarVisibility.Disabled);
-        var clear = Btn("Clear history", hub.ClearNotes); DockPanel.SetDock(clear, Dock.Bottom); clear.HorizontalAlignment = HorizontalAlignment.Left; clear.Margin = new Thickness(4, 10, 0, 0); Tab("Notifications", new DockPanel { Children = { clear, notes } });
-        void NotesNow() => CollectionViewSource.GetDefaultView(hub.Notes).Refresh();
+        // rail
+        var nav = new StackPanel(); foreach (var (id, label, icon) in Features.Rail) nav.Children.Add(RailButton(id, label, icon));
+        var foot = Ui.Col(8, RailButton("settings", "Settings", "emblem-system"), _dot.Centre().At(top: 4, bottom: 4)); DockPanel.SetDock(foot, Dock.Bottom);
+        var scroll = Ui.Scroll(nav); scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        _railBox = new Round { Max = 28, Margin = new Thickness(12, 2, 0, 16), Padding = new Thickness(6, 10, 6, 12), Child = new DockPanel { Children = { foot, scroll } } }.Fill("surface_glass"); RailNames();
 
-        // calls
-        var number = new TextBox { Width = 240, Margin = new Thickness(0, 0, 8, 8) }; number.KeyDown += (_, e) => { if (e.Key == Key.Enter) hub.Dial(number.Text); };
-        var calls = new ListView { ItemTemplate = Row("Who", "Detail"), HorizontalContentAlignment = HorizontalAlignment.Stretch }; calls.MouseDoubleClick += (_, _) => { if (calls.SelectedItem is PastCall { Number.Length: > 0 } c) number.Text = c.Number; };
-        var callsNote = Dim("Double-click a call to use its number. The sound of the call stays on the phone."); var cTop = new StackPanel { Margin = new Thickness(4, 4, 4, 8), Children = { Wrap(number, Btn("Call", () => hub.Dial(number.Text), true), Btn("Refresh", hub.AskCalls)), callsNote } }; DockPanel.SetDock(cTop, Dock.Top); Tab("Calls", new DockPanel { Children = { cTop, calls } });
-        void CallsNow() { calls.ItemsSource = hub.Calls; if (hub.CallsProblem.Length > 0) callsNote.Text = hub.CallsProblem; }
+        var body = new DockPanel(); DockPanel.SetDock(_railBox, Dock.Left); body.Children.Add(_railBox); body.Children.Add(_pages);
+        _root = new Grid { Children = { Ui.Top(0, head, body), _toasts } }; Content = _root;
+        StateChanged += (_, _) => { bool big = WindowState == WindowState.Maximized; _root.Margin = new Thickness(big ? 7 : 0); _max.Tip(big ? "Restore" : "Maximize"); };      // a maximized window hangs over the screen's edge
+        SizeChanged += (_, e) => { bool c = e.NewSize.Width < CompactBelow; if (c == IsCompact) return; IsCompact = c; foreach (var p in _made.Values) p.Compact(c); };
 
-        Tab("Phone files", PhoneFiles()); Tab("Remote control", Page(RemotePage())); _pairTab = Tab("Pairing", Page(PairPage())); Tab("Settings", Page(SettingsPage()));
+        void Keys_(Key k, ModifierKeys m, Action run) { var c = new RoutedCommand(); CommandBindings.Add(new CommandBinding(c, (_, _) => run())); InputBindings.Add(new KeyBinding(c, k, m)); }
+        Keys_(Key.Left, ModifierKeys.Alt, Back); Keys_(Key.D1, ModifierKeys.Control, () => Go("home")); Keys_(Key.D2, ModifierKeys.Control, () => Go("files")); Keys_(Key.D3, ModifierKeys.Control, () => Go("notifications")); Keys_(Key.OemComma, ModifierKeys.Control, () => Go("settings"));
+        Keys_(Key.P, ModifierKeys.Control, Pair); Keys_(Key.M, ModifierKeys.Control, Hub.ShowPhoneScreen); Keys_(Key.Q, ModifierKeys.Control, Close); Keys_(Key.F9, ModifierKeys.None, () => { Hub.Settings.RailNames = !Hub.Settings.RailNames; Hub.Settings.Save(); RailNames(); });
+        PreviewMouseDown += (_, e) => { if (e.ChangedButton == MouseButton.XButton1) { Back(); e.Handled = true; } };
+        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; }; Drop += (_, e) => { if (!e.Handled && e.Data.GetData(DataFormats.FileDrop) is string[] f) Hub.SendFiles(f); };
 
-        void Say(string t) { if (t.Length == 0) return; _said.Text = t; _saidAt = DateTime.UtcNow; }
-        hub.Changed += Refresh; hub.NotesChanged += NotesNow; hub.CallsChanged += CallsNow; hub.Said += Say; _tick.Tick += (_, _) => Tick(); _tick.Start();
-        Closed += (_, _) => { hub.Changed -= Refresh; hub.NotesChanged -= NotesNow; hub.CallsChanged -= CallsNow; hub.Said -= Say; _tick.Stop(); hub.Trust.CancelCode(); };
-        DragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; }; Drop += (_, e) => { if (e.Data.GetData(DataFormats.FileDrop) is string[] f) hub.SendFiles(f); };
-        CallsNow(); Refresh(); if (hub.Trust.Phones.Count == 0) _pairTab.IsSelected = true;
+        hub.Changed += Refresh; hub.NotesChanged += Refresh; hub.CallsChanged += Refresh; hub.History.Changed += Refresh; hub.Said += Toast; _second.Tick += (_, _) => Refresh(); _second.Start();
+        Closed += (_, _) =>
+        {
+            hub.Changed -= Refresh; hub.NotesChanged -= Refresh; hub.CallsChanged -= Refresh; hub.History.Changed -= Refresh; hub.Said -= Toast; _second.Stop();
+            var r = WindowState == WindowState.Normal ? new Rect(0, 0, Width, Height) : RestoreBounds; if (r.Width > 0) { (hub.Settings.Width, hub.Settings.Height) = (r.Width, r.Height); hub.Settings.Save(); }
+        };
+        IsCompact = Width < CompactBelow; Go("home");
     }
+    static T Hit<T>(T e) where T : UIElement { WindowChrome.SetIsHitTestVisibleInChrome(e, true); return e; }
 
-    /// <summary>First line bold, the others dim under it.</summary>
-    static DataTemplate Row(string title, string text, string? left = null, string? right = null)
+    // ------------------------------------------------------------ getting around --
+    RadioButton RailButton(string id, string label, string icon)
     {
-        FrameworkElementFactory T(string path, double size, bool bold, double opacity) { var t = new FrameworkElementFactory(typeof(TextBlock)); t.SetBinding(TextBlock.TextProperty, new Binding(path)); t.SetValue(TextBlock.FontSizeProperty, size); t.SetValue(TextBlock.TextWrappingProperty, TextWrapping.Wrap); t.SetValue(OpacityProperty, opacity); if (bold) t.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold); return t; }
-        var p = new FrameworkElementFactory(typeof(StackPanel)); p.SetValue(MarginProperty, new Thickness(2, 5, 2, 5));
-        if (left != null) { var d = new FrameworkElementFactory(typeof(DockPanel)); var r = T(right!, 11.5, false, .6); r.SetValue(DockPanel.DockProperty, Dock.Right); d.AppendChild(r); d.AppendChild(T(left, 11.5, false, .6)); p.AppendChild(d); }
-        p.AppendChild(T(title, 14, true, 1)); p.AppendChild(T(text, 13, false, .75)); return new DataTemplate { VisualTree = p };
+        var b = new RadioButton { Content = new TextBlock { Text = label }, Tag = icon, GroupName = "rail" }; b.SetResourceReference(StyleProperty, "rail"); b.Tip(Features.All.TryGetValue(id, out var f) ? f.Title : id == "apps" ? "All features" : label);
+        b.Click += (_, _) => Go(id); return _rail[id] = b;
     }
+    void RailNames() { bool on = Hub.Settings.RailNames; _railBox.Width = on ? 88 : 66; foreach (var b in _rail.Values) ((TextBlock)b.Content).Show(on); }
+
+    public void Go(string id) => Go(id, false);
+    void Go(string id, bool back)
+    {
+        if (id != "home" && id != "apps" && !Features.All.ContainsKey(id)) id = "home";
+        if (id == _at) return;
+        if (!back && _at.Length > 0) { _past.Add(_at); if (_past.Count > 30) _past.RemoveAt(0); }
+        if (!_made.TryGetValue(id, out var page)) { _made[id] = page = Make(id); page.Compact(IsCompact); _pages.Children.Add(page); }
+        foreach (var p in _made.Values) p.Show(p == page);
+        page.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(170)));
+        _at = id; _back.Show(_past.Count > 0); (_rail.GetValueOrDefault(id) ?? _rail["apps"]).IsChecked = true; Title = id == "home" ? "PhoneLink" : $"PhoneLink · {(id == "apps" ? "All features" : Features.All[id].Title)}";
+        if (id == "notifications") { Hub.Settings.NotesSeen = DateTime.Now; Hub.Settings.Save(); }
+        page.Shown(); Refresh();
+    }
+    void Back() { if (_past.Count == 0) return; var id = _past[^1]; _past.RemoveAt(_past.Count - 1); Go(id, true); }
+    Page Make(string id) => id switch
+    {
+        "home" => new HomePage(this), "apps" => new AppsPage(this), "mirror" => new MirrorPage(this), "files" => new FilesPage(this), "clipboard" => new ClipboardPage(this), "notifications" => new NotificationsPage(this), "calls" => new CallsPage(this), "gallery" => new GalleryPage(this),
+        "devices" => new DevicesPage(this), "remote" => new RemotePage(this), "media" => new MediaPage(this), "handoff" => new HandoffPage(this), "calendar" => new CalendarPage(this), "settings" => new SettingsPage(this), "camera" => new CameraPage(this), "extension" => new ExtensionPage(this), "infinite" => new InfinitePage(this), _ => throw new ArgumentException(id),
+    };
 
     void Refresh()
     {
-        var p = _hub.Phone; bool on = p != null; _dot.Background = on ? new SolidColorBrush(Color.FromRgb(48, 209, 88)) : Brushes.Gray; _name.Text = p?.Name ?? "No phone connected"; _controls.IsEnabled = true;
-        var bits = new List<string>(); if (_hub.Battery is { } b) bits.Add($"Battery {b}%{(_hub.Charging ? ", charging" : "")}"); if (_hub.Signal.Length > 0) bits.Add($"Signal {_hub.Signal}"); if (_hub.Hotspot) bits.Add("Hotspot on");
-        _detail.Text = on ? bits.Count > 0 ? string.Join("  ·  ", bits) : "Connected" : _hub.BluetoothProblem.Length > 0 ? _hub.BluetoothProblem : _hub.Trust.Phones.Count == 0 ? "Pair your phone to begin." : "Turn on Bluetooth on the phone and open PhoneLink there. It connects by itself.";
-        _ring.Content = _hub.Ringing ? "Stop ringing" : "Ring"; _hotspot.Content = _hub.Hotspot ? "Turn off hotspot" : "Turn on hotspot";
-        if (_hub.Batch is { } m)
-        {
-            _move.Visibility = Visibility.Visible; _bar.Value = m.Total > 0 ? (double)m.Done / m.Total : m.Finished ? 1 : 0; double secs = Math.Max(.2, (DateTime.UtcNow - m.Started).TotalSeconds);
-            _moveText.Text = m.Finished ? m.Failed ? $"{(m.Sending ? "Not sent" : "Not received")}: {m.Error}" : $"{(m.Sending ? "Sent" : "Received")} {(m.Files == 1 ? "1 file" : $"{m.Files} files")}" : $"{(m.Sending ? "Sending to" : "Receiving from")} {m.Peer}: {m.Current}  ({_bar.Value:P0}, {m.Done / secs / 1048576:0.0} MB/s)";
-            _stop.Visibility = m.Finished ? Visibility.Collapsed : Visibility.Visible; _pause.Visibility = m.Finished || !m.Sending ? Visibility.Collapsed : Visibility.Visible; _pause.Content = _hub.Files.Paused ? "Resume" : "Pause";
-        }
-        ShowPhones(); if (on && _codePanel.Visibility == Visibility.Visible) { _codePanel.Visibility = Visibility.Collapsed; _hub.Trust.CancelCode(); _said.Text = $"{p!.Name} is paired."; _saidAt = DateTime.UtcNow; }
+        if (!IsLoaded && _at.Length == 0) return;
+        bool on = Hub.Phone != null; _state.SetPill(on ? Hub.Phone!.Internet ? "Internet" : "Bluetooth" : Hub.BluetoothProblem.Length > 0 ? "Bluetooth off" : "Waiting for phone", on ? "good" : Hub.BluetoothProblem.Length > 0 ? "off" : "warn"); _dot.SetDot(on ? "good" : "warn"); _dot.ToolTip = Hub.Phone?.Name ?? (Hub.BluetoothProblem.Length > 0 ? Hub.BluetoothProblem : "Running · no phone");
+        var now = string.Join("|", Hub.Phones.Select(p => p.Address + p.Name)) + "/" + Hub.Phone?.Address;
+        if (now != _phonesShown) { _phonesShown = now; _filling = true; _phones.ItemsSource = on ? Hub.Phones.Select(p => p.Name).ToList() : ["No phone"]; _phones.SelectedIndex = on ? Math.Max(0, Hub.Phones.ToList().IndexOf(Hub.Phone!)) : 0; _phones.IsEnabled = on; _filling = false; }
+        int unread = Hub.Notes.Count(n => n.At > Hub.Settings.NotesSeen); _bell.Ink(unread > 0 ? "accent_ink" : "text"); _bell.ToolTip = unread > 0 ? $"{unread} new notification{(unread == 1 ? "" : "s")}" : "Notifications";
+        if (_made.TryGetValue(_at, out var p)) p.Tick();
     }
 
-    void Tick()
+    // ------------------------------------------------------------ messages and questions --
+    public void Toast(string text)
     {
-        if (_said.Text.Length > 0 && DateTime.UtcNow - _saidAt > TimeSpan.FromSeconds(10)) _said.Text = "";
-        if (_codePanel.Visibility != Visibility.Visible) return;
-        var left = _codeEnds - DateTime.UtcNow; if (left <= TimeSpan.Zero) { _codePanel.Visibility = Visibility.Collapsed; return; }
-        _codeNote.Text = $"Works for one phone, for another {left:m\\:ss}. Don't share a picture of it.";
+        if (text.Length == 0) return; if (_toasts.Children.Count > 0 && (_toasts.Children[^1] as Round)?.Tag as string == text) return;
+        var r = new Round { Max = 24, Tag = text, Background = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x3C)), Padding = new Thickness(20, 11, 20, 11), Margin = new Thickness(0, 6, 0, 0), HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 640, Child = new TextBlock { Text = text, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap } };
+        while (_toasts.Children.Count > 1) _toasts.Children.RemoveAt(0); _toasts.Children.Add(r); r.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(160)));
+        var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) }; t.Tick += (_, _) => { t.Stop(); _toasts.Children.Remove(r); }; t.Start();
     }
+    public bool Confirm(string title, string text, string yes = "Remove", bool danger = true) => new Dialog(this, title, text, yes, danger ? "danger" : "primary", null).ShowDialog() == true;
+    public string? Prompt(string title, string text, string yes, string value = "", string hint = "") { var f = Ui.Field(hint, value); return new Dialog(this, title, text, yes, "primary", f).ShowDialog() == true && f.Text.Trim() is { Length: > 0 } t ? t : null; }
+    public void PickFiles() { var d = new OpenFileDialog { Multiselect = true, Title = "Send to the phone" }; if (d.ShowDialog(this) == true) Hub.SendFiles(d.FileNames); }
+    public void Pair() => new PairingDialog(this).ShowDialog();
+    /// <summary>With no phone paired yet, start with the pairing code.</summary>
+    public void FirstRun() { if (Hub.Trust.Phones.Count == 0) Dispatcher.BeginInvoke(Pair, DispatcherPriority.ApplicationIdle); }
+}
 
-    public void PickFiles() { var d = new OpenFileDialog { Multiselect = true, Title = "Send to the phone" }; if (d.ShowDialog(this) == true) _hub.SendFiles(d.FileNames); }
-
-    // ------------------------------------------------------------ pairing --
-    StackPanel PairPage()
+/// <summary>A small question in the middle of the window.</summary>
+public class Dialog : Window
+{
+    protected readonly StackPanel Body = new() { Margin = new Thickness(26, 24, 26, 22) };
+    protected Dialog(Window owner, double width)
     {
-        var p = new StackPanel(); p.Children.Add(Head("Add a phone"));
-        p.Children.Add(Dim("1.  Turn on Bluetooth on this PC and on the phone.\n2.  In PhoneLink on the phone, choose Scan a computer QR code.\n3.  Scan the code below and accept the Bluetooth pairing on both.\n4.  If Windows asks about the firewall, allow PhoneLink on private networks, or files and screens can't get through."));
-        p.Children.Add(new Border { Height = 12 }); p.Children.Add(Wrap(Btn("Show pairing code", ShowCode, true), Btn("Bluetooth settings", () => AppHost.Open("ms-settings:bluetooth"))));
-        _codePanel.Children.Add(new Border { Background = Brushes.White, CornerRadius = new CornerRadius(12), Child = _qr, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 8, 0, 8) }); _codePanel.Children.Add(_codeNote);
-        var typed = new Expander { Header = "Type it instead", Margin = new Thickness(0, 8, 0, 0), Content = _code }; _codePanel.Children.Add(typed); p.Children.Add(_codePanel); p.Children.Add(Head("Paired phones")); p.Children.Add(_phones); return p;
+        Owner = owner; Title = "PhoneLink"; Width = width; SizeToContent = SizeToContent.Height; MaxHeight = SystemParameters.WorkArea.Height; WindowStartupLocation = WindowStartupLocation.CenterOwner; WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; ResizeMode = ResizeMode.NoResize; FontFamily = Ui.Font; FontSize = 14; this.Ink("text"); UseLayoutRounding = true;
+        var face = new Round { Max = 22, BorderThickness = new Thickness(1), Child = Ui.Scroll(Body) }.Fill("popover"); face.SetResourceReference(Border.BorderBrushProperty, "border"); Content = face;
+        MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); }; KeyDown += (_, e) => { if (e.Key == Key.Escape) Close(); };
     }
-    void ShowCode()
+    public Dialog(Window owner, string title, string text, string yes, string style, TextBox? field) : this(owner, 420)
     {
-        try
-        {
-            var text = _hub.Trust.NewCode(Environment.MachineName, TimeSpan.FromMinutes(15)); _codeEnds = DateTime.UtcNow.AddMinutes(15); _code.Text = text;
-            using var g = new QRCodeGenerator(); using var d = g.CreateQrCode(text, QRCodeGenerator.ECCLevel.M); var png = new PngByteQRCode(d).GetGraphic(8);
-            var b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.StreamSource = new MemoryStream(png); b.EndInit(); _qr.Source = b; RenderOptions.SetBitmapScalingMode(_qr, BitmapScalingMode.NearestNeighbor); _codePanel.Visibility = Visibility.Visible; Tick();
-        }
-        catch (InvalidOperationException e) { _said.Text = e.Message; _saidAt = DateTime.UtcNow; }
-    }
-    string _phonesShown = "?";
-    void ShowPhones()
-    {
-        var all = _hub.Trust.Phones; var now = string.Join("|", all.Select(t => t.Address + t.Name + (_hub.Phone?.Address == t.Address))); if (now == _phonesShown) return;
-        _phonesShown = now; _phones.Children.Clear(); if (all.Count == 0) _phones.Children.Add(Dim("None yet."));
-        foreach (var t in all) { var d = new DockPanel { Margin = new Thickness(0, 0, 0, 6) }; var b = Btn("Remove", () => { if (MessageBox.Show(this, $"Remove {t.Name}? It has to scan a new code to connect again.", "PhoneLink", MessageBoxButton.OKCancel) == MessageBoxResult.OK) _hub.Forget(t); }); DockPanel.SetDock(b, Dock.Right); d.Children.Add(b); d.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { new TextBlock { Text = t.Name, FontWeight = FontWeights.SemiBold }, Dim($"{(_hub.Phone?.Address == t.Address ? "Connected" : "Not connected")}  ·  since {t.Added:d}") } }); _phones.Children.Add(d); }
-    }
-
-    // ------------------------------------------------------------ the phone's files --
-    sealed record Entry(string Name, bool Dir, long Size, DateTime At) { public string Title => (Dir ? "📁  " : "📄  ") + Name; public string Detail => Dir ? "Folder" : $"{(Size < 1 << 20 ? $"{Math.Max(1, Size >> 10)} KB" : $"{Size / 1048576.0:0.0} MB")}  ·  {At:g}"; }
-    DockPanel PhoneFiles()
-    {
-        string at = ""; var where = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Text = "Phone storage", TextTrimming = TextTrimming.CharacterEllipsis }; var list = new ListView { ItemTemplate = Row("Title", "Detail"), SelectionMode = SelectionMode.Extended, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        async void Go(string path)
-        {
-            if (await _hub.PhoneFolder(path) is not { } r) return; at = r.Str("path").Trim('/'); where.Text = at.Length == 0 ? "Phone storage" : at.Replace("/", "  ›  ");
-            list.ItemsSource = (r["entries"] as JsonArray ?? []).OfType<JsonObject>().Select(e => new Entry(e.Str("name"), e.Bool("dir"), (long)e.Num("size"), DateTimeOffset.FromUnixTimeSeconds((long)e.Num("mtime")).LocalDateTime)).ToList();
-        }
-        string Of(Entry e) => at.Length == 0 ? e.Name : at + "/" + e.Name;
-        list.MouseDoubleClick += (_, _) => { if (list.SelectedItem is Entry e) { if (e.Dir) Go(Of(e)); else _hub.Fetch(Of(e), e.Size); } };
-        var bar = new StackPanel { Margin = new Thickness(4, 4, 4, 8), Children = { Wrap(Btn("Browse", () => Go(at), true), Btn("Up", () => Go(at.Contains('/') ? at[..at.LastIndexOf('/')] : "")), Btn("Download", () => { foreach (var e in list.SelectedItems.OfType<Entry>().Where(e => !e.Dir)) _hub.Fetch(Of(e), e.Size); }), Btn("Camera", () => Go("DCIM/Camera")), Btn("Downloads", () => Go("Download"))), where } };
-        DockPanel.SetDock(bar, Dock.Top); return new DockPanel { Children = { bar, list } };
-    }
-
-    // ------------------------------------------------------------ settings --
-    void Check(StackPanel p, string t, bool on, Action<bool> set) { var c = new CheckBox { Content = t, IsChecked = on, Margin = new Thickness(0, 2, 0, 2) }; c.Click += (_, _) => { set(c.IsChecked == true); _hub.Settings.Save(); }; p.Children.Add(c); }
-    void Field(StackPanel p, string t, string value, Action<string> set, double width = 420) { p.Children.Add(new TextBlock { Text = t, Margin = new Thickness(0, 10, 0, 4) }); var b = new TextBox { Text = value, Width = width, HorizontalAlignment = HorizontalAlignment.Left }; b.LostFocus += (_, _) => { set(b.Text); _hub.Settings.Save(); }; p.Children.Add(b); }
-    static List<string> Split(string t) => [.. t.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)];
-
-    StackPanel RemotePage()
-    {
-        var s = _hub.Settings; var p = new StackPanel(); p.Children.Add(Dim("What the paired phone may do on this PC, from Remote PC in the phone app.")); p.Children.Add(Head("Allowed"));
-        Check(p, "Touchpad", s.Pointer, v => s.Pointer = v); Check(p, "Keyboard", s.Keyboard, v => s.Keyboard = v); Check(p, "See this screen", s.Screen, v => s.Screen = v); Check(p, "Media, volume and brightness", s.Media, v => s.Media = v); Check(p, "Lock, sleep, restart and shut down", s.Power, v => s.Power = v); Check(p, "Run commands from the list below", s.Commands, v => s.Commands = v);
-        Check(p, "Command prompt (everything you can do on this PC)", s.Terminal, v => { s.Terminal = v; if (!v) _hub.Remote.EndTerminal(); }); Check(p, "Browse this PC's files (changes only in your own folder)", s.Files, v => s.Files = v); p.Children.Add(Head("Safety"));
-        Check(p, "Privacy mode: never show this screen on the phone", s.PrivacyMode, v => s.PrivacyMode = v); Check(p, "Ask here before sleep, restart, shut down or sign out", s.ConfirmPower, v => s.ConfirmPower = v); Check(p, "Lock this PC when the phone goes away", s.LockOnDisconnect, v => s.LockOnDisconnect = v);
-        p.Children.Add(Dim("Windows blocks the touchpad and keyboard in programs that run as administrator.")); p.Children.Add(Head("Commands")); p.Children.Add(Wrap(Btn("Edit the list", Remote.EditCommands))); return p;
-    }
-
-    StackPanel SettingsPage()
-    {
-        var s = _hub.Settings; var p = new StackPanel(); Check(p, "Start with Windows", AppHost.StartsWithWindows, v => AppHost.Try("start with Windows", () => AppHost.StartsWithWindows = v)); p.Children.Add(Dim("Closing this window keeps PhoneLink running next to the clock. Right-click its icon to quit."));
-        p.Children.Add(Head("Notifications")); var look = new ComboBox { Width = 260, HorizontalAlignment = HorizontalAlignment.Left, ItemsSource = new[] { "Show everything", "Hide the message", "Only the app's name" }, SelectedIndex = s.Privacy switch { "hide_text" => 1, "app_only" => 2, _ => 0 } }; look.SelectionChanged += (_, _) => { s.Privacy = look.SelectedIndex switch { 1 => "hide_text", 2 => "app_only", _ => "full" }; s.Save(); }; p.Children.Add(look);
-        Field(p, "Hide notifications with these words (separated by commas)", string.Join(", ", s.Rules.Keywords), v => s.Rules.Keywords = Split(v)); Field(p, "Hide these apps (package names, such as com.example.app)", string.Join(", ", s.Rules.Blocked), v => s.Rules.Blocked = Split(v));
-        Field(p, "Quiet from (such as 22:00, empty for never)", s.Rules.QuietFrom, v => s.Rules.QuietFrom = v.Trim(), 120); Field(p, "Quiet until", s.Rules.QuietTo, v => s.Rules.QuietTo = v.Trim(), 120); Field(p, "Ready-made replies", string.Join(", ", s.Replies), v => s.Replies = Split(v));
-        p.Children.Add(Head("Clipboard")); Check(p, "Paste here what I copy on the phone", s.ClipboardFromPhone, v => s.ClipboardFromPhone = v); Check(p, "Send everything I copy here to the phone", s.ClipboardToPhone, v => s.ClipboardToPhone = v); Check(p, "But not passwords, card numbers and keys", s.ClipboardFilter, v => s.ClipboardFilter = v);
-        p.Children.Add(Head("Calls")); Check(p, "Pause music on this PC during calls", s.PauseForCalls, v => s.PauseForCalls = v);
-        p.Children.Add(Head("Files")); var folder = Dim(s.Folder); p.Children.Add(folder); p.Children.Add(new Border { Height = 8 }); p.Children.Add(Wrap(Btn("Save files somewhere else…", () => { var d = new OpenFolderDialog { InitialDirectory = s.Folder }; if (d.ShowDialog(this) == true) { s.Folder = _hub.Files.Folder = folder.Text = d.FolderName; s.Save(); } })));
-        p.Children.Add(Head("Help")); p.Children.Add(Wrap(Btn("Open log folder", () => AppHost.Open(AppHost.DataDir)))); p.Children.Add(Dim("The phone's screen is decoded by FFmpeg 9.1 (GPL v3, ffmpeg.org), included in this app.")); return p;
+        Body.Add(Ui.Text(title, 19, true).Wrap(true)); if (text.Length > 0) Body.Add(Ui.Dim(text, true).Wrap(true), 8); if (field != null) { Body.Add(field, 14); Loaded += (_, _) => { field.Focus(); field.SelectAll(); }; }
+        var ok = Ui.Button(yes, null, style, () => DialogResult = true); ok.IsDefault = field != null; var no = Ui.Button("Cancel", null, "", Close); no.IsCancel = true; Body.Add(Ui.Columns(10, ("*", no), ("*", ok)), 20); if (field == null) Loaded += (_, _) => no.Focus();
     }
 }

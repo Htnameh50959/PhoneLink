@@ -1,0 +1,221 @@
+<!-- The control styles of the Linux app's theme.py: capsule buttons, green switches, soft fields.
+     The colours (DynamicResource) come from Ui.Palette, so light and dark switch while running. -->
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:l="clr-namespace:PhoneLinkApp">
+
+  <Style x:Key="Focus"><Setter Property="Control.Template"><Setter.Value><ControlTemplate>
+    <l:Round Max="20" BorderThickness="2" BorderBrush="{DynamicResource accent}" Margin="-3" Opacity=".6" SnapsToDevicePixels="True"/>
+  </ControlTemplate></Setter.Value></Setter></Style>
+
+  <!-- ==================================================== buttons -->
+  <Style x:Key="ButtonBase" TargetType="ButtonBase">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/>
+    <Setter Property="Background" Value="{DynamicResource surface_sunken}"/>
+    <Setter Property="Foreground" Value="{DynamicResource accent_ink}"/>
+    <Setter Property="BorderThickness" Value="0"/>
+    <Setter Property="FontWeight" Value="Bold"/>
+    <Setter Property="FontSize" Value="14"/>
+    <Setter Property="Padding" Value="16,8"/>
+    <Setter Property="l:Ui.Radius" Value="999"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ButtonBase">
+      <l:Round Max="{Binding Path=(l:Ui.Radius), RelativeSource={RelativeSource TemplatedParent}}" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+      </l:Round>
+    </ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource accent_soft}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style TargetType="Button" BasedOn="{StaticResource ButtonBase}"/>
+  <Style x:Key="primary" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="{DynamicResource accent}"/><Setter Property="Foreground" Value="{DynamicResource accent_text}"/><Setter Property="Padding" Value="20,9"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource accent_hover}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="soft" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="{DynamicResource accent_soft}"/><Setter Property="Padding" Value="18,9"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource accent_soft_hover}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="danger" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="{DynamicResource error_soft}"/><Setter Property="Foreground" Value="{DynamicResource error}"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource error}"/><Setter Property="Foreground" Value="White"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="flat" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="12,7"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource accent_soft}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/><Setter Property="Opacity" Value=".6"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="icon" TargetType="ButtonBase" BasedOn="{StaticResource flat}"><Setter Property="Padding" Value="8"/><Setter Property="MinWidth" Value="34"/><Setter Property="MinHeight" Value="34"/></Style>
+  <Style x:Key="iconPrimary" TargetType="ButtonBase" BasedOn="{StaticResource primary}"><Setter Property="Padding" Value="8"/><Setter Property="MinWidth" Value="34"/><Setter Property="MinHeight" Value="34"/></Style>
+  <Style x:Key="head" TargetType="ButtonBase" BasedOn="{StaticResource icon}"><Setter Property="Foreground" Value="{DynamicResource text}"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/></Trigger></Style.Triggers></Style>
+  <Style x:Key="tile" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="{DynamicResource surface}"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="Padding" Value="16,18,16,16"/>
+    <Setter Property="l:Ui.Radius" Value="20"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="VerticalAlignment" Value="Stretch"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource tile_hover}"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{DynamicResource tile_press}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="row" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="Padding" Value="14,10"/>
+    <Setter Property="l:Ui.Radius" Value="16"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource surface_alt}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="keyButton" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="{DynamicResource key}"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="Padding" Value="0"/><Setter Property="Width" Value="66"/><Setter Property="Height" Value="66"/><Setter Property="Focusable" Value="False"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource key_hover}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{DynamicResource key_press}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="answer" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="#34C759"/><Setter Property="Foreground" Value="White"/><Setter Property="Padding" Value="0"/><Setter Property="Width" Value="68"/><Setter Property="Height" Value="68"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#2DB14F"/></Trigger><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="decline" TargetType="ButtonBase" BasedOn="{StaticResource answer}">
+    <Setter Property="Background" Value="#FF3B30"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#E5352B"/></Trigger></Style.Triggers>
+  </Style>
+  <!-- window buttons -->
+  <Style x:Key="caption" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="Padding" Value="0"/><Setter Property="Width" Value="44"/><Setter Property="Height" Value="32"/><Setter Property="l:Ui.Radius" Value="8"/><Setter Property="Focusable" Value="False"/>
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="captionClose" TargetType="ButtonBase" BasedOn="{StaticResource caption}">
+    <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#E5352B"/><Setter Property="Foreground" Value="White"/></Trigger></Style.Triggers>
+  </Style>
+  <!-- one of several: segments, the page's own tabs -->
+  <Style x:Key="segmentButton" TargetType="RadioButton" BasedOn="{StaticResource ButtonBase}">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="Padding" Value="14,7"/><Setter Property="FontWeight" Value="SemiBold"/>
+    <Style.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="Transparent"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{DynamicResource segment}"/><Setter Property="Foreground" Value="{DynamicResource accent_ink}"/></Trigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="rail" TargetType="RadioButton">
+    <Setter Property="Foreground" Value="{DynamicResource text_dim}"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/><Setter Property="Margin" Value="0,2"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+      <StackPanel Background="Transparent">
+        <Border Height="5"/>
+        <l:Round x:Name="Pill" Max="11" Width="52" Height="32" Background="Transparent"><l:Icon Kind="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Size="19"/></l:Round>
+        <ContentPresenter x:Name="Text" HorizontalAlignment="Center" Margin="0,4,0,7" TextElement.FontSize="11" TextElement.FontWeight="SemiBold"/>
+      </StackPanel>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Pill" Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text}"/></Trigger>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Pill" Property="Background" Value="{DynamicResource accent}"/><Setter TargetName="Pill" Property="TextElement.Foreground" Value="{DynamicResource accent_text}"/><Setter TargetName="Text" Property="TextElement.FontWeight" Value="Bold"/><Setter Property="Foreground" Value="{DynamicResource accent_ink}"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <!-- ==================================================== switch and tick -->
+  <Style x:Key="switch" TargetType="CheckBox">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Cursor" Value="Hand"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+      <l:Round x:Name="Track" Max="999" Width="48" Height="28" Background="{DynamicResource switch_off}">
+        <Ellipse x:Name="Knob" Width="24" Height="24" Fill="White" HorizontalAlignment="Left" Margin="2,0"/>
+      </l:Round>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Track" Property="Background" Value="{DynamicResource success}"/><Setter TargetName="Knob" Property="HorizontalAlignment" Value="Right"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Track" Property="Opacity" Value=".45"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="CheckBox">
+    <Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/><Setter Property="VerticalAlignment" Value="Center"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+      <l:Round x:Name="Box" Max="6" Width="20" Height="20" Background="{DynamicResource surface}" BorderBrush="{DynamicResource switch_off}" BorderThickness="2"><l:Icon x:Name="Tick" Kind="object-rotate-right" Size="0"/></l:Round>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Box" Property="Background" Value="{DynamicResource accent}"/><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource accent}"/><Setter TargetName="Tick" Property="Kind" Value="emblem-ok"/><Setter TargetName="Tick" Property="Size" Value="12"/><Setter TargetName="Tick" Property="Foreground" Value="White"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <!-- ==================================================== fields -->
+  <Style TargetType="TextBox">
+    <Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="CaretBrush" Value="{DynamicResource text}"/><Setter Property="SelectionBrush" Value="{DynamicResource accent}"/>
+    <Setter Property="BorderThickness" Value="2"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="Padding" Value="9,0"/><Setter Property="MinHeight" Value="38"/><Setter Property="VerticalContentAlignment" Value="Center"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+      <l:Round Max="10" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+        <Grid>
+          <TextBlock x:Name="Hint" Text="{Binding Path=(l:Ui.Hint), RelativeSource={RelativeSource TemplatedParent}}" Margin="11,0" Foreground="{DynamicResource text_dim}" VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" IsHitTestVisible="False" Visibility="Collapsed" TextTrimming="CharacterEllipsis"/>
+          <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+        </Grid>
+      </l:Round>
+      <ControlTemplate.Triggers>
+        <Trigger Property="Text" Value=""><Setter TargetName="Hint" Property="Visibility" Value="Visible"/></Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Background" Value="{DynamicResource surface}"/><Setter Property="BorderBrush" Value="{DynamicResource focus}"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="plainText" TargetType="TextBox">
+    <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="0"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="SelectionBrush" Value="{DynamicResource accent}"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox"><Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ScrollViewer x:Name="PART_ContentHost"/></Border></ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <Style TargetType="ComboBoxItem">
+    <Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+      <l:Round x:Name="Back" Max="8" Padding="12,8" Background="Transparent"><ContentPresenter/></l:Round>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource surface_alt}"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="{DynamicResource accent_ink}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style TargetType="ComboBox">
+    <Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="FocusVisualStyle" Value="{StaticResource Focus}"/><Setter Property="MinHeight" Value="34"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+      <Grid>
+        <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}" Background="{TemplateBinding Background}">
+          <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><l:Round x:Name="Back" Max="999" Background="{TemplateBinding Background}"/>
+            <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Back" Property="Background" Value="{DynamicResource accent_soft}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></ToggleButton.Template>
+        </ToggleButton>
+        <DockPanel IsHitTestVisible="False" Margin="14,0,10,0">
+          <l:Icon DockPanel.Dock="Right" Kind="pan-down" Size="14" Margin="6,0,0,0"/>
+          <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}" VerticalAlignment="Center"/>
+        </DockPanel>
+        <Popup x:Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" AllowsTransparency="True" Focusable="False" Placement="Bottom" VerticalOffset="4" PopupAnimation="Fade">
+          <l:Round Max="14" Background="{DynamicResource popover}" BorderBrush="{DynamicResource border}" BorderThickness="1" Padding="6" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}" TextElement.FontWeight="Normal"><ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer></l:Round>
+        </Popup>
+      </Grid>
+      <ControlTemplate.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger></ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+
+  <!-- ==================================================== the rest -->
+  <Style TargetType="ToolTip">
+    <Setter Property="Foreground" Value="{DynamicResource text}"/><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="Normal"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip"><l:Round Max="8" Background="{DynamicResource popover}" BorderBrush="{DynamicResource border}" BorderThickness="1" Padding="9,5"><ContentPresenter/></l:Round></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Thumb" TargetType="Thumb">
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb"><Border Background="Transparent" Padding="3"><l:Round x:Name="Bar" Max="999" Background="{DynamicResource switch_off}"/></Border>
+      <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Bar" Property="Background" Value="{DynamicResource text_dim}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Blank" TargetType="RepeatButton"><Setter Property="Focusable" Value="False"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter></Style>
+  <Style TargetType="ScrollBar">
+    <Setter Property="Width" Value="11"/><Setter Property="MinWidth" Value="0"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+      <Track x:Name="PART_Track" IsDirectionReversed="True"><Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageUpCommand" Style="{StaticResource Blank}"/></Track.DecreaseRepeatButton><Track.Thumb><Thumb Style="{StaticResource Thumb}" MinHeight="36"/></Track.Thumb><Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageDownCommand" Style="{StaticResource Blank}"/></Track.IncreaseRepeatButton></Track>
+    </ControlTemplate></Setter.Value></Setter>
+    <Style.Triggers><Trigger Property="Orientation" Value="Horizontal"><Setter Property="Width" Value="Auto"/><Setter Property="Height" Value="11"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ScrollBar">
+      <Track x:Name="PART_Track"><Track.DecreaseRepeatButton><RepeatButton Command="ScrollBar.PageLeftCommand" Style="{StaticResource Blank}"/></Track.DecreaseRepeatButton><Track.Thumb><Thumb Style="{StaticResource Thumb}" MinWidth="36"/></Track.Thumb><Track.IncreaseRepeatButton><RepeatButton Command="ScrollBar.PageRightCommand" Style="{StaticResource Blank}"/></Track.IncreaseRepeatButton></Track>
+    </ControlTemplate></Setter.Value></Setter></Trigger></Style.Triggers>
+  </Style>
+  <!-- a long list that only builds the rows in view -->
+  <Style x:Key="list" TargetType="ItemsControl">
+    <Setter Property="Focusable" Value="False"/><Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/><Setter Property="VirtualizingPanel.ScrollUnit" Value="Pixel"/><Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+    <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></Setter.Value></Setter>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ItemsControl"><ScrollViewer x:Name="Scroll" CanContentScroll="True" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False"><ItemsPresenter/></ScrollViewer></ControlTemplate></Setter.Value></Setter>
+  </Style>
+</ResourceDictionary>

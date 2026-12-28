@@ -1,6 +1,6 @@
 # PhoneLink for Windows
 
-Phone notifications, calls, clipboard, files, touchpad and keyboard, and both screens. It works with the same phone app as the Linux version.
+Phone notifications, calls, clipboard, files, photos, calendar, both screens, the phone as a webcam or second screen, and one mouse and keyboard for both. It looks and works like the Linux version, with the same phone app.
 
 **Download `PhoneLink.exe` from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases)** and start it. Nothing to install. Windows 10 (2004) or 11, 64-bit.
 
@@ -11,12 +11,21 @@ This is a first version: it has been tested with Wine on Linux, not yet on a Win
 * Windows warns about programs without a paid signature: **More info → Run anyway**.
 * The firewall asks once. Allow **private networks**, or files and screens can't get through (port 53318).
 * Install `NotifyBridge.apk` on the phone.
-* Open **Pairing → Show pairing code** on the PC and scan it with PhoneLink on the phone (**Add a computer → Scan a computer QR code**). For the first pairing, keep Windows' Bluetooth settings open.
+* Choose **Pair a device** on the PC and scan it with PhoneLink on the phone (**Add a computer → Scan a computer QR code**). For the first pairing, keep Windows' Bluetooth settings open.
 * Settings and a log are in `%LOCALAPPDATA%\PhoneLink`.
+
+## What needs something extra
+
+Windows lets no ordinary program add these, so they need a one-time step:
+
+* **Phone as webcam**: turn on the virtual camera on the Camera & Mic page. Windows asks for approval, because PhoneLink puts a small camera DLL ([source](camera/camera.cpp)) into `Program Files\PhoneLink`. 64-bit desktop apps and browsers see it; the Windows Camera app doesn't.
+* **Phone as microphone**: a virtual audio cable, such as [VB-CABLE](https://vb-audio.com/Cable/).
+* **Phone as second screen**: a virtual display driver, such as [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases). The Screen Extension page then finds it.
+* **Connecting over the internet**: a free Cloudflare account and Node.js; Settings → Internet access → Set up.
 
 ## Not in the Windows version
 
-Phone as webcam or microphone, extra screen, shared mouse, connecting over the internet, Wi-Fi Direct, touchpad gestures, photo backup, calendar and unlocking the PC. Files and screens need the phone and the PC on the same network; the phone's hotspot works.
+Unlocking the PC from the phone. That needs a credential provider, a part that runs inside Windows' sign-in screen.
 
 ## Building
 
@@ -25,6 +34,12 @@ Needs the .NET 10 SDK, on Linux or Windows: `./build.sh`
     dotnet run -c Release --project tests/PhoneLink.Tests -- unit
 
 `tests/PhoneLink.Tests/phone_test.py` plays the phone with the Linux version's own code. `PHONELINK_TEST_PORT=54401` makes `PhoneLink.exe` listen on that port of the PC itself instead of Bluetooth, for testing.
+
+The virtual camera is built separately, with [Zig](https://ziglang.org) as the C++ compiler: `camera/build.sh`. The result is in `src/PhoneLink/native`. `tools/icons.py` makes `icons.txt` from the GNOME icons.
+
+## Icons
+
+From the [Adwaita icon theme](https://gitlab.gnome.org/GNOME/adwaita-icon-theme) by the GNOME Project ([licence](third_party/adwaita-icons-LICENSE.txt)).
 
 ## FFmpeg
 

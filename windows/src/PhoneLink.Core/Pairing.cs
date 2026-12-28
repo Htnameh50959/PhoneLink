@@ -13,6 +13,8 @@ public sealed class TrustedPhone
     public string Name { get; set; } = "";
     public string Secret { get; set; } = "";
     public string Fingerprint { get; set; } = "";
+    /// <summary>For the internet link: it only ever travels over Bluetooth.</summary>
+    public string InternetKey { get; set; } = "";
     public DateTime Added { get; set; }
 }
 
@@ -83,6 +85,16 @@ public sealed class Trust(string file, Func<string?> computerAddress)
             (p.Fingerprint, p.Name) = (fingerprint, name); Save();
         }
     }
+    public string InternetKeyFor(string address)
+    {
+        lock (_gate)
+        {
+            if (Load().Find(x => x.Address == address) is not { Fingerprint.Length: > 0 } p) return "";
+            if (p.InternetKey.Length != 64) { p.InternetKey = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)); Save(); }
+            return p.InternetKey;
+        }
+    }
+    public IReadOnlyList<RelayKey> InternetKeys { get { lock (_gate) return [.. Load().Where(p => p.InternetKey.Length == 64 && p.Fingerprint.Length > 0).DistinctBy(p => p.Fingerprint).Select(p => new RelayKey(p.Fingerprint, p.Address, p.Name, Convert.FromHexString(p.InternetKey)))]; } }
     public void Forget(string address) { lock (_gate) { Load().RemoveAll(p => p.Address == address); Save(); } }
 
     public static string PhoneMac(string secret, string nonce, string computer) => Mac(secret, $"phonelink-auth-v1|{nonce}|{computer.ToUpperInvariant()}");
@@ -105,22 +117,29 @@ public sealed class PhoneConnection : IDisposable
     int _wrong;
 
     public string Address { get; }
-    public string Name { get; private set; }
+    /// <summary>What the phone calls itself.</summary>
+    public string OwnName { get; private set; }
+    /// <summary>The name given to it on this computer, if any.</summary>
+    public string Nick { get; set; } = "";
+    public string Name => Nick.Length > 0 ? Nick : OwnName;
+    public DateTime Since { get; } = DateTime.Now;
     public string Fingerprint { get; private set; } = "";
     public int Port { get; private set; } = 53318;
     public List<string> Ips { get; private set; } = [];
     public HashSet<string> Can { get; private set; } = [];
     public bool Verified { get; private set; }
+    /// <summary>Through the relay instead of over Bluetooth. Its key was proved before the first message.</summary>
+    public bool Internet { get; }
     JsonObject? _hello;
 
     /// <summary>The phone proved its key and said who it is.</summary>
     public event Action<PhoneConnection>? Ready;
     public event Action<PhoneConnection, JsonObject>? Message;
 
-    public PhoneConnection(Stream stream, string address, string name, Trust trust, Action<string> log)
+    public PhoneConnection(Stream stream, string address, string name, Trust trust, Action<string> log, bool internet = false)
     {
-        _s = stream; _trust = trust; _log = log;
-        Address = address.ToUpperInvariant(); Name = name;
+        Internet = Verified = internet; _s = stream; _trust = trust; _log = log;
+        Address = address.ToUpperInvariant(); OwnName = name;
         _writer = new Thread(Write) { IsBackground = true, Name = "to phone" }; _writer.Start();
     }
 
@@ -134,13 +153,13 @@ public sealed class PhoneConnection : IDisposable
     /// <summary>Reads until the phone leaves. Returns why it ended.</summary>
     public string Run()
     {
-        if (_trust.KeysFor(Address).Count == 0)
+        if (!Internet && _trust.KeysFor(Address).Count == 0)
         {
             Send(new() { ["type"] = "auth_failed", ["reason"] = "This computer doesn't know the phone: scan the QR code in PhoneLink on the computer" });
             return "not paired";
         }
         _nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
-        Send(new() { ["type"] = "auth_challenge", ["v"] = 1, ["nonce"] = _nonce });
+        if (!Internet) Send(new() { ["type"] = "auth_challenge", ["v"] = 1, ["nonce"] = _nonce });
         // Someone who connects and says nothing doesn't get to hold the line.
         using var late = new Timer(_ => { if (!Verified) { _log($"{Name}: no key in time"); Dispose(); } }, null, 20000, Timeout.Infinite);
         try
@@ -192,7 +211,7 @@ public sealed class PhoneConnection : IDisposable
                         Verified = true;
                         Send(new() { ["type"] = "auth_ok", ["v"] = 1, ["mac"] = Trust.ComputerMac(key, _nonce) });
                         _nonce = "";
-                        _trust.Proved(Address, Name, key);
+                        _trust.Proved(Address, OwnName, key);
                         if (_hello != null) Introduce();
                         return true;
                     }
@@ -208,15 +227,16 @@ public sealed class PhoneConnection : IDisposable
     void Introduce()
     {
         if (_hello == null) return;
-        Name = _hello.Str("phone") is { Length: > 0 } n ? n : Name;
+        OwnName = _hello.Str("phone") is { Length: > 0 } n ? n : OwnName;
         Fingerprint = _hello.Str("fingerprint"); Port = _hello.Int("port", 53318);
         Ips = [.. _hello.Strings("ips")]; Can = [.. _hello.Strings("capabilities")];
-        if (Fingerprint.Length > 0) _trust.Learn(Address, Name, Fingerprint);
+        if (Fingerprint.Length > 0 && !Internet) _trust.Learn(Address, OwnName, Fingerprint);
         Ready?.Invoke(this);
     }
 
     public bool Send(JsonObject m)
     {
+        if (Internet && Relay.BluetoothOnly.Contains(m.Str("type"))) return false;
         var data = Encoding.UTF8.GetBytes(m.ToJsonString() + "\n");
         try { return _out.TryAdd(data); } catch (InvalidOperationException) { return false; }        // hung up
     }

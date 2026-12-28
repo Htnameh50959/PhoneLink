@@ -16,6 +16,8 @@ public sealed class Batch
 {
     public required bool Sending; public required string Peer; public required int Files; public required long Total;
     public long Done; public int FilesDone; public bool Finished, Failed; public string Current = "", Error = ""; public DateTime Started = DateTime.UtcNow;
+    /// <summary>Asked for from here, not sent by the phone; where it was saved; put straight into a phone folder (can't be paused).</summary>
+    public bool Fetched, Direct; public string Saved = "";
     public CancellationTokenSource Stop { get; } = new();
 }
 public sealed record Offer(string From, IReadOnlyList<string> Names, long Total);
@@ -42,6 +44,8 @@ public sealed partial class Transfer : IDisposable
     public string Fingerprint { get; }
     public string Alias { get; }
     public int Port => _http.Port;
+    /// <summary>Phones that arrive through the internet relay come from this computer itself: not an address to look for them at later.</summary>
+    public bool IgnoreLocal { get; set; }
     public string Folder { get; set; }
     public volatile bool Paused;
     /// <summary>Asks the person whether to take these files.</summary>
@@ -170,7 +174,7 @@ public sealed partial class Transfer : IDisposable
         switch (r.Method, r.Path)
         {
             case ("GET", Api + "/info"): r.Reply(200, Info(false)); break;
-            case ("POST", Api + "/register"): var o = r.Json(); if (o.Str("fingerprint") is { Length: > 0 } fp && fp != Fingerprint) Remember(r.Ip, o); r.Reply(200, Info(false)); break;
+            case ("POST", Api + "/register"): var o = r.Json(); if (o.Str("fingerprint") is { Length: > 0 } fp && fp != Fingerprint && !(IgnoreLocal && r.Ip.StartsWith("127."))) Remember(r.Ip, o); r.Reply(200, Info(false)); break;
             case ("POST", Api + "/prepare-upload"): Prepare(r); break;
             case ("POST", Api + "/upload"): Upload(r); break;
             case ("GET", Api + "/offset"): Offset(r); break;
@@ -190,7 +194,7 @@ public sealed partial class Transfer : IDisposable
         return n is "" or "." or ".." ? "file" : n;
     }
 
-    static string Free(string folder, string name)
+    public static string Free(string folder, string name)
     {
         var (b, e) = (Path.GetFileNameWithoutExtension(name), Path.GetExtension(name)); var p = Path.Combine(folder, name);
         for (int n = 1; File.Exists(p) || Directory.Exists(p) || File.Exists(p + ".part"); n++) p = Path.Combine(folder, $"{b} ({n}){e}");
@@ -362,15 +366,68 @@ public sealed partial class Transfer : IDisposable
     }
 
     // ------------------------------------------------------------ the phone's own files --
-    public Task<JsonObject?> Phone(Peer p, string key, string what, string query = "") => Call(p, "GET", $"/phone/{what}?key={key}{query}", null, 20);
-
-    public async Task Fetch(Peer p, string key, string path, string folder, Batch b)
+    public sealed class PhoneSaidNo(string why, int code, string permission) : IOException(why) { public int Code => code; public string Permission => permission; }
+    public static PhoneSaidNo No(int status, string text) { JsonObject? j = null; try { j = JsonNode.Parse(text) as JsonObject; } catch (JsonException) { } return new(j?.Str("message") is { Length: > 0 } m ? m : $"The phone answered {status}", status, j?.Str("permission") ?? ""); }
+    async Task<byte[]> AskPhone(Peer p, string key, string method, string what, string query, double seconds, byte[]? body = null)
     {
-        var to = Free(folder, SafeName(path)); var part = to + ".part"; var stop = b.Stop.Token;
+        using var late = new CancellationTokenSource(TimeSpan.FromSeconds(seconds)); using var q = new HttpRequestMessage(new HttpMethod(method), $"http://{p.Ip}:{p.Port}{Api}/phone/{what}?key={key}{query}");
+        if (method == "POST") q.Content = new ByteArrayContent(body ?? []);
+        using var r = await _client.SendAsync(q, late.Token); var data = await r.Content.ReadAsByteArrayAsync(late.Token);
+        return r.IsSuccessStatusCode ? data : throw No((int)r.StatusCode, Encoding.UTF8.GetString(data));
+    }
+    public Task<byte[]> PhoneBytes(Peer p, string key, string what, string query, string method = "GET", byte[]? body = null) => AskPhone(p, key, method, what, query, 45, body);
+
+    /// <summary>One file from the phone into <paramref name="path"/>, without a card: for the photo backup. Nothing is left behind if it fails.</summary>
+    public async Task<long> Save(Peer p, string key, string what, string query, string path, CancellationToken stop)
+    {
+        var part = path + ".part";
+        try
+        {
+            using var r = await _client.GetAsync($"http://{p.Ip}:{p.Port}{Api}/phone/{what}?key={key}{query}", HttpCompletionOption.ResponseHeadersRead, stop);
+            if (!r.IsSuccessStatusCode) throw No((int)r.StatusCode, await r.Content.ReadAsStringAsync(stop));
+            long n; await using (var f = File.Create(part)) { await using var s = await r.Content.ReadAsStreamAsync(stop); await s.CopyToAsync(f, 256 << 10, stop); n = f.Length; }
+            if (r.Content.Headers.ContentLength is { } want && want != n) throw new IOException("the connection was lost");
+            File.Move(part, path); return n;
+        }
+        catch { try { File.Delete(part); } catch (IOException) { } throw; }
+    }
+
+    /// <summary>Puts files into one of the phone's folders, or into its photos (folder null).</summary>
+    public async Task Put(Peer p, string key, IReadOnlyList<string> paths, string? folder, Batch b)
+    {
+        var stop = b.Stop.Token;
+        try
+        {
+            foreach (var path in paths)
+            {
+                long at = 0, before = b.Done; b.Current = Path.GetFileName(path); var name = Uri.EscapeDataString(b.Current);
+                for (int go = 0; ; go++)
+                {
+                    await using var src = Open(path); src.Seek(at, SeekOrigin.Begin); b.Done = before + at;
+                    var where = folder == null ? $"media/upload?key={key}&name={name}" : $"files/put?key={key}&dir={Uri.EscapeDataString(folder)}&name={name}&size={src.Length}&offset={at}&conflict=rename";
+                    using var m = new HttpRequestMessage(HttpMethod.Post, $"http://{p.Ip}:{p.Port}{Api}/phone/{where}") { Content = new Body(src, src.Length - at, n => { b.Done += n; Progress?.Invoke(b); }, () => false, stop) };
+                    using var r = await _client.SendAsync(m, stop); var text = await r.Content.ReadAsStringAsync(stop);
+                    if (r.IsSuccessStatusCode) break;
+                    // The phone already has the start of this file: go on from there.
+                    if (r.StatusCode == HttpStatusCode.Conflict && go < 3 && JsonNode.Parse(text) is JsonObject j && j.ContainsKey("offset") && j.Num("offset") is >= 0 and var o && o <= src.Length) { at = (long)o; continue; }
+                    throw No((int)r.StatusCode, text);
+                }
+                b.FilesDone++;
+            }
+            _log($"Files: put {b.Files} on {p.Name}");
+        }
+        catch (Exception e) when (Expected(e) || e is UnauthorizedAccessException) { b.Failed = true; b.Error = stop.IsCancellationRequested ? "Stopped" : e.Message; _log($"Files: putting files on {p.Name}: {b.Error}"); }
+        finally { b.Finished = true; Progress?.Invoke(b); }
+    }
+
+    /// <param name="what">files/get or media/file, with what it needs in query.</param>
+    public async Task Fetch(Peer p, string key, string what, string query, string name, string folder, Batch b)
+    {
+        var to = Free(folder, SafeName(name)); var part = to + ".part"; var stop = b.Stop.Token;
         try
         {
             Directory.CreateDirectory(folder);
-            using var r = await _client.GetAsync($"http://{p.Ip}:{p.Port}{Api}/phone/files/get?key={key}&path={Uri.EscapeDataString(path)}", HttpCompletionOption.ResponseHeadersRead, stop);
+            using var r = await _client.GetAsync($"http://{p.Ip}:{p.Port}{Api}/phone/{what}?key={key}{query}", HttpCompletionOption.ResponseHeadersRead, stop);
             if (!r.IsSuccessStatusCode) throw new IOException(Reason(await r.Content.ReadAsStringAsync(stop)) ?? $"the phone answered {(int)r.StatusCode}");
             await using (var f = File.Create(part)) await using (var s = await r.Content.ReadAsStreamAsync(stop))
             {
@@ -378,7 +435,7 @@ public sealed partial class Transfer : IDisposable
                 while ((n = await s.ReadAsync(buf, stop)) > 0) { await f.WriteAsync(buf.AsMemory(0, n), stop); b.Done += n; Progress?.Invoke(b); }
                 if (r.Content.Headers.ContentLength is { } want && want != f.Length) throw new IOException("the connection was lost");
             }
-            File.Move(part, to); b.FilesDone++; Received?.Invoke(p.Name, [to], folder);
+            File.Move(part, to); b.Saved = to; b.FilesDone++; Received?.Invoke(p.Name, [to], folder);
         }
         catch (Exception e) when (Expected(e) || e is UnauthorizedAccessException) { b.Failed = true; b.Error = stop.IsCancellationRequested ? "Stopped" : e.Message; try { File.Delete(part); } catch (IOException) { } }
         finally { b.Finished = true; Progress?.Invoke(b); }

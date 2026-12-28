@@ -1,0 +1,6 @@
+The icons in src/PhoneLink/icons.txt are from the Adwaita icon theme by the GNOME Project
+(https://www.gnome.org, https://gitlab.gnome.org/GNOME/adwaita-icon-theme), converted from SVG
+to WPF path data with tools/icons.py. The shapes are unchanged.
+
+They are used under the Creative Commons Attribution-Share Alike 3.0 United States License:
+https://creativecommons.org/licenses/by-sa/3.0/us/

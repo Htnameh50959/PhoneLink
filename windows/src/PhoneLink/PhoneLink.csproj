@@ -6,6 +6,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="app.ico" />
+    <EmbeddedResource Include="../../../cloudflare/relay-worker/worker.js" LogicalName="worker.js" />
+    <EmbeddedResource Include="../../../cloudflare/relay-worker/wrangler.toml" LogicalName="wrangler.toml" />
+    <EmbeddedResource Include="native/PhoneLinkCamera.dll" LogicalName="PhoneLinkCamera.dll" />
+    <EmbeddedResource Include="icons.txt" LogicalName="icons.txt" />
     <EmbeddedResource Include="../../third_party/ffmpeg.exe.gz" LogicalName="ffmpeg.exe.gz" />
     <ProjectReference Include="../WinCommon/WinCommon.csproj" />
     <ProjectReference Include="../PhoneLink.Core/PhoneLink.Core.csproj" />

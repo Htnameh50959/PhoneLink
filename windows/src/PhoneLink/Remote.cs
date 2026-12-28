@@ -21,7 +21,7 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
     static readonly Dictionary<string, ushort> Keys = new()
     {
         ["Return"] = 0x0D, ["BackSpace"] = 0x08, ["Tab"] = 0x09, ["Escape"] = 0x1B, ["Delete"] = 0x2E, ["Home"] = 0x24, ["Left"] = 0x25, ["Up"] = 0x26, ["Right"] = 0x27, ["Down"] = 0x28,
-        ["Page_Up"] = 0x21, ["Page_Down"] = 0x22, ["End"] = 0x23, ["Insert"] = 0x2D, ["Print"] = 0x2C, ["Menu"] = 0x5D, ["space"] = 0x20, ["Shift"] = 0xA0, ["Control"] = 0xA2, ["Alt"] = 0xA4, ["Super"] = 0x5B,
+        ["Page_Up"] = 0x21, ["Page_Down"] = 0x22, ["End"] = 0x23, ["Insert"] = 0x2D, ["Print"] = 0x2C, ["Menu"] = 0x5D, ["space"] = 0x20, ["Shift"] = 0xA0, ["Control"] = 0xA2, ["Alt"] = 0xA4, ["Super"] = 0x5B, ["KP_Add"] = 0x6B, ["KP_Subtract"] = 0x6D,
         ["F1"] = 0x70, ["F2"] = 0x71, ["F3"] = 0x72, ["F4"] = 0x73, ["F5"] = 0x74, ["F6"] = 0x75, ["F7"] = 0x76, ["F8"] = 0x77, ["F9"] = 0x78, ["F10"] = 0x79, ["F11"] = 0x7A, ["F12"] = 0x7B,
     };
     double _restX, _restY, _wheelX, _wheelY;
@@ -32,13 +32,17 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
     {
         var e = m.Str("e");
         if (e is "key" or "text" ? !s.Keyboard : !s.Pointer) return;
-        if (m.Str("target") == "extension") return;
+        bool second = m.Str("target") == "extension"; if (second && Extension == null) return;
+        Interlocked.Exchange(ref _lastInput, DateTime.Now.Ticks);
         if (_screenOff) { _screenOff = false; ScreenPower(true); }
         switch (e)
         {
             case "move":
                 _restX += Math.Clamp(m.Num("dx"), -4000, 4000); _restY += Math.Clamp(m.Num("dy"), -4000, 4000); int dx = (int)_restX, dy = (int)_restY; _restX -= dx; _restY -= dy;
                 if ((dx | dy) != 0 && GetCursorPos(out var at)) SetCursorPos(at.X + dx, at.Y + dy); break;       // exact, without Windows' own acceleration on top
+            case "abs" when second: var on = Extension!.Value; SetCursorPos(on.X + (int)(Math.Clamp(m.Num("x"), 0, 1) * (on.Width - 1)), on.Y + (int)(Math.Clamp(m.Num("y"), 0, 1) * (on.Height - 1))); break;
+            case "gesture": if (s.Gestures) Gesture(m.Str("id"), m.Str("detail")); break;
+            case "window": if (s.Gestures) DragWindow(m.Str("a"), m.Num("dx"), m.Num("dy")); break;
             case "abs": Mouse(0x8001, (int)(Math.Clamp(m.Num("x"), 0, 1) * 65535), (int)(Math.Clamp(m.Num("y"), 0, 1) * 65535)); break;
             case "button":
                 var (down, up) = m.Str("b") switch { "right" => (0x8u, 0x10u), "middle" => (0x20u, 0x40u), _ => (0x2u, 0x4u) };
@@ -53,6 +57,53 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
             case "text": Type(m.Str("text")); break;
         }
     }
+
+    /// <summary>The touchpad gestures of the phone and what they do here: the Windows shortcut for what they do on Linux.</summary>
+    static readonly Dictionary<string, string> Gestures = new()
+    {
+        ["S01"] = "volume-up", ["S02"] = "volume-down", ["S03"] = "brighter", ["S04"] = "dimmer", ["S07"] = "next", ["S08"] = "previous", ["S09"] = "previous", ["S10"] = "play", ["S11"] = "next",
+        ["E01"] = "Alt+Left", ["E03"] = "Alt+Right", ["E05"] = "Super+n", ["E07"] = "Super", ["E09"] = "Super+x", ["E10"] = "Super+n", ["E11"] = "Super+a", ["E12"] = "Super+t", ["E15"] = "Alt+Tab",
+        ["T01"] = "Super+Tab", ["T02"] = "notepad", ["T03"] = "screensaver", ["T04"] = "Super+d", ["T05"] = "Super+Tab", ["T06"] = "Super+n", ["T07"] = "lock", ["T08"] = "display-off", ["T09"] = "Super+e", ["T10"] = "Print",
+        ["G12"] = "Super+Tab", ["G13"] = "Super+d", ["G14"] = "Control+Super+Left", ["G15"] = "Control+Super+Right", ["G16"] = "move-window", ["G17"] = "Super", ["G18"] = "Super+d", ["G19"] = "Super+Tab", ["G20"] = "Super+d", ["G21"] = "Control+Super+Left", ["G22"] = "Control+Super+Right",
+        ["A08"] = "zoom", ["A09"] = "Super+a", ["A10"] = "Control+Shift+Escape", ["A11"] = "Print", ["A12"] = "Super+m",
+    };
+    int _dimming;
+    void Gesture(string id, string detail)
+    {
+        if (!Gestures.TryGetValue(id, out var what)) return;
+        void Tap(ushort vk) { Key(vk, true); Key(vk, false); }
+        switch (what)
+        {
+            case "volume-up": if (s.Media) Tap(0xAF); break; case "volume-down": if (s.Media) Tap(0xAE); break; case "next": if (s.Media) Tap(0xB0); break; case "previous": if (s.Media) Tap(0xB1); break; case "play": if (s.Media) Tap(0xB3); break;
+            case "brighter" or "dimmer": if (s.Media && Interlocked.Exchange(ref _dimming, 1) == 0) Task.Run(() => { try { if (Brightness() is { } b) SetBrightness(b + (what == "brighter" ? 5 : -5)); } catch (Exception e) { AppHost.Log($"brightness: {e.Message}"); } finally { _dimming = 0; } }); break;
+            case "lock": if (s.Power) LockWorkStation(); break; case "display-off": if (s.Power) Power("screen_off", ""); break; case "notepad": Process.Start(new ProcessStartInfo("notepad.exe") { UseShellExecute = true })?.Dispose(); break; case "screensaver": PostMessage(0xFFFF, 0x0112, 0xF140, 0); break;
+            case "zoom": Press(detail == "in" ? "KP_Add" : "KP_Subtract", ["Super"]); break; case "move-window": break;
+            case "Super": Tap(Keys["Super"]); break;
+            default: var k = what.Split('+'); Press(k[^1], [.. k[..^1]]); break;
+        }
+    }
+
+    nint _held; double _heldX, _heldY;
+    /// <summary>Three fingers move the window in front.</summary>
+    void DragWindow(string a, double dx, double dy)
+    {
+        if (a == "end") { _held = 0; return; }
+        if (a == "begin")
+        {
+            _held = GetForegroundWindow(); if (_held == GetShellWindow() || !GetWindowRect(_held, out var r0)) { _held = 0; return; }
+            if (IsZoomed(_held)) { ShowWindow(_held, 9); GetWindowRect(_held, out r0); } (_heldX, _heldY) = (r0.L, r0.T); return;
+        }
+        if (_held == 0) return; _heldX += Math.Clamp(dx, -4000, 4000); _heldY += Math.Clamp(dy, -4000, 4000); SetWindowPos(_held, 0, (int)_heldX, (int)_heldY, 0, 0, 0x4015);       // size, order and focus stay; without waiting for it
+    }
+    struct RECT { public int L, T, R, B; }
+    [DllImport("user32")] static extern nint GetForegroundWindow();
+    [DllImport("user32")] static extern nint GetShellWindow();
+    [DllImport("user32")] static extern bool GetWindowRect(nint h, out RECT r);
+    [DllImport("user32")] static extern bool IsZoomed(nint h);
+    [DllImport("user32")] static extern bool ShowWindow(nint h, int how);
+    [DllImport("user32")] static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int ht, uint flags);
+    /// <summary>A click where the pointer already is.</summary>
+    public static void ClickHere() { Mouse(2); Mouse(4); }
 
     static void Press(string key, List<string> mods)
     {
@@ -87,17 +138,17 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
     static void Send(INPUT i) => SendInput(1, [i], Marshal.SizeOf<INPUT>());
 
     // ------------------------------------------------------------ buttons --
-    public async Task Command(JsonObject m)
+    public async Task Command(JsonObject m, string phone = "")
     {
         string cmd = m.Str("cmd"), action = m.Str("action");
         bool allowed = cmd switch { "media" or "volume" or "brightness" => s.Media, "power" => s.Power, "run" => s.Commands, _ => true };
-        if (!allowed) { send(new() { ["type"] = "remote_status", ["error"] = $"{char.ToUpper(cmd[0])}{cmd[1..]} is turned off on this computer (PhoneLink → Remote control)" }); return; }
+        if (!allowed) { send(new() { ["type"] = "remote_status", ["error"] = $"{char.ToUpper(cmd[0])}{cmd[1..]} is turned off on this computer (PhoneLink → Remote PC)" }); return; }
         string? error = null, notice = null;
         try
         {
             switch (cmd)
             {
-                case "screen": if (m.Str("token") is { Length: >= 32 and <= 256 } t) { foreach (var old in _tokens.Where(x => x.Value < DateTime.UtcNow)) _tokens.TryRemove(old.Key, out _); _tokens[t] = DateTime.UtcNow.AddMinutes(15); } return;
+                case "screen": if (m.Str("token") is { Length: >= 32 and <= 256 } t) { foreach (var old in _tokens.Where(x => x.Value.Until < DateTime.UtcNow)) _tokens.TryRemove(old.Key, out _); _tokens[t] = (DateTime.UtcNow.AddMinutes(15), phone); } return;
                 case "media": await Media(action, m); await Task.Delay(250); break;
                 case "volume": using (var v = new SpeakerVolume()) { var now = v.Level; if (action == "mute") v.Muted = !v.Muted; else { v.Level = action switch { "up" => now + .05f, "down" => now - .05f, "set" => (float)m.Num("value", now), _ => now }; if (action is "up" or "set") v.Muted = false; } } break;
                 case "brightness": var b = Brightness() ?? throw new InvalidOperationException("This screen's brightness can't be changed from Windows"); SetBrightness(action switch { "up" => b + 10, "down" => b - 10, "set" => m.Int("value", b), _ => b }); break;
@@ -120,12 +171,15 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
         {
             ["type"] = "remote_status", ["volume"] = level == null ? null : Math.Round(level.Value, 2), ["muted"] = muted, ["brightness"] = await Task.Run(Brightness),
             ["battery"] = battery ? new JsonObject { ["percent"] = (int)Math.Round(p.BatteryLifePercent * 100), ["charging"] = p.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online } : null,
-            ["player"] = await Player(), ["commands"] = new JsonArray([.. Commands().Select(c => (JsonNode)c.Name)]), ["screen"] = true, ["display_on"] = !_screenOff, ["locked"] = Locked, ["gestures"] = new JsonArray(),
+            ["player"] = await Player(), ["commands"] = new JsonArray([.. Commands().Select(c => (JsonNode)c.Name)]), ["screen"] = true, ["display_on"] = !_screenOff, ["locked"] = Locked, ["gestures"] = new JsonArray(s.Gestures && s.Pointer ? [.. Gestures.Keys.Select(k => (JsonNode)k)] : []),
         };
     }
     public volatile bool Locked;
 
     static async Task<GlobalSystemMediaTransportControlsSession?> Session() { try { return (await GlobalSystemMediaTransportControlsSessionManager.RequestAsync()).GetCurrentSession(); } catch (Exception) { return null; } }
+    /// <summary>What plays on this computer: app, title, artist, playing.</summary>
+    public static Task<JsonObject?> Playing() => Player();
+    public static Task Play(string action) => Media(action, []);
     static async Task<JsonObject?> Player()
     {
         if (await Session() is not { } x) return null;
@@ -206,34 +260,51 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
     }
 
     // ------------------------------------------------------------ this screen on the phone --
-    readonly ConcurrentDictionary<string, DateTime> _tokens = new();
+    readonly ConcurrentDictionary<string, (DateTime Until, string Phone)> _tokens = new();
     int _viewer;
+    int _watching; long _lastInput;
+    public int Watching => _watching;
+    /// <summary>When the phone last moved the pointer or typed here.</summary>
+    public DateTime? LastInput => _lastInput == 0 ? null : new DateTime(Interlocked.Read(ref _lastInput));
+    int _second;
+    /// <summary>Where the display the phone shows as a second screen is, while it does.</summary>
+    public System.Drawing.Rectangle? Extension { get; private set; }
+    public event Action? Extended;
+    public void StopExtension() => Interlocked.Increment(ref _second);
+    public void StopWatching() => Interlocked.Increment(ref _viewer);
+    /// <summary>The address of the phone that a token came from.</summary>
+    public string PhoneOf(string t) => _tokens.TryGetValue(t, out var x) ? x.Phone : "";
     public bool TokenOk(string t)
     {
-        for (int i = 0; i < 50 && t.Length > 0; i++) { if (_tokens.TryGetValue(t, out var until) && until > DateTime.UtcNow) return true; Thread.Sleep(100); }      // the token may still be on its way over Bluetooth
+        for (int i = 0; i < 50 && t.Length > 0; i++) { if (_tokens.TryGetValue(t, out var known) && known.Until > DateTime.UtcNow) return true; Thread.Sleep(100); }      // the token may still be on its way over Bluetooth
         return false;
     }
 
     public void ServeScreen(Request r)
     {
         if (!TokenOk(r.Q("token"))) { r.Refuse(403, "Not allowed"); return; }
-        if (s.PrivacyMode) { r.Refuse(403, "Privacy mode is on: the computer's screen isn't shared. Turn it off in PhoneLink → Remote control on the computer."); return; }
-        if (!s.Screen) { r.Refuse(403, "Screen viewing is turned off on the computer (PhoneLink → Remote control)"); return; }
-        if (r.Q("virtual") == "1") { r.Refuse(503, "Using the phone as an extra screen isn't available on Windows"); return; }
+        if (s.PrivacyMode) { r.Refuse(403, "Privacy mode is on: the computer's screen isn't shared. Turn it off in PhoneLink → Remote PC on the computer."); return; }
+        if (!s.Screen) { r.Refuse(403, "Screen viewing is turned off on the computer (PhoneLink → Remote PC)"); return; }
         if (Locked) { r.Refuse(503, "The computer is locked."); return; }
-        int me = Interlocked.Increment(ref _viewer);        // a new viewer takes over from the old one
-        using var cap = new ScreenCapture(AppHost.Log);
-        int want = r.QInt("w", 1280), q = Math.Clamp(r.QInt("q", 60), 20, 95), fps = Math.Clamp(r.QInt("fps", 20), 2, 30); bool full = r.Q("chroma") == "444";
-        var (w, h) = Pictures.Fit(cap.Width, cap.Height, want <= 0 ? cap.Width : Math.Clamp(want, 320, 3840), 4320);
-        var small = new byte[w * h * 4]; var last = new byte[cap.Width * cap.Height * 4]; bool first = true;
+        bool second = r.Q("virtual") == "1"; var on = second ? Displays.Pick(s.Extension.Monitor) : null;
+        if (second && on == null) { r.Refuse(503, "This computer has no virtual display yet. Set it up in PhoneLink → Screen Extension on the computer."); return; }
+        if (on != null) Displays.Shape(on, r.QInt("vw", 1920), r.QInt("vh", 1080));
+        int me = second ? Interlocked.Increment(ref _second) : Interlocked.Increment(ref _viewer); int Turn() => second ? _second : _viewer;        // a new viewer takes over from the old one
+        using var cap = new ScreenCapture(AppHost.Log, on?.Name); if (second) { Extension = Displays.Bounds(on!); Extended?.Invoke(); }
+        int want = r.QInt("w", 1280), q = Math.Clamp(r.QInt("q", 60), 20, 95), fps = second ? Math.Clamp(r.QInt("vfps", 30), 2, 60) : Math.Clamp(r.QInt("fps", 20), 2, 30); if (second) want = 0; bool full = r.Q("chroma") == "444";
+        // Over the internet (its relay reaches us from this computer itself) the picture follows the speed of the link.
+        var adapt = r.Ip.StartsWith("127.") ? new ScreenQuality(want is > 0 and <= 960) : null; int w = 0, h = 0; byte[] small = [];
+        void Use() { if (adapt is { Now: var l }) (want, q, fps, full) = (l.Width, l.Jpeg, l.Fps, l.Full);  (w, h) = Pictures.Fit(cap.Width, cap.Height, want <= 0 ? cap.Width : Math.Clamp(want, 320, 3840), 4320); small = new byte[w * h * 4]; } Use();
+        var last = new byte[cap.Width * cap.Height * 4]; bool first = true;
         r.Close = true;
         r.Head(200, "application/x-notifybridge-frames", $"Cache-Control: no-store\r\nX-Screen-Width: {cap.Width}\r\nX-Screen-Height: {cap.Height}\r\nConnection: close\r\n");
-        r.Socket.Socket.SendBufferSize = 192 * 1024;       // skip pictures on a slow network instead of falling behind
+        r.Socket.Socket.SendBufferSize = adapt != null ? 16 * 1024 : 192 * 1024;       // skip pictures on a slow network instead of falling behind
         AppHost.Log($"Screen: {r.Ip} is watching ({w}x{h}, {fps} fps)");
         var head = new byte[12]; var clock = Stopwatch.StartNew(); double next = 0, told = 0; int n = 0;
+        Interlocked.Increment(ref _watching);
         try
         {
-            while (me == _viewer && s.Screen && !s.PrivacyMode && !Locked)
+            while (me == Turn() && s.Screen && !s.PrivacyMode && !Locked)
             {
                 double wait = next - clock.Elapsed.TotalSeconds; if (wait > 0) Thread.Sleep((int)(wait * 1000) + 1);
                 next = clock.Elapsed.TotalSeconds + 1.0 / fps;
@@ -242,10 +313,11 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
                 else if (clock.Elapsed.TotalSeconds - told < 1) continue;
                 told = clock.Elapsed.TotalSeconds;
                 System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(head, jpeg.Length); System.Buffers.Binary.BinaryPrimitives.WriteInt64BigEndian(head.AsSpan(4), DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-                r.Socket.Write(head); r.Socket.Write(jpeg);
+                var start = clock.Elapsed.TotalSeconds; r.Socket.Write(head); r.Socket.Write(jpeg);
+                if (adapt != null && jpeg.Length > 0 && adapt.Sent(clock.Elapsed.TotalSeconds - start)) { Use(); first = true; AppHost.Log($"Screen: now {w}px, quality {q}, up to {fps} fps"); }
             }
         }
-        finally { AppHost.Log($"Screen: {r.Ip} stopped watching ({n} pictures)"); }
+        finally { Interlocked.Decrement(ref _watching); if (second && me == _second) { Extension = null; Extended?.Invoke(); } AppHost.Log($"Screen: {r.Ip} stopped watching ({n} pictures)"); }
     }
 
     // ------------------------------------------------------------ terminal --
@@ -253,7 +325,7 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
     public void Terminal(JsonObject m)
     {
         void Closed(string why) => send(new() { ["type"] = "terminal_closed", ["reason"] = why });
-        if (!s.Terminal) { Closed("Terminal is turned off on the computer (PhoneLink → Remote control)"); return; }
+        if (!s.Terminal) { Closed("Terminal is turned off on the computer (PhoneLink → Remote PC)"); return; }
         try
         {
             switch (m.Str("action"))
@@ -265,6 +337,7 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
         }
         catch (Exception e) when (e is IOException or System.ComponentModel.Win32Exception or InvalidOperationException) { Closed($"Terminal error: {e.Message}"); }
     }
+    public bool HasTerminal => _shell?.Alive == true;
     public void EndTerminal() { _shell?.End("PhoneLink stopped"); _shell = null; }
 
     /// <summary>A command prompt whose text goes to the phone.</summary>

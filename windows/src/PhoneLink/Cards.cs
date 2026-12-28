@@ -15,9 +15,6 @@ namespace PhoneLinkApp;
 public class Card : Window
 {
     static readonly List<Card> Open = [];
-    static readonly Brush Back = Hex("#F2202024"), Edge = Hex("#38FFFFFF"), Plain = Hex("#2EFFFFFF");
-    public static readonly Brush Blue = Hex("#0A84FF"), Green = Hex("#28A745"), Red = Hex("#E5383B"), Dim = Hex("#B4B4BC");
-    static Brush Hex(string c) { var b = (Brush)new BrushConverter().ConvertFromString(c)!; b.Freeze(); return b; }
     protected readonly StackPanel Body = new();
     protected readonly WrapPanel Buttons = new() { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
     readonly DispatcherTimer _life = new();
@@ -26,8 +23,10 @@ public class Card : Window
     protected Card()
     {
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ShowInTaskbar = false; Topmost = true; ShowActivated = false; ResizeMode = ResizeMode.NoResize;
-        Width = 392; SizeToContent = SizeToContent.Height; Foreground = Brushes.White; FontFamily = new FontFamily("Segoe UI Variable, Segoe UI"); Title = "PhoneLink";
-        Content = new Border { Margin = new Thickness(10, 5, 10, 5), Padding = new Thickness(16, 14, 16, 14), CornerRadius = new CornerRadius(14), Background = Back, BorderBrush = Edge, BorderThickness = new Thickness(1), Child = new StackPanel { Children = { Body, Buttons } } };
+        Width = 392; SizeToContent = SizeToContent.Height; FontFamily = Ui.Font; this.Ink("text"); Title = "PhoneLink";
+        var face = new Round { Max = 20, Padding = new Thickness(18, 16, 18, 16), BorderThickness = new Thickness(1), Child = new StackPanel { Children = { Body, Buttons } } }.Fill("popover"); face.SetResourceReference(Border.BorderBrushProperty, "border");
+        // the shadow has its own shape behind: on the card itself it would blur the text
+        Content = new Grid { Margin = new Thickness(14, 6, 14, 10), Children = { new Border { CornerRadius = new CornerRadius(20), Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 2, Direction = 270, Opacity = .25 } }.Fill("popover"), face } };
         SourceInitialized += (_, _) => { var h = new WindowInteropHelper(this).Handle; SetWindowLongPtr(h, -20, GetWindowLongPtr(h, -20) | 0x80 | 0x08000000); };
         _life.Tick += (_, _) => { if (!IsMouseOver && !Stay) Close(); };
         SizeChanged += (_, _) => Arrange(); Closed += (_, _) => { _life.Stop(); Open.Remove(this); Arrange(); };
@@ -44,22 +43,21 @@ public class Card : Window
     /// <summary>Lets the person type into it.</summary>
     protected void TakeKeyboard() { Stay = true; var h = new WindowInteropHelper(this).Handle; SetWindowLongPtr(h, -20, GetWindowLongPtr(h, -20) & ~(nint)0x08000000); Activate(); }
 
-    protected static TextBlock Text(string t, double size, bool bold = false, Brush? b = null) => new() { Text = t, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, Foreground = b ?? Brushes.White, TextWrapping = TextWrapping.Wrap };
-    public Button Add(string label, Action run, Brush? color = null, bool close = true)
+    protected static TextBlock Text(string t, double size, bool bold = false, string ink = "text") => new TextBlock { Text = t, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap }.Ink(ink);
+    /// <param name="style">primary, danger, or empty for a grey one.</param>
+    public Button Add(string label, Action run, string style = "", bool close = true)
     {
-        var f = new FrameworkElementFactory(typeof(Border)); f.SetValue(Border.BackgroundProperty, color ?? Plain); f.SetValue(Border.CornerRadiusProperty, new CornerRadius(8)); f.SetValue(Border.PaddingProperty, new Thickness(14, 6, 14, 6)); f.AppendChild(new FrameworkElementFactory(typeof(ContentPresenter)));
-        var b = new Button { Template = new ControlTemplate(typeof(Button)) { VisualTree = f }, Content = Text(label, 13, true), Margin = new Thickness(0, 4, 8, 0), Cursor = Cursors.Hand, Focusable = false };
-        b.MouseEnter += (_, _) => b.Opacity = .8; b.MouseLeave += (_, _) => b.Opacity = 1;
-        b.Click += (_, _) => { if (close) Close(); run(); }; Buttons.Children.Add(b); Buttons.Visibility = Visibility.Visible; return b;
+        var b = Ui.Button(label, null, style, () => { if (close) Close(); run(); }); b.Margin = new Thickness(0, 6, 8, 0); b.Focusable = false;
+        Buttons.Children.Add(b); Buttons.Visibility = Visibility.Visible; return b;
     }
 
     protected void ReplyBox(IEnumerable<string> ready, Action<string> send)
     {
-        var box = new TextBox { FontSize = 13, MinHeight = 32, MaxHeight = 90, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0), MaxLength = 2000 };
+        var box = Ui.Field("Write a reply"); box.MaxHeight = 90; box.TextWrapping = TextWrapping.Wrap; box.Margin = new Thickness(0, 10, 0, 0); box.MaxLength = 2000;
         void Go(string t) { if (t.Trim().Length == 0) return; if (this is not CallCard) Close(); send(t.Trim()); box.Clear(); }
         box.PreviewKeyDown += (_, e) => { if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0) { e.Handled = true; Go(box.Text); } else if (e.Key == Key.Escape) Close(); };
-        Body.Children.Add(box); Buttons.Children.Clear(); foreach (var r in ready.Take(4)) Add(r, () => Go(r), null, false);
-        Add("Send", () => Go(box.Text), Blue, false); TakeKeyboard(); box.Focus();
+        Body.Children.Add(box); Buttons.Children.Clear(); foreach (var r in ready.Take(4)) Add(r, () => Go(r), "", false);
+        Add("Send", () => Go(box.Text), "primary", false); TakeKeyboard(); box.Focus();
     }
 
     [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] static extern nint GetWindowLongPtr(nint h, int i);
@@ -77,47 +75,69 @@ public sealed class NoteCard : Card
                 var i = new Image { Source = b, Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0) }; DockPanel.SetDock(i, Dock.Left); top.Children.Add(i);
             }
             catch (Exception e) when (e is NotSupportedException or IOException or COMException or ArgumentException) { }
-        var x = new TextBlock { Text = "✕", Foreground = Dim, Cursor = Cursors.Hand, Padding = new Thickness(8, 0, 0, 0), Background = Brushes.Transparent }; x.MouseLeftButtonUp += (_, _) => Close(); DockPanel.SetDock(x, Dock.Right); top.Children.Add(x);
-        top.Children.Add(Text(app, 12, false, Dim)); Body.Children.Add(top);
+        var x = Ui.Button(null, "window-close", "flat", Close, "Close"); x.MinWidth = x.MinHeight = 26; x.Padding = new Thickness(5); x.Margin = new Thickness(8, -4, -6, -4); x.Ink("text_dim"); x.Focusable = false; DockPanel.SetDock(x, Dock.Right); top.Children.Add(x);
+        top.Children.Add(Text(app, 12, false, "text_dim")); Body.Children.Add(top);
         Body.Children.Add(Text(title, 14.5, true));
-        if (text.Length > 0) { var t = Text(text, 13, false, Dim); t.MaxHeight = 130; t.TextTrimming = TextTrimming.CharacterEllipsis; Body.Children.Add(t); }
-        if (note.Length > 0) { var n = Text(note, 12, true, Green); n.Margin = new Thickness(0, 6, 0, 0); Body.Children.Add(n); }
+        if (text.Length > 0) { var t = Text(text, 13, false, "text_dim"); t.MaxHeight = 130; t.TextTrimming = TextTrimming.CharacterEllipsis; Body.Children.Add(t); }
+        if (note.Length > 0) { var n = Text(note, 12, true, "success"); n.Margin = new Thickness(0, 6, 0, 0); Body.Children.Add(n); }
     }
-    public void AddReply(IEnumerable<string> ready, Action<string> send) => Add("Reply", () => ReplyBox(ready, send), Blue, false);
+    public void AddReply(IEnumerable<string> ready, Action<string> send) => Add("Reply", () => ReplyBox(ready, send), "primary", false);
+}
+
+/// <summary>Who is calling, and the buttons: the same in the pop-up and on the Calls page.</summary>
+public sealed class CallView : StackPanel
+{
+    readonly Hub _hub; readonly TextBlock _letters = new() { FontSize = 42, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _name = Ui.Text("", 28).Wrap(true).Centre(), _detail = Ui.Dim("", true).Wrap(true).Centre(), _state = Ui.Dim("", size: 15).Centre(); readonly StackPanel _ring, _on; readonly Button _answer, _silence; readonly StackPanel _decline; readonly FrameworkElement _reply; Call? _call;
+    public CallView(Hub hub, FrameworkElement reply)
+    {
+        _hub = hub; _reply = reply; var face = new Border { Width = 104, Height = 104, CornerRadius = new CornerRadius(52), Background = new LinearGradientBrush(Color.FromRgb(0xA5, 0xAB, 0xB8), Color.FromRgb(0x85, 0x89, 0x94), 90), Child = _letters }; _name.FontWeight = FontWeights.SemiBold;
+        var (decline, _) = Ui.RoundAction("call-stop", "Decline", "decline", () => Act("decline")); _decline = decline; (var answer, _answer) = Ui.RoundAction("call-start", "Answer", "answer", () => Act("answer"));
+        _silence = Ui.Button("Silence", "audio-volume-muted", "soft", () => Act("silence")).Centre(); _ring = Ui.Col(14, Ui.Row(72, decline, answer).Centre(), _silence, reply);
+        _on = Ui.Col(8, Ui.RoundAction("call-stop", "Hang up", "decline", () => Act("hangup")).Box, Ui.Dim("Talk on the phone: its audio stays on the phone.", true, 12).Wrap(true));
+        this.Add(face); this.Add(_name, 8); this.Add(_detail, 4); this.Add(_state, 4); this.Add(_ring, 18); this.Add(_on, 18);
+    }
+    void Act(string a) { if (_call is { } c) _hub.CallAct(c, a); }
+    public void Update(Call c)
+    {
+        _call = c; _letters.Text = string.Concat(c.Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => char.IsLetter(w[0])).Take(2).Select(w => char.ToUpper(w[0]))) is { Length: > 0 } l ? l : "?"; _name.Text = c.Name; _detail.Text = c.Detail; _detail.Show(c.Detail.Length > 0);
+        _state.Text = c.Ringing ? c.Silenced ? "Incoming call · silenced" : "Incoming call" : $"On a call · {(int)(DateTime.Now - c.Since).TotalMinutes:00}:{(DateTime.Now - c.Since).Seconds:00}";
+        _ring.Show(c.Ringing); _on.Show(!c.Ringing); _answer.IsEnabled = c.CanAnswer; _decline.IsEnabled = c.CanDecline; _silence.Show(c.CanSilence && !c.Silenced); _reply.Show(c.CanReply);
+    }
 }
 
 public sealed class CallCard : Card
 {
-    readonly Action<string, string> _act; readonly List<string> _ready; readonly TextBlock _title = Text("", 17, true), _detail = Text("", 13, false, Dim); bool _silenced; string _state = "";
-    public CallCard(Action<string, string> act, List<string> ready) { _act = act; _ready = ready; Body.Children.Add(_title); Body.Children.Add(_detail); }
-    public void Update(string name, string detail, bool ringing, bool answer, bool decline, bool silence, bool reply)
+    readonly Hub _hub; readonly Call _call; readonly CallView _view; readonly DispatcherTimer _second = new() { Interval = TimeSpan.FromSeconds(1) };
+    /// <summary>Closed by the person while the call goes on.</summary>
+    public bool Hidden { get; private set; }
+    public CallCard(Hub hub, Call call)
     {
-        _title.Text = ringing ? $"{name} is calling{(_silenced ? " (silenced)" : "")}" : $"On a call with {name}"; _detail.Text = detail;
-        var state = $"{ringing}{answer}{decline}{silence}{reply}{_silenced}"; if (state == _state || Stay && ringing) return;
-        _state = state; Buttons.Children.Clear(); while (Body.Children.Count > 2) Body.Children.RemoveAt(2); Stay = false;
-        if (!ringing) { Add("Hang up", () => _act("hangup", ""), Red, false); Add("Hide", () => { }); return; }
-        if (answer) Add("Answer", () => _act("answer", ""), Green, false);
-        if (decline) Add("Decline", () => _act("decline", ""), Red, false);
-        if (silence && !_silenced) Add("Silence", () => { _silenced = true; _act("silence", ""); Update(name, detail, ringing, answer, decline, silence, reply); }, null, false);
-        if (reply) Add("Reply", () => ReplyBox(_ready, t => _act("reply", t)), null, false);
+        _hub = hub; _call = call; var reply = Ui.Button("Reply with message", "mail-send", "soft", Reply).Centre(); _view = new CallView(hub, reply);
+        var x = Ui.Button(null, "window-close", "flat", () => { Hidden = true; Close(); }, "Hide").Ink("text_dim"); x.HorizontalAlignment = HorizontalAlignment.Right; x.Margin = new Thickness(0, -6, -8, -28); x.Focusable = false; Body.Children.Add(x); Body.Children.Add(_view);
+        _second.Tick += (_, _) => _view.Update(_call); _second.Start(); Closed += (_, _) => { _second.Stop(); Hidden = true; };
     }
+    public void Now() => _view.Update(_call);
+    void Reply() { if (Buttons.Children.Count == 0) ReplyBox(_hub.Settings.Replies, t => _hub.CallAct(_call, "reply", t)); }
 }
 
 sealed class PlainCard : Card
 {
-    public PlainCard(string title, string text) { Body.Children.Add(Text(title, 14.5, true)); if (text.Length > 0) { var t = Text(text, 13, false, Dim); t.Margin = new Thickness(0, 4, 0, 0); t.MaxHeight = 130; Body.Children.Add(t); } }
+    public PlainCard(string title, string text) { Body.Children.Add(Text(title, 14.5, true)); if (text.Length > 0) { var t = Text(text, 13, false, "text_dim"); t.Margin = new Thickness(0, 4, 0, 0); t.MaxHeight = 130; Body.Children.Add(t); } }
 }
 
 public static class Cards
 {
     public static void Tell(string title, string text, params (string, Action)[] buttons) { var c = new PlainCard(title, text); foreach (var (l, a) in buttons) c.Add(l, a); if (buttons.Length == 0) c.Add("OK", () => { }); c.Pop(8); }
+    /// <summary>Stays its whole time, or until it's closed from here.</summary>
+    public static Card Show(string title, string text, int seconds, (string, Action) button) { var c = new PlainCard(title, text); c.Add(button.Item1, button.Item2, "primary"); c.Pop(seconds); return c; }
     /// <summary>A question; no answer in time means no. Call from any thread.</summary>
     public static Task<bool> Ask(string title, string text, string yes, string no, int seconds)
     {
         var t = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Application.Current.Dispatcher.BeginInvoke(() =>
         {
-            var c = new PlainCard(title, text); c.Add(yes, () => t.TrySetResult(true), Card.Blue, false); c.Add(no, () => t.TrySetResult(false), null, false);
+            var c = new PlainCard(title, text); c.Add(yes, () => t.TrySetResult(true), "primary", false); c.Add(no, () => t.TrySetResult(false), "", false);
             t.Task.ContinueWith(_ => c.Dispatcher.BeginInvoke(c.Close)); c.Closed += (_, _) => t.TrySetResult(false);
             c.Pop(0); Task.Delay(seconds * 1000).ContinueWith(_ => t.TrySetResult(false)); System.Media.SystemSounds.Asterisk.Play();
         });

@@ -21,7 +21,7 @@ public sealed class Bluetooth(Trust trust, Action<PhoneConnection> opened, Actio
 
     // For checking the app without a phone: PHONELINK_TEST_PORT makes it listen on this computer only,
     // with the same pairing and keys.
-    static readonly int TestPort = int.TryParse(Environment.GetEnvironmentVariable("PHONELINK_TEST_PORT"), out int p) ? p : 0;
+    public static readonly int TestPort = int.TryParse(Environment.GetEnvironmentVariable("PHONELINK_TEST_PORT"), out int p) ? p : 0;
 
     public static string? Address()
     {
@@ -99,7 +99,7 @@ public sealed class Bluetooth(Trust trust, Action<PhoneConnection> opened, Actio
     void Test()
     {
         var l = new TcpListener(IPAddress.Loopback, TestPort); l.Start(); AppHost.Log($"test link on port {TestPort}");
-        while (!_stop) { var c = l.AcceptTcpClient(); Serve(c.GetStream(), "11:22:33:44:55:66", "Test phone"); }
+        while (!_stop) { var c = l.AcceptTcpClient(); Serve(c.GetStream(), $"11:22:33:44:55:{65 + ((IPEndPoint)c.Client.RemoteEndPoint!).Address.GetAddressBytes()[^1]}", "Test phone"); }
     }
 
     public void Dispose() => _stop = true;
