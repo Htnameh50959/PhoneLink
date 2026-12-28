@@ -6,7 +6,7 @@ computer, hang up, or call a number through the phone.
   call_window.py --call KEY [--phone ID]   a call the phone reported
   call_window.py [--phone ID]              the dialpad ("Call a number")
 
-Opened by the receiver when the phone rings or a call notification is
+Opened by the receiver when the phone rings or makes a call, or a call notification is
 clicked (calls.Calls.open_window); the suite's Calls page (modules/calls.py)
 has the same dialpad inside the main window. It talks to the receiver over its control socket
 ("calls", "call_action", "call_dial") and follows the call by polling, so it
@@ -87,6 +87,27 @@ def install_css():
     _css_installed = True
 
 
+PRESS_AGAIN_S = 3
+
+
+class Presses:
+    """One press is enough: a double-click mustn't send a button twice. Only that same
+    button waits, and only briefly: Decline still works after Answer, and Answer can be
+    pressed again if the phone didn't pick up."""
+
+    def __init__(self):
+        self.last = None      # (call key, state, action)
+        self.at = 0.0
+
+    def repeated(self, call, action):
+        return (action != "silence" and self.last == (call.get("key"), call.get("state"), action)
+                and time.monotonic() - self.at < PRESS_AGAIN_S)
+
+    def sent(self, call, action):
+        self.last = (call.get("key"), call.get("state"), action)
+        self.at = time.monotonic()
+
+
 def initials(name):
     words = [w for w in str(name or "").replace("+", "").split() if w[:1].isalnum()]
     if not words:
@@ -115,6 +136,7 @@ class CallWindow(Adw.ApplicationWindow):
         self.key = key
         self.phone = phone
         self.call = None
+        self.presses = Presses()
         self.started = None        # when the call became active
         self.dialled_at = 0.0      # a dial request is waiting for its call to show up
         self.seen = False          # the call was there at least once
@@ -291,10 +313,8 @@ class CallWindow(Adw.ApplicationWindow):
     def _act(self, action, text=""):
         if not self.call:
             return
-        if action in ("answer", "decline", "hangup", "reply"):
-            # One press is enough: a double-click mustn't send it twice.
-            if getattr(self, "_sent", None) == (self.call.get("key"), self.call.get("state")):
-                return
+        if self.presses.repeated(self.call, action):
+            return
         if action == "reply" and not str(text).strip():
             self._say("Type a message first")
             return
@@ -303,8 +323,7 @@ class CallWindow(Adw.ApplicationWindow):
         if not reply.get("ok"):
             self._say(reply.get("error") or "That didn't work")
             return
-        if action in ("answer", "decline", "hangup", "reply"):
-            self._sent = (self.call.get("key"), self.call.get("state"))
+        self.presses.sent(self.call, action)
         if action == "reply":
             self._say("Declined; sending your message")
             self.reply_toggle.set_active(False)
@@ -322,7 +341,8 @@ class CallWindow(Adw.ApplicationWindow):
         self.number.set_position(-1)
 
     def _dial(self):
-        reply = hub.control({"cmd": "call_dial", "number": self.number.get_text(), "phone": self.phone})
+        reply = hub.control({"cmd": "call_dial", "number": self.number.get_text(), "phone": self.phone,
+                             "from_window": True})
         if not reply.get("ok"):
             self._say(reply.get("error") or "That didn't work")
             return

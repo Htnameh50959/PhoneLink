@@ -17,7 +17,7 @@ from gi.repository import Gdk, Gtk  # noqa: E402
 
 import hub  # noqa: E402
 import theme  # noqa: E402
-from call_window import KEYPAD, QUICK_REPLIES, initials, install_css, round_action  # noqa: E402
+from call_window import KEYPAD, QUICK_REPLIES, Presses, initials, install_css, round_action  # noqa: E402
 from workspaces import Page, list_row  # noqa: E402
 
 KINDS = {   # call log "kind" → (label, icon, tone)
@@ -65,7 +65,7 @@ class CallsPage(Page):
         install_css()
         self.call = None
         self.started = None
-        self._sent = None
+        self.presses = Presses()
         self._log_at = None
 
         row = Gtk.Box(spacing=18, vexpand=True)
@@ -263,16 +263,14 @@ class CallsPage(Page):
         call = self.call
         if not call:
             return
-        once = (call.get("key"), call.get("state"))
-        if action in ("answer", "decline", "hangup", "reply") and self._sent == once:
-            return  # a double-click mustn't send it twice
+        if self.presses.repeated(call, action):
+            return
         reply = hub.control({"cmd": "call_action", "phone": call.get("phone"), "key": call.get("key"),
                              "action": action, "text": text})
         if not reply.get("ok"):
             self.toast(reply.get("error") or "That didn't work")
             return
-        if action in ("answer", "decline", "hangup", "reply"):
-            self._sent = once
+        self.presses.sent(call, action)
         if action == "reply":
             self.toast("Declined; sending your message")
         self.refresh()

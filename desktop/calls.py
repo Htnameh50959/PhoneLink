@@ -43,7 +43,8 @@ class Calls:
         self.paused = []          # players we paused for the call
         self.windows = {}         # (phone, key) → call window process
         self.history = {}         # phone → {"calls": [...], "at": time, "error"}
-        self.auto_window = True   # a ringing call opens the call window by itself
+        self.auto_window = True   # a new call opens the call window by itself
+        self.dialled_at = None    # when a number was last dialled in the call window
         self.bus.signal_subscribe(None, NOTIFY[2], "ActionInvoked", NOTIFY[1], None, 0, self._on_action)
 
     def on_call(self, msg, phone):
@@ -80,11 +81,22 @@ class Calls:
             }
             self.calls[call_key] = fresh
             self._show(fresh)
-            if state == "ringing" and not call and getattr(self, "auto_window", False) and self._window_wanted():
-                # The window has every button, whatever the notification popup draws.
+            if (not call and not self._dialled_here(state) and getattr(self, "auto_window", False)
+                    and self._window_wanted()):
+                # The window has every button, whatever the notification popup draws. A call
+                # made on the phone never rings: it is "active" from the start.
                 self.open_window(phone, key)
             if not call or call["state"] != state:
                 self.log(f"Call: {self._summary(fresh)}")
+
+    def _dialled_here(self, state):
+        """Is this new call the number just dialled in the call window? That window turns
+        into the call by itself, so it needs no second one."""
+        dialled_at = getattr(self, "dialled_at", None)
+        if state != "active" or dialled_at is None:
+            return False
+        self.dialled_at = None  # one dial is one call
+        return time.monotonic() - dialled_at < 30
 
     def end_all(self):
         """The phone's link dropped: we won't hear how its calls end, so end them here."""
@@ -118,6 +130,7 @@ class Calls:
             message["text"] = text
         self.log(f"Call: {action} (from the computer)")
         if not self.send(message, call["phone"]):
+            self.log(f"Call: couldn't send {action}, the phone isn't connected")
             raise RuntimeError("The phone isn't connected")
         if action == "silence":
             with self.lock:
@@ -126,13 +139,14 @@ class Calls:
                     live["silenced"] = True
                     self._show(live)
 
-    def dial(self, number, phone=None):
+    def dial(self, number, phone=None, from_window=False):
         digits = "".join(ch for ch in str(number or "") if ch.isdigit() or ch in "+*#")
         if not any(ch.isdigit() for ch in digits):
             raise ValueError("Enter a phone number")
         self.log(f"Call: dialling {digits} (from the computer)")
         if not self.send({"type": "call_dial", "number": digits}, phone):
             raise RuntimeError("The phone isn't connected")
+        self.dialled_at = time.monotonic() if from_window else None
         return digits
 
     def on_result(self, msg, _phone):
@@ -266,5 +280,7 @@ class Calls:
             return
         try:
             self.act(call["phone"], call["key"], action)
-        except (RuntimeError, ValueError) as e:
+        except RuntimeError:
+            pass  # act() logged it
+        except ValueError as e:
             self.log(f"Call: {e}")

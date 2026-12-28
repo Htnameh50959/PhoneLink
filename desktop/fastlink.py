@@ -162,6 +162,7 @@ class BtLink:
 class Bridge:
     internet = None       # remote_access.RemoteAccess
     bt_links = {}
+    live_links = ()       # every open link; bt_links only has the one in use per phone
 
     def __init__(self, show_note, set_clipboard, log, record_event=None):
         self.show_note = show_note
@@ -174,6 +175,7 @@ class Bridge:
         self.lock = threading.RLock()
         self.bt = None
         self.bt_links = {}
+        self.live_links = []
         self.phone_devices = {}
         self.selected_phone = None
         self.connection_epoch = 0
@@ -233,7 +235,7 @@ class Bridge:
     def _nearby(self):
         """A phone is connected over Bluetooth (call with the lock held)."""
         return any(link is not None and not getattr(link, "internet", False)
-                   for link in (self.bt, *self.bt_links.values()))
+                   for link in (self.bt, *self.bt_links.values(), *self.live_links))
 
     def invite(self, link):
         """Give the phone its key and the relay's address for internet access. Only over
@@ -266,6 +268,7 @@ class Bridge:
                 self.connection_epoch += 1
             self.bt = link
             self.bt_links[id(link)] = link
+            self.live_links = [*self.live_links, link]
         self.remote.phone_name = link.name
         self._update_stay_awake()
         # Tell the phone who we are and where to find us for file transfers.
@@ -318,10 +321,15 @@ class Bridge:
         with self.lock:
             phone_id = getattr(link, "phone_id", None)
             device_removed = False
+            self.live_links = [l for l in self.live_links if l is not link]
             link_key = phone_id or id(link)
+            in_use = self.bt_links.get(link_key) is link
             if self.bt_links.get(link_key) is link:
                 self.bt_links.pop(link_key, None)
-            if phone_id and self.phone_devices.get(phone_id, {}).get("link") is link:
+            # The phone can be here twice (Bluetooth and internet, while it switches):
+            # go on with its other link, or it could reach us but not we it.
+            spare = self._other_link(phone_id) if phone_id and in_use else None
+            if not spare and phone_id and self.phone_devices.get(phone_id, {}).get("link") is link:
                 self.phone_devices.pop(phone_id, None)
                 self.phone_status.pop(phone_id, None)
                 device_removed = True
@@ -329,6 +337,8 @@ class Bridge:
                     self.selected_phone = None
                 if self.phone.get("id") == phone_id:
                     self.phone = next(reversed(self.phone_devices.values()), {})
+            if spare:
+                self._use_link(spare)
             if self.bt is link:
                 self.bt = next(iter(self.bt_links.values()), None)
             alone = not self.bt_links
@@ -348,6 +358,17 @@ class Bridge:
         if load_settings().get("lock_on_disconnect"):
             threading.Thread(target=self._lock_after_disconnect, args=(epoch,),
                              name="walk-away-lock", daemon=True).start()
+
+    def _other_link(self, phone_id):
+        """Another open link to this phone, Bluetooth first (call with the lock held)."""
+        links = [l for l in self.live_links if getattr(l, "phone_id", None) == phone_id]
+        return min(reversed(links), key=lambda l: bool(getattr(l, "internet", False)), default=None)
+
+    def _use_link(self, link):
+        """Send to this link's phone over it from now on (call with the lock held)."""
+        self.bt_links.pop(id(link), None)
+        self.phone_devices[link.phone_id] = self.phone = link.device
+        self.bt_links[link.phone_id] = self.bt = link
 
     def _update_stay_awake(self):
         """No idle suspend while a phone is connected (setting), so it can still
@@ -447,14 +468,13 @@ class Bridge:
                       "ips": msg.get("ips") or [], "alias": alias, "link": link,
                       "address": address, "hello": hello}
             with self.lock:
-                self.bt_links.pop(id(link), None)
-                self.phone_devices[phone_id] = device
-                self.phone = device
-                if link is not None:
+                if link is None:
+                    self.phone_devices[phone_id] = self.phone = device
+                else:
                     link.phone_id = phone_id
                     link.name = alias
-                    self.bt_links[phone_id] = link
-                    self.bt = link
+                    link.device = device
+                    self._use_link(link)
             return phone_id
         return None
 
@@ -1423,7 +1443,8 @@ class Bridge:
                                        req.get("text") or "")
                         resp = {"ok": True}
                     elif cmd == "call_dial":
-                        resp = {"ok": True, "number": self.calls.dial(req.get("number"), req.get("phone"))}
+                        resp = {"ok": True, "number": self.calls.dial(req.get("number"), req.get("phone"),
+                                                                 bool(req.get("from_window")))}
                     elif cmd == "calls":
                         resp = {"ok": True, "calls": self.calls.snapshot()}
                     elif cmd == "call_log":

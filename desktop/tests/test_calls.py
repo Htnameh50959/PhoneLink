@@ -155,6 +155,43 @@ def test_ringing_opens_the_call_window_once():
     assert opened == [("phone-a", "tel")]
 
 
+def test_call_made_on_the_phone_opens_the_window_once():
+    calls, _notifications = make_calls()
+    opened = []
+    calls.auto_window = True
+    calls._window_wanted = lambda: True
+    calls.open_window = lambda phone, key: opened.append((phone, key))
+    calls.on_call({"key": "tel", "state": "active"}, "phone-a")
+    calls.on_call({"key": "tel", "state": "active", "name": "Mom"}, "phone-a")
+    assert opened == [("phone-a", "tel")]
+
+
+def test_number_dialled_in_the_call_window_opens_no_second_window():
+    calls, _notifications = make_calls()
+    opened = []
+    calls.auto_window = True
+    calls._window_wanted = lambda: True
+    calls.request_log = lambda *_args: True
+    calls.open_window = lambda phone, key: opened.append((phone, key))
+    calls.dial("12345", "phone-a", from_window=True)
+    calls.on_call({"key": "tel", "state": "active"}, "phone-a")
+    assert opened == []
+    calls.on_call({"key": "tel", "state": "ended"}, "phone-a")
+    calls.on_call({"key": "tel", "state": "active"}, "phone-a")  # the next one is made on the phone
+    assert opened == [("phone-a", "tel")]
+
+
+def test_number_dialled_on_the_calls_page_opens_the_window():
+    calls, _notifications = make_calls()
+    opened = []
+    calls.auto_window = True
+    calls._window_wanted = lambda: True
+    calls.open_window = lambda phone, key: opened.append((phone, key))
+    calls.dial("12345", "phone-a")
+    calls.on_call({"key": "tel", "state": "active"}, "phone-a")
+    assert opened == [("phone-a", "tel")]
+
+
 def test_call_log_is_kept_per_phone_and_newest_wins():
     calls, _notifications = make_calls()
     calls.history = {}
