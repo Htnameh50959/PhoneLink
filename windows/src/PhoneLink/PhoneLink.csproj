@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../App.props" />
+  <PropertyGroup>
+    <AssemblyName>PhoneLink</AssemblyName><RootNamespace>PhoneLinkApp</RootNamespace>
+    <ApplicationIcon>app.ico</ApplicationIcon><Description>PhoneLink</Description><Product>PhoneLink</Product>
+  </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="app.ico" />
+    <EmbeddedResource Include="../../third_party/ffmpeg.exe.gz" LogicalName="ffmpeg.exe.gz" />
+    <ProjectReference Include="../WinCommon/WinCommon.csproj" />
+    <ProjectReference Include="../PhoneLink.Core/PhoneLink.Core.csproj" />
+    <PackageReference Include="QRCoder" Version="1.*" />
+    <PackageReference Include="System.Management" Version="10.*" />
+  </ItemGroup>
+</Project>

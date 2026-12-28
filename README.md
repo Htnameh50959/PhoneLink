@@ -5,6 +5,7 @@ Your Android phone's notifications on your Linux PC, over Bluetooth. No internet
 - **`android/`**: the **PhoneLink** phone app. It reads your notifications and sends them to the PC.
 - **`desktop/`**: the **PhoneLink** receiver for the PC. It shows each notification as a desktop pop-up, and has a small window showing the connection and recent notifications.
 - **`NotifyBridge.apk`**: the ready-built phone app.
+- **`windows/`**: the PC side for Windows. Download `PhoneLink.exe` from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases). The rest of this page is about the Linux version.
 
 ## What you need
 
