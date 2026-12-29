@@ -1,0 +1,67 @@
+# One Windows setup for PhoneLink, Island and Laptop Gestures, made of their published installers
+# (all-windows/apps.txt). A tag all-windows-vX.Y.Z also puts it on that release, which must exist (a draft will do).
+name: all-windows
+on:
+  push:
+    branches: [main]
+    tags: ["all-windows-v*"]
+    paths: ["all-windows/**", ".github/workflows/all-windows.yml"]
+permissions:
+  contents: write
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: NSIS
+        shell: pwsh
+        run: if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - name: Download and check the installers
+        shell: bash
+        working-directory: all-windows
+        run: |
+          mkdir -p apps dist
+          while read -r sum repo tag file; do
+            curl -fsSL --retry 3 -o "apps/$file" "https://github.com/Htnameh50959/$repo/releases/download/$tag/$file"
+            echo "$sum *apps/$file" | sha256sum -c -
+          done < <(tr -d '\r' < apps.txt)
+      - name: Build
+        shell: pwsh
+        working-directory: all-windows
+        run: |
+          $v = if ($env:GITHUB_REF -match 'all-windows-v(\d+\.\d+\.\d+)$') { $Matches[1] } else { '0.0.0' }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 -WX "-DVERSION=$v" "-DICON=..\windows\src\PhoneLink\app.ico" AllApps.nsi
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install all three, then remove them
+        shell: pwsh
+        working-directory: all-windows
+        run: |
+          function Run($file, $arguments) {
+            $p = Start-Process $file $arguments -PassThru; $null = $p.Handle
+            if (-not $p.WaitForExit(240000)) { throw "$file is still running" }
+            $p.ExitCode
+          }
+          $code = Run "$PWD\dist\AllApps-Setup.exe" '/S'
+          if ($code) { throw "setup ended with $code" }
+          $apps = 'PhoneLink', 'Island', 'LaptopGestures'
+          foreach ($a in $apps) {
+            $exe = "$env:LOCALAPPDATA\Programs\$a\$a.exe"
+            if (-not (Test-Path $exe)) { throw "$a isn't installed" }
+            "installed: $a $((Get-Item $exe).VersionInfo.ProductVersion)"
+          }
+          if (Test-Path "$env:LOCALAPPDATA\Programs\TVCast") { throw 'TV Cast should not be in it' }
+          foreach ($a in $apps) {
+            $dir = "$env:LOCALAPPDATA\Programs\$a"
+            $null = Run "$dir\Uninstall.exe" '/S'
+            for ($i = 0; $i -lt 60 -and (Test-Path "$dir\$a.exe"); $i++) { Start-Sleep 1 }
+            if (Test-Path "$dir\$a.exe") { throw "$a wasn't removed" }
+            "removed: $a"
+          }
+          Get-FileHash dist\AllApps-Setup.exe
+      - name: Add to the release
+        if: success() && startsWith(github.ref, 'refs/tags/all-windows-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" all-windows/dist/AllApps-Setup.exe --clobber
