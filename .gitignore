@@ -14,3 +14,5 @@ NotifyBridge.apk
 # Wrangler build output
 .wrangler/
 node_modules/
+# packaging/build-deb.sh output
+/dist/

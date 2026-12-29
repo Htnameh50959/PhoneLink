@@ -29,6 +29,19 @@ Your Android phone's notifications on your Linux PC, over Bluetooth. No internet
 
 It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the missing ones), the PC side, the phone app, the phone's one-time permissions, the Wi-Fi Direct helper, the webcam device, login-screen unlock and internet access. Each step can be run again. All but the packages are also buttons in **PhoneLink › Setup guide** on the phone and **Settings › Setup guide** on the PC. The manual steps follow.
 
+### As a .deb package (Ubuntu 24.04, Mint 22, Debian 13 and newer)
+
+**[⬇ Download phonelink_1.2.6_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.2.6/phonelink_1.2.6_all.deb)**, then `sudo apt install ./phonelink_1.2.6_all.deb` in the folder it's in. Or build it yourself:
+
+```sh
+packaging/build-deb.sh          # makes dist/phonelink_VERSION_all.deb
+sudo apt install ./dist/phonelink_VERSION_all.deb
+```
+
+Then open **PhoneLink** from the app menu, and log out and back in for GNOME's top-bar menu. `phonelink-setup` takes the place of `./setup.sh`: the phone app over USB, Wi-Fi Direct, webcam, login-screen unlock and internet access. Remove it with `sudo apt remove phonelink`.
+
+Installed from this folder before? Run `desktop/uninstall.sh` first: those copies in your home folder would be used instead of the package's.
+
 ### 1. Pair the phone and the PC
 
 In Bluetooth settings on both, pair them once. Skip this if they're already paired.
