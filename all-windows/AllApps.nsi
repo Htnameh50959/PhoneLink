@@ -56,7 +56,7 @@ Section "${NAME}" ${ID}
   DetailPrint "Installing ${NAME}..."
   SetOutPath "$PLUGINSDIR"
   SetDetailsPrint none
-  File "${APPS}/${SETUP}"
+  File "${APPS}\${SETUP}"
   SetDetailsPrint both
   StrCpy $0 "not started"
   ClearErrors
