@@ -23,6 +23,8 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 import errorlog  # noqa: E402
 import hub  # noqa: E402
 import session as session_layer  # noqa: E402
+import updates  # noqa: E402
+from notification_policy import load_settings  # noqa: E402
 from device_window import DeviceWindow, send_files_dialog  # noqa: E402
 import theme  # noqa: E402
 from workspaces import (  # noqa: E402
@@ -223,6 +225,9 @@ class Window(Adw.ApplicationWindow):
         self._ask_polling = False
         GLib.timeout_add(1000, self._poll_incoming)
         threading.Thread(target=self._look_for_windows, daemon=True).start()
+        self.updating = False
+        if load_settings()["check_updates"] and updates.due():
+            self.look_for_update()
 
     # ------------------------------------------------------------------- rail
     def _build_sidebar(self):
@@ -593,6 +598,92 @@ class Window(Adw.ApplicationWindow):
 
     def show_error_log(self, version=""):
         ErrorLogDialog(self, version).present()
+
+    # ---------------------------------------------------------------- updates
+    def look_for_update(self, asked=False):
+        """``asked``: by the button in Settings, so it also says when there is nothing."""
+        def work():
+            try:
+                found, problem = updates.check(), ""
+            except (OSError, ValueError) as error:
+                found, problem = None, f"Couldn't ask GitHub for a new version: {error}"
+            GLib.idle_add(done, found, problem)
+
+        def done(found, problem):
+            if found and asked:
+                self.show_update(found)
+            elif found:
+                toast = Adw.Toast(title=f"PhoneLink {found['version']} is available", button_label="See",
+                                  timeout=0)
+                toast.connect("button-clicked", lambda _t: self.show_update(found))
+                self.toasts.add_toast(toast)
+            elif asked:
+                self.toast(problem or f"PhoneLink {updates.current()} is the newest version")
+            return False
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_update(self, update):
+        here = updates.packaged()
+        dialog = Adw.MessageDialog(
+            transient_for=self, modal=True, heading=f"PhoneLink {update['version']}",
+            body=f"You have {updates.current()}. " + (
+                "The update asks for your password, then PhoneLink opens again. The phone reconnects by itself."
+                if here else "PhoneLink runs from its project folder here: update it with git pull, or install the package."))
+        notes = theme.label(updates.plain(update["notes"]), wrap=True)
+        if notes.get_text():
+            scroller = Gtk.ScrolledWindow(propagate_natural_height=True, max_content_height=260,
+                                          hscrollbar_policy=Gtk.PolicyType.NEVER)
+            scroller.set_child(notes)
+            dialog.set_extra_child(scroller)
+        dialog.add_response("later", "Later")
+        dialog.add_response("go", "Update" if here else "Open the page")
+        dialog.set_response_appearance("go", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("go")
+        dialog.set_close_response("later")
+        dialog.connect("response", lambda _d, answer: answer == "go" and (
+            self._install_update(update) if here else Gtk.show_uri(self, update["page"], Gdk.CURRENT_TIME)))
+        dialog.present()
+
+    def _install_update(self, update):
+        if self.updating:
+            return
+        self.updating = True
+        self.toast("Downloading the update…")
+
+        def work():
+            path = None
+            try:
+                path = updates.download(update)
+                result = subprocess.run(updates.install_command(path, update), capture_output=True,
+                                        text=True, timeout=900, check=False)
+                if result.returncode in (126, 127):
+                    return "Update cancelled"
+                if result.returncode:
+                    lines = (result.stderr or result.stdout).strip().splitlines()
+                    return f"The update failed: {lines[-1] if lines else result.returncode}"
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                return f"The update failed: {error}"
+            finally:
+                if path:
+                    os.unlink(path)
+            return ""
+
+        def done(problem):
+            self.updating = False
+            if problem:
+                errorlog.add(problem)
+                self.toast(problem)
+                return False
+            # Once this copy is gone, or the new one would only bring this window to the front
+            subprocess.Popen(["sh", "-c", 'while kill -0 "$1" 2>/dev/null; do sleep 0.2; done; exec phonelink',
+                              "sh", str(os.getpid())], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._on_close()
+            self.get_application().quit()
+            return False
+
+        threading.Thread(target=lambda: GLib.idle_add(done, work()), daemon=True).start()
 
     # -------------------------------------------------------------- dual boot
     def _look_for_windows(self):

@@ -58,6 +58,8 @@ DEFAULTS = {
     "hide_caller_id": True,
     # A ringing call opens the call window (Answer / Decline / Silence / Reply).
     "call_window": True,
+    # Ask GitHub once a day whether there is a newer PhoneLink (updates.py).
+    "check_updates": True,
 }
 
 CALLER_ID_PACKAGES = {"com.truecaller", "com.eyecon.global", "com.callapp.contacts", "com.webascender.callerid",

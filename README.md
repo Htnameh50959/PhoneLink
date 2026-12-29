@@ -31,7 +31,7 @@ It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the miss
 
 ### As a .deb package (Ubuntu 24.04, Mint 22, Debian 13 and newer)
 
-**[⬇ Download phonelink_1.2.6_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.2.6/phonelink_1.2.6_all.deb)**, then `sudo apt install ./phonelink_1.2.6_all.deb` in the folder it's in. Or build it yourself:
+**[⬇ Download phonelink_1.2.7_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.2.7/phonelink_1.2.7_all.deb)**, then `sudo apt install ./phonelink_1.2.7_all.deb` in the folder it's in. Or build it yourself:
 
 ```sh
 packaging/build-deb.sh          # makes dist/phonelink_VERSION_all.deb
@@ -87,6 +87,10 @@ sudo desktop/install-wifi-direct.sh
 
 It only switches Wi-Fi Direct on while files are moving, and closes it after two idle minutes.
 
+
+### Updates
+
+On Linux, PhoneLink asks GitHub once a day (when you open it) whether there is a newer version, and **Settings › About › Check for updates** asks now. Installed as a package, it updates itself after your password. Turn the daily look off in the same place.
 
 ### Error log
 

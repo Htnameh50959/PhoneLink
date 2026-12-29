@@ -20,13 +20,14 @@ ICON=com.notifybridge.PhoneNotify
 install -D -m 644 -t "$LIB/desktop" "$SRC"/desktop/*.py
 install -D -m 644 -t "$LIB/desktop/modules" "$SRC"/desktop/modules/*.py
 install -D -m 644 -t "$LIB/desktop/data" "$SRC/desktop/data/$ICON.svg"
-install -m 755 "$SRC"/desktop/install-{webcam,wifi-direct,dualboot}.sh "$LIB/desktop/"
+install -m 755 "$SRC"/desktop/install-{webcam,wifi-direct,dualboot,update}.sh "$LIB/desktop/"
 install -D -m 644 -t "$LIB/desktop/login" "$SRC"/desktop/login/*.py
 install -m 755 "$SRC"/desktop/login/{install,uninstall}.sh "$LIB/desktop/login/"
 install -D -m 644 -t "$LIB/cloudflare/relay-worker" "$SRC"/cloudflare/relay-worker/{worker.js,wrangler.toml}
 install -m 755 "$SRC/cloudflare/deploy.sh" "$LIB/cloudflare/"
 install -m 755 "$SRC/setup.sh" "$HERE/receiver-on.sh" "$HERE/extension-on.py" "$LIB/"
 install -m 644 "$SRC/NotifyBridge.apk" "$LIB/"
+echo "$VERSION" >"$LIB/VERSION"
 install -D -m 644 "$SRC/desktop/data/$ICON.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/$ICON.svg"
 install -D -m 644 -t "$ROOT/usr/share/doc/phonelink" "$SRC/README.md"
 install -m 644 "$SRC/LICENSE" "$ROOT/usr/share/doc/phonelink/copyright"

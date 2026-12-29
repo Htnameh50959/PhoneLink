@@ -14,13 +14,14 @@ import hub  # noqa: E402
 import session as session_layer  # noqa: E402
 import setup_guide  # noqa: E402
 import theme  # noqa: E402
+import updates  # noqa: E402
 from notification_policy import load_settings, save_settings  # noqa: E402
 from workspaces import (  # noqa: E402
     Page, connect_db, confirm, list_row, open_path, preference, run_quiet,
     set_preference, tool_path,
 )
 
-VERSION = "2.0.0-dev"
+VERSION = updates.current()
 SERVICE = "phone-notify.service"
 
 
@@ -397,7 +398,15 @@ class SettingsPage(Page):
         about = Adw.PreferencesGroup(title="About")
         version = Adw.ActionRow(title="PhoneLink desktop", subtitle=f"Version {VERSION}")
         version.add_suffix(theme.pill("GPL-2.0-or-later", "accent"))
+        version.add_suffix(theme.button("Check for updates", css="flat",
+                                        on_click=lambda _b: self.window.look_for_update(asked=True)))
         about.add(version)
+        self.updates_row = Adw.SwitchRow(
+            title="Look for updates by itself",
+            subtitle="Asks GitHub once a day, when PhoneLink opens. Nothing about you is sent")
+        self.updates_row.set_active(bool(load_settings()["check_updates"]))
+        self.updates_row.connect("notify::active", self._save_update_setting)
+        about.add(self.updates_row)
         runtime = Adw.ActionRow(
             title="Runtime",
             subtitle="Python " + ".".join(str(part) for part in _python_version())
@@ -415,10 +424,18 @@ class SettingsPage(Page):
 
         return theme.clamp(content, 820)
 
+    def _save_update_setting(self, switch, _pspec):
+        settings = load_settings()
+        settings["check_updates"] = switch.get_active()
+        try:
+            save_settings(settings)
+        except OSError as error:
+            self.toast(f"Could not save: {error.strerror}")
+
     # ------------------------------------------------------- lock & unlock
     def _lock_group(self):
         group = Adw.PreferencesGroup(
-            title="Lock & unlock",
+            title="Lock &amp; unlock",
             description="Lock and unlock this computer from the phone")
         settings = load_settings()
         remote = settings.get("remote") if isinstance(settings.get("remote"), dict) else {}
