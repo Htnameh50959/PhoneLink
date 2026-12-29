@@ -63,6 +63,10 @@ if ($text -match 'BTPAIR2\|([^|]+)\|[^|]+\|([0-9a-f]{64})') {
   $out.Write('{"type":"notification_removed","key":"early"}' + "`n"); Start-Sleep 2; Check ((Toasts) -notmatch 'Sent on reconnecting') 'and goes away when it does on the phone'
   $out.Write('{"type":"notification","key":"full","app":"Chat","title":"Asha <3 & co","text":"Lunch?","canReply":true,"canOpen":true}' + "`n"); Start-Sleep 2; Shot 'notification'
   Check ((Toasts) -match 'Asha &lt;3 &amp; co' -and (Toasts) -match 'hint-inputId="reply"' -and (Toasts) -match 'Open on phone') 'with a reply box and buttons'
+  # Do Not Disturb is on on these machines: no banner, so a look at the notification centre (Win+N).
+  Add-Type 'using System.Runtime.InteropServices; public static class Keys2 { [DllImport("user32")] public static extern void keybd_event(byte k, byte s, uint f, System.IntPtr e); }'
+  foreach ($k in (0x5B, 0), (0x4E, 0), (0x4E, 2), (0x5B, 2)) { [Keys2]::keybd_event($k[0], 0, $k[1], [IntPtr]::Zero) }; Start-Sleep 4; Shot 'notification-centre'
+  foreach ($k in (0x1B, 0), (0x1B, 2)) { [Keys2]::keybd_event($k[0], 0, $k[1], [IntPtr]::Zero) }; Start-Sleep 1
   # With an island (a pretend one) it goes there instead.
   $isle = New-Object System.IO.Pipes.NamedPipeServerStream 'staad.Island.notes', 'InOut', 1, 'Byte', 'Asynchronous'; $came = $isle.WaitForConnectionAsync()
   $out.Write('{"type":"notification","key":"isle","app":"Chat","title":"For the island","text":"Hi","canReply":true}' + "`n")
