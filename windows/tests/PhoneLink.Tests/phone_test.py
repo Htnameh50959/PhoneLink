@@ -50,6 +50,9 @@ try:
     k.send(type="auth_response", nonce=n, mac=session.response_mac(code["secret"], n, code["address"])); check(k.read()["type"] == "auth_ok", "a late reply to a dropped connection does no harm")
     tell("code"); code = session.parse_code(wait("code")); k.s.shutdown(2); wait("ended"); k, ok, _ = connect(); wait("ready"); tell("used")
     check(ok["type"] == "auth_ok" and wait("used") == "11:22:33:44:55:66 False", "a phone that was paired before can use a new code, and the computer notices")
+    k.s.shutdown(2); wait("ended"); k = Link(); n = k.read()["nonce"]; k.send(type="hello", phone="Pixel 8", fingerprint=me, port=node.me.port, ips=["127.0.0.1"], capabilities=["ping"])
+    k.send(type="notification", key="1", title="early"); k.send(type="auth_response", nonce=n, mac=session.response_mac(code["secret"], n, code["address"])); k.read()
+    check(json.loads(wait("message") or "{}").get("title") == "early", "a notification sent before the key was checked is shown after it")
     k.send(type="clipboard", text="héllo 😀"); check(json.loads(wait("message"))["text"] == "héllo 😀", "messages arrive")
 
     big, small = tmp + "/big.bin", tmp + "/a file é.txt"

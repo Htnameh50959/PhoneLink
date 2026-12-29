@@ -315,7 +315,8 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
     link = None
     phone_id = None
     reason = ""
-    warned = False
+    early = []      # sent before the key was proved: acted on only once it is
+    early_size = 0
     auth = None
     verified = True
     if secret:
@@ -377,6 +378,9 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
                     log(f"Session key verified with {phone}")
                     link.trusted = True
                     bridge.invite(link)
+                    for held in early:
+                        deliver(held, phone, phone_id, link)
+                    early.clear()
                     continue
                 if t == "hello":
                     phone_id = bridge.on_phone_hello(msg, link)  # transfer identity and route
@@ -388,9 +392,11 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
                     bridge.invite(link)
                     continue
                 if not verified:
-                    if not warned:
-                        warned = True
+                    if not early:
                         log(f"Holding messages from {phone} until it proves the session key")
+                    early_size += len(raw)
+                    if len(early) < 200 and early_size < 4_000_000:
+                        early.append(msg)
                     continue
                 deliver(msg, phone, phone_id, link)
     except OSError as error:

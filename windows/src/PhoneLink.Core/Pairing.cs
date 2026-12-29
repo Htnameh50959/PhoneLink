@@ -119,6 +119,7 @@ public sealed class PhoneConnection : IDisposable
     readonly Thread _writer;
     readonly CancellationTokenSource _stop = new();
     string _nonce = "";
+    readonly List<JsonObject> _early = []; int _earlySize;      // sent before the key was proved: acted on only once it is
 
     public string Address { get; }
     /// <summary>What the phone calls itself.</summary>
@@ -218,6 +219,7 @@ public sealed class PhoneConnection : IDisposable
                     _nonce = "";
                     _trust.Proved(Address, OwnName, key);
                     if (_hello != null) Introduce();
+                    foreach (var e in _early) Message?.Invoke(this, e); _early.Clear();
                     return true;
                 }
             _log($"{Name} ({Address}): wrong pairing key");
@@ -225,7 +227,7 @@ public sealed class PhoneConnection : IDisposable
             Send(new() { ["type"] = "auth_failed", ["reason"] = "wrong session key: scan the computer's QR code again" });
             return false;
         }
-        if (Verified) Message?.Invoke(this, m);
+        if (Verified) Message?.Invoke(this, m); else if (_early.Count < 200 && (_earlySize += m.ToJsonString().Length) < 1_000_000) _early.Add(m);
         return true;
     }
 

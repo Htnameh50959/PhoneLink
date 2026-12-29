@@ -43,6 +43,26 @@ Check ($null -ne $app) 'starts from the Start menu'
 Check ($text -match 'BTPAIR2\|AA:BB:CC:DD:EE:FF\|[^|]+\|[0-9a-f]{64}(\r|\n|$)') 'shows a pairing code, without an expiry'
 Check ($text -match 'Waiting for the phone') 'and waits for the phone'
 
+# A pretend phone, over the test port: pairs with the code on screen, sends a notification at once, then copies on this computer go to it.
+if ($text -match 'BTPAIR2\|([^|]+)\|[^|]+\|([0-9a-f]{64})') {
+  $pc = $Matches[1]; $key = [byte[]](0..31 | ForEach-Object { [Convert]::ToByte($Matches[2].Substring($_ * 2, 2), 16) })
+  $tcp = New-Object System.Net.Sockets.TcpClient '127.0.0.1', 54401; $tcp.ReceiveTimeout = 8000; $s = $tcp.GetStream()
+  $in = New-Object System.IO.StreamReader $s; $out = New-Object System.IO.StreamWriter $s; $out.AutoFlush = $true
+  function Hear($type) { try { while ($l = $in.ReadLine()) { $m = $l | ConvertFrom-Json; if ($m.type -eq $type) { return $m } } } catch { } }
+  $nonce = (Hear 'auth_challenge').nonce
+  $out.Write('{"type":"hello","phone":"Test phone","fingerprint":"' + ('f' * 64) + '","capabilities":["ping"]}' + "`n")
+  $out.Write('{"type":"notification","key":"early","app":"Chat","title":"Early bird","text":"Sent on reconnecting"}' + "`n")
+  $mac = New-Object System.Security.Cryptography.HMACSHA256 (, $key)
+  $proof = -join ($mac.ComputeHash([Text.Encoding]::UTF8.GetBytes("phonelink-auth-v1|$nonce|$pc")) | ForEach-Object { $_.ToString('x2') })
+  $out.Write('{"type":"auth_response","v":1,"nonce":"' + $nonce + '","mac":"' + $proof + '"}' + "`n")
+  Check ($null -ne (Hear 'auth_ok')) 'a phone pairs with the code'; Start-Sleep 3
+  Check (((Windows $app.Id | ForEach-Object { Text $_ }) -join "`n") -match 'Sent on reconnecting') 'what it sent before its key was checked is shown'; Shot 'connected'
+  Set-Clipboard 'Copied on the laptop'; Check ((Hear 'clipboard').text -eq 'Copied on the laptop') 'text copied on this computer goes to the phone'
+  $pic = New-Object System.Drawing.Bitmap 60, 40; [System.Windows.Forms.Clipboard]::SetImage($pic); Check ((Hear 'clipboard_image').mime -eq 'image/png') 'so do pictures'
+  Set-Clipboard 'Tr0ub4dor&3x'; Set-Clipboard 'After it'; Check ((Hear 'clipboard').text -eq 'After it') 'but nothing that looks like a password'
+  $tcp.Close(); Start-Sleep 1
+} else { Check $false 'a phone pairs with the code' }
+
 Set-Content "$data\keep.txt" 'x'; if (-not (Test-Path $run)) { New-Item $run | Out-Null }; Set-ItemProperty $run PhoneLink '"C:\old\PhoneLink.exe" --tray'; Remove-Item $desk
 $p = Start-Process $Setup '/S' -PassThru -Wait
 Check ($p.ExitCode -eq 0 -and $app.HasExited) 'an update closes the running app'

@@ -70,8 +70,9 @@ public sealed partial class Hub : IDisposable
     public event Action? CallsChanged;
     public event Action<string>? Said;
     public void Say(string text) => Said?.Invoke(text);
-    /// <summary>How something went that must not go unseen: in the window, or as a card while that is closed or minimized.</summary>
-    void Report(string text) { if (Application.Current.Windows.OfType<MainWindow>().Any(w => w.IsVisible && w.WindowState != WindowState.Minimized)) Said?.Invoke(text); else Cards.Tell("PhoneLink", text); }
+    /// <summary>How something the person started went: in the window, or as a card while that is closed or minimized.</summary>
+    void Report(string text) { Said?.Invoke(text); Unseen(text); }
+    static void Unseen(string text) { if (!Application.Current.Windows.OfType<MainWindow>().Any(w => w.IsVisible && w.WindowState != WindowState.Minimized)) Cards.Tell("PhoneLink", text); }
     (string Key, int Port, List<string> Ips)? _api;
     TaskCompletionSource<bool>? _apiWait;
 
@@ -88,7 +89,7 @@ public sealed partial class Hub : IDisposable
         Files.Received += (from, paths, folder) => On(() => Cards.Tell($"Received from {from}", paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{paths.Count} files in {Path.GetFileName(folder)}", ("Open", () => AppHost.Open(paths.Count == 1 ? paths[0] : folder)), ("Show in folder", () => AppHost.ShowInFolder(paths[0]))));
         _bt = new Bluetooth(Trust, p => { p.Ready += x => On(() => OnReady(x)); p.Message += (x, m) => On(() => OnMessage(x, m)); }, (p, why) => On(() => OnClosed(p, why)));
         _bt.ProblemChanged += () => On(() => Changed?.Invoke());
-        _clip = new ClipboardWatch(OnCopied); _tunnel = new Tunnel(m => Send(m));
+        _clip = new ClipboardWatch(OnCopied, OnCopied); _tunnel = new Tunnel(m => Send(m));
         Relay = new Relay(AppHost.Log, () => Files.Port, () => Trust.InternetKeys) { Opened = (k, stream) => new Thread(() =>
         {
             var p = new PhoneConnection(stream, k.Address, k.Name, Trust, AppHost.Log, true); p.Ready += x => On(() => OnReady(x)); p.Message += (x, m) => On(() => OnMessage(x, m));
@@ -316,9 +317,20 @@ public sealed partial class Hub : IDisposable
     }
     void OnCopied(string text)
     {
-        if (!Settings.ClipboardToPhone || Phone == null || text.Length is 0 or > MaxClipboard) return;
+        if (!Settings.CopyToPhone || Phone == null || text.Length is 0 or > MaxClipboard) return;
         if (Settings.ClipboardFilter && Secrets.Reason(text) is { } why) { AppHost.Log($"clipboard: not sent, it looked like {why}"); return; }
         Send(new() { ["type"] = "clipboard", ["text"] = text }); History.Copied(text, "PC");
+    }
+    void OnCopied(BitmapSource pic) { if (Settings.CopyToPhone && Phone != null && Picture(pic) is { } m) Send(m); }
+    /// <summary>A picture as the phone takes it, or null when it is too big.</summary>
+    static JsonObject? Picture(BitmapSource pic)
+    {
+        foreach (BitmapEncoder e in new BitmapEncoder[] { new PngBitmapEncoder(), new JpegBitmapEncoder { QualityLevel = 85 }, new JpegBitmapEncoder { QualityLevel = 60 } })
+        {
+            using var ms = new MemoryStream(); e.Frames.Add(BitmapFrame.Create(pic)); e.Save(ms); if (ms.Length > MaxImage) continue;
+            return new() { ["type"] = "clipboard_image", ["mime"] = e is PngBitmapEncoder ? "image/png" : "image/jpeg", ["data"] = Convert.ToBase64String(ms.ToArray()) };
+        }
+        return null;
     }
     public bool SendText(string text, string done) => Tell(new() { ["type"] = "clipboard", ["text"] = Island.Cut(text, MaxClipboard) }, done);
     /// <summary>Onto this computer's clipboard, without sending it on to the phone.</summary>
@@ -329,12 +341,9 @@ public sealed partial class Hub : IDisposable
         try
         {
             if (Clipboard.ContainsText()) { Tell(new() { ["type"] = "clipboard", ["text"] = Island.Cut(Clipboard.GetText(), MaxClipboard) }, "Copied to the phone", to); return; }
+            if (Clipboard.ContainsFileDropList()) { SendFiles([.. Clipboard.GetFileDropList().OfType<string>()], to); return; }
             if (Clipboard.GetImage() is not { } pic) { Said?.Invoke("Nothing to send: copy some text or a picture first"); return; }
-            foreach (BitmapEncoder e in new BitmapEncoder[] { new PngBitmapEncoder(), new JpegBitmapEncoder { QualityLevel = 85 }, new JpegBitmapEncoder { QualityLevel = 60 } })
-            {
-                using var ms = new MemoryStream(); e.Frames.Add(BitmapFrame.Create(pic)); e.Save(ms); if (ms.Length > MaxImage) continue;
-                Tell(new() { ["type"] = "clipboard_image", ["mime"] = e is PngBitmapEncoder ? "image/png" : "image/jpeg", ["data"] = Convert.ToBase64String(ms.ToArray()) }, "Picture copied to the phone", to); return;
-            }
+            if (Picture(pic) is { } m) { Tell(m, "Picture copied to the phone", to); return; }
             Said?.Invoke("That picture is too big for the clipboard. Save it and send it as a file.");
         }
         catch (Exception e) when (e is ExternalException or OutOfMemoryException) { Said?.Invoke("Another app is using the clipboard. Try again."); }
@@ -368,11 +377,11 @@ public sealed partial class Hub : IDisposable
 
     async Task<Peer?> Where(PhoneConnection? of = null)
     {
-        if ((of ?? Phone) is not { Fingerprint.Length: > 0 } p) { Report("The phone isn't connected. Open PhoneLink on the phone."); return null; }
-        if (p.Internet) { if (Relay.PhonePort(p.Fingerprint) is { } port) return new Peer("127.0.0.1", port, p.Fingerprint, p.Name); Report("The phone's internet link closed. Try again."); return null; }
+        if ((of ?? Phone) is not { Fingerprint.Length: > 0 } p) { Said?.Invoke("The phone isn't connected. Open PhoneLink on the phone."); return null; }
+        if (p.Internet) { if (Relay.PhonePort(p.Fingerprint) is { } port) return new Peer("127.0.0.1", port, p.Fingerprint, p.Name); Said?.Invoke("The phone's internet link closed. Try again."); return null; }
         var to = await Files.Find(p.Fingerprint, p.Name, p.Ips, p.Port);
         if (to == null && p.Can.Contains("p2p_host")) { Said?.Invoke("No shared network: joining the phone's own Wi-Fi…"); to = await Direct(p, true); }
-        if (to == null) Report("Can't reach the phone over the network. Connect both to the same Wi-Fi (the phone's hotspot works too)."); else _directUsed = DateTime.UtcNow;
+        if (to == null) Said?.Invoke("Can't reach the phone over the network. Connect both to the same Wi-Fi (the phone's hotspot works too)."); else _directUsed = DateTime.UtcNow;
         return to;
     }
 
@@ -382,7 +391,8 @@ public sealed partial class Hub : IDisposable
         if (files.Count == 0) { Said?.Invoke("No files to send"); return; }
         Said?.Invoke("Looking for the phone…");
         var link = phone == null ? null : LinkTo(phone); if (phone != null && link == null) { Report("That phone isn't connected any more"); return; }
-        if (await Where(link) is not { } to) return;
+        string? said = null; void Hear(string t) => said = t; Peer? to; Said += Hear; try { to = await Where(link); } finally { Said -= Hear; }
+        if (to == null) { if (said != null) Unseen(said); return; }
         var b = new Batch { Sending = true, Peer = to.Name, Files = files.Count, Total = files.Sum(f => new FileInfo(f).Length) };
         Said?.Invoke("Accept the files on the phone if it asks."); Files.Paused = false; OnProgress(b);
         await Task.Run(() => Files.Send(to, files, b));
@@ -518,10 +528,10 @@ public sealed partial class Hub : IDisposable
 /// <summary>This computer's clipboard: tells about new copies, except the ones made here on the phone's behalf.</summary>
 sealed class ClipboardWatch
 {
-    readonly Action<string> _copied; string? _ours;
-    public ClipboardWatch(Action<string> copied)
+    readonly Action<string> _copied; readonly Action<BitmapSource> _picture; string? _ours; long _oursPicture;
+    public ClipboardWatch(Action<string> copied, Action<BitmapSource> picture)
     {
-        _copied = copied;
+        _copied = copied; _picture = picture;
         var h = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("PhoneLink clipboard") { ParentWindow = -3 });
         h.AddHook((nint _, int msg, nint _, nint _, ref bool _) => { if (msg == 0x031D) Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Background, Look); return 0; });
         AddClipboardFormatListener(h.Handle); _keep = h;
@@ -532,8 +542,13 @@ sealed class ClipboardWatch
     {
         try
         {
-            var d = Clipboard.GetDataObject(); if (d == null || !d.GetDataPresent(DataFormats.UnicodeText)) return;
+            var d = Clipboard.GetDataObject(); if (d == null) return;
             if (d.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing") || d.GetDataPresent("Clipboard Viewer Ignore")) return;       // a password manager's
+            if (!d.GetDataPresent(DataFormats.UnicodeText))
+            {
+                if (Environment.TickCount64 - _oursPicture > 3000 && !d.GetDataPresent(DataFormats.FileDrop) && d.GetDataPresent(DataFormats.Bitmap) && Clipboard.GetImage() is { } pic) _picture(pic);
+                return;
+            }
             var t = d.GetData(DataFormats.UnicodeText) as string ?? ""; if (t == _ours) return;
             _ours = null; _copied(t);
         }
@@ -547,7 +562,7 @@ sealed class ClipboardWatch
         if (secret) { d.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4])); d.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[4])); d.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[4])); }
         return Put(d);
     }
-    public bool Set(BitmapSource pic) { var d = new DataObject(); d.SetImage(pic); return Put(d); }
+    public bool Set(BitmapSource pic) { _oursPicture = Environment.TickCount64; var d = new DataObject(); d.SetImage(pic); return Put(d); }
     static bool Put(DataObject d) { try { Clipboard.SetDataObject(d, true); return true; } catch (ExternalException e) { AppHost.Log($"clipboard: {e.Message}"); return false; } }
     public void ClearIf(string text) { try { if (Clipboard.ContainsText() && Clipboard.GetText() == text) Clipboard.Clear(); } catch (ExternalException) { } }
     [DllImport("user32")] static extern bool AddClipboardFormatListener(nint h);

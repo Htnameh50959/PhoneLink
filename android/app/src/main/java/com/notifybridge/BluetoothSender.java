@@ -82,6 +82,9 @@ final class BluetoothSender {
     private volatile int changeCounter; // bumps whenever the recent list changes
     private volatile boolean reconnectSuppressed;
     private volatile boolean sessionAuthenticated;
+    /** This connection: the computer asked for the key; it said hello; when it began. */
+    private volatile boolean challenged, greeted;
+    private volatile long connectedAt;
     private volatile String lastNonce;
 
     private BluetoothSender(Context ctx) {
@@ -183,7 +186,7 @@ final class BluetoothSender {
         // Ask the socket, not the state flag: the flag can lag behind a link that
         // works (a reconnect racing the sender's "offline"), and then every call
         // and remote reply would be dropped while notifications still go through.
-        if (!linkUp()) return false;
+        if (!linkUp() || !open()) return false;
         try {
             write(message);
             return true;
@@ -191,6 +194,34 @@ final class BluetoothSender {
             synchronized (this) { closeSocket(); }
             fail(e);
             return false;
+        }
+    }
+
+    /** The computer listens to us now (see Delivery.open). */
+    private boolean open() {
+        return Delivery.open(challenged, sessionAuthenticated, greeted,
+                android.os.SystemClock.elapsedRealtime() - connectedAt);
+    }
+
+    /** "pc_hello" arrived. */
+    void greeted() {
+        if (RemoteLink.get(ctx).active() || !bluetoothUp()) return;   // that was the internet link's
+        greeted = true;
+        wakeUp();
+    }
+
+    /** Connect if needed, and don't send anything before the computer listens. For the worker only. */
+    private void awaitOpen() throws IOException {
+        BluetoothSocket s;
+        synchronized (this) {
+            ensureConnected();
+            s = socket;
+        }
+        long end = android.os.SystemClock.elapsedRealtime() + 10_000;
+        while (!open()) {
+            if (reconnectSuppressed || socket != s) throw new IOException("Disconnected");
+            if (android.os.SystemClock.elapsedRealtime() > end) throw new IOException("The computer didn't accept the key");
+            pause(200);
         }
     }
 
@@ -384,7 +415,10 @@ final class BluetoothSender {
                 }
                 try {
                     RemoteLink internet = RemoteLink.get(ctx);
-                    if (!internet.active() || ("notification".equals(msg.optString("type")) && !msg.optBoolean("test"))) write(msg);
+                    if (!internet.active() || ("notification".equals(msg.optString("type")) && !msg.optBoolean("test"))) {
+                        awaitOpen();
+                        write(msg);
+                    }
                     else if (!internet.send(msg)) throw new IOException("The internet link dropped");
                     sent = true;
                 } catch (IOException | SecurityException e) {
@@ -506,9 +540,10 @@ final class BluetoothSender {
         connectedAddress = address;
         state = State.CONNECTED;
         lastError = null;
+        sessionAuthenticated = challenged = greeted = false;
+        connectedAt = android.os.SystemClock.elapsedRealtime();
         watchForDisconnect(s);
 
-        sessionAuthenticated = false;
         // Introduce ourselves so the computer can show which phone connected.
         try {
             out.write((hello() + "\n").getBytes(StandardCharsets.UTF_8));
@@ -594,6 +629,7 @@ final class BluetoothSender {
      * another computer) and to the challenge nonce.
      */
     void answerChallenge(JSONObject challenge) {
+        challenged = true;
         String secret = Prefs.pairingSecret(ctx);
         String nonce = challenge.optString("nonce");
         if (secret == null || secret.length() != 64) {
@@ -618,8 +654,9 @@ final class BluetoothSender {
             reply.put("nonce", nonce);
             reply.put("mac", mac);
             lastNonce = nonce;
-            sendNow(reply);
-        } catch (JSONException ignored) {
+            // Not through the queue: what is in there waits for this.
+            if (linkUp()) write(reply);
+        } catch (JSONException | IOException ignored) {   // gone again: the next connection asks anew
         }
     }
 
@@ -635,6 +672,7 @@ final class BluetoothSender {
         }
         sessionAuthenticated = true;
         lastError = null;
+        wakeUp();
     }
 
     boolean authenticated() {

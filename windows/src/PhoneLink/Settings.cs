@@ -36,7 +36,8 @@ public sealed class Settings
     public string Privacy { get; set; } = "full";        // full, hide_text, app_only
     public List<string> Replies { get; set; } = ["On my way", "I'll call you later", "Thanks!"];
     public bool ClipboardFromPhone { get; set; } = true;
-    public bool ClipboardToPhone { get; set; }
+    /// <summary>On unless turned off. (It was called ClipboardToPhone, and off, up to 1.2.1.)</summary>
+    public bool CopyToPhone { get; set; } = true;
     public bool ClipboardFilter { get; set; } = true;
     public bool PauseForCalls { get; set; } = true;
     public bool LockOnDisconnect { get; set; }

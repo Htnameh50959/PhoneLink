@@ -21,6 +21,12 @@ CASES = {
     "waitsForBluetooth(true, false, false, false)": False,
     "waitsForBluetooth(true, true, true, false)": False,
     "waitsForBluetooth(false, false, true, false)": False,
+    # challenged, key accepted, greeted, waited
+    "open(true, false, true, 9000)": False,
+    "open(true, true, false, 0)": True,
+    "open(false, false, true, 0)": True,
+    "open(false, false, false, 100)": False,
+    "open(false, false, false, 4000)": True,
     "missed(200, 100)": True,
     "missed(100, 100)": False,
     "missed(200, 0)": False,

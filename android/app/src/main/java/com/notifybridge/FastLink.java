@@ -227,6 +227,7 @@ final class FastLink {
     private volatile boolean connectedNotificationShown;
     /** What the connection notice says now, so waiting for the computer doesn't post it again and again. */
     private volatile boolean noticeSaysConnected;
+    private volatile String noticeName = "";
     private volatile String refusal = "Declined";
     private int notifId = 4100;
 
@@ -936,6 +937,7 @@ final class FastLink {
                 startStatusReporter();
                 if (Prefs.hasLockOnDisconnectSetting(ctx)) syncLockOnDisconnect();
                 notifyConnected();
+                BluetoothSender.get(ctx).greeted();
                 break;
             case "auth_challenge":
                 BluetoothSender.get(ctx).answerChallenge(msg);
@@ -1643,7 +1645,7 @@ final class FastLink {
 
     /** The "Connected" notification, also used as the background service's notice. */
     Notification buildConnectionNotification() {
-        String name = lastConnectedName.isEmpty() ? Prefs.deviceName(ctx) : lastConnectedName;
+        String name = noticeName = Prefs.deviceName(ctx);
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm != null && nm.getNotificationChannel(CONNECTION_CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CONNECTION_CHANNEL, "Connection",
@@ -1694,8 +1696,10 @@ final class FastLink {
     void clearConnectedNotification() {
         if (RemoteLink.get(ctx).active() || BluetoothSender.get(ctx).stayAlive()) {
             // Another route is up, or we wait for the computer: the service stays.
-            if (ConnectionService.running() && noticeSaysConnected
-                    != (BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED)) postConnectionNotification();
+            boolean up = BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED;
+            if (ConnectionService.running() && (noticeSaysConnected != up || !noticeName.equals(Prefs.deviceName(ctx)))) {
+                postConnectionNotification();
+            }
             return;
         }
         ConnectionService.stop(ctx);

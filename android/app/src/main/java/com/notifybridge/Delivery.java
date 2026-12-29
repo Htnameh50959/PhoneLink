@@ -17,6 +17,14 @@ final class Delivery {
         return notification && !test && internet && !bluetooth;
     }
 
+    /**
+     * May we talk yet? A computer with a key throws away what comes before the key was accepted.
+     * One without a key greets us, and one from before that greeting says nothing at all.
+     */
+    static boolean open(boolean challenged, boolean keyAccepted, boolean greeted, long waitedMs) {
+        return keyAccepted || (!challenged && (greeted || waitedMs >= 4000));
+    }
+
     /** Still on the phone and newer than the last one delivered: it came while PhoneLink wasn't running. */
     static boolean missed(long postedAt, long lastDelivered) {
         return lastDelivered > 0 && postedAt > lastDelivered;
