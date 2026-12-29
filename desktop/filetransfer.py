@@ -157,12 +157,15 @@ class Identity:
         self.fingerprint = data["fingerprint"]
         self.alias = socket.gethostname()
         self.port = PORT
+        self.link = 0         # where phones on the same Wi-Fi reach us without Bluetooth (wifi_link.py)
 
     def info(self, net=True):
         d = {"alias": self.alias, "version": VERSION, "deviceModel": "Linux", "deviceType": "desktop",
              "fingerprint": self.fingerprint, "download": False}
         if net:
             d.update(port=self.port, protocol="http")
+        if self.link:
+            d["link"] = self.link
         return d
 
 
@@ -205,6 +208,7 @@ class TransferNode:
         self.progress = None                  # the batch moving now (for the transfer window)
         self.mcast = None
         self.routes = {}                      # (method, path) → handler(h, query, ip), e.g. the screen stream
+        self.on_arrival = None                # (path, fingerprint): one file came with "open": true
         self.expected = {}                    # fingerprint → (folder, until): an upload the phone asked for
 
     def expect_upload(self, fingerprint, folder, ttl=180):
@@ -490,6 +494,7 @@ class TransferNode:
             sid = secrets.token_hex(12)
             self.session = Session(sid, ip, accepted, info)
             self.session.folder = folder
+            self.session.open = req.get("open") is True   # "Continue on…": a wish, decided in on_arrival
         self.log(f"Transfer: receiving {len(files)} file(s), {human(total)} from {sender} into {folder}")
         self._begin("receive", sender, len(files), total)
         self.on_activity()
@@ -639,6 +644,8 @@ class TransferNode:
             where = "Downloads/Phone" if folder == RECEIVE_DIR else os.path.basename(folder) or folder
             body = os.path.basename(paths[0]) if len(paths) == 1 else f"{len(paths)} files in {where}"
             self.notify(title, body, paths[0] if len(paths) == 1 else folder)
+            if getattr(s, "open", False) and len(paths) == 1 and self.on_arrival:
+                self.on_arrival(paths[0], (s.info or {}).get("fingerprint"))
 
     def _cancel(self, h, q):
         with self.lock:
@@ -709,7 +716,7 @@ class TransferNode:
         finally:
             c.close()
 
-    def send(self, peer, paths, cancelled=lambda: False):
+    def send(self, peer, paths, cancelled=lambda: False, open_there=False):
         """Send files to the paired device: prepare-upload, then every file in parallel."""
         # SHA-256 of every file first (hashlib releases the GIL, so in parallel),
         # so the other side can check each one before keeping it.
@@ -727,6 +734,8 @@ class TransferNode:
                           "_path": p}
         body = {"info": self.me.info(), "files": {k: {kk: vv for kk, vv in v.items() if kk != "_path"}
                                                  for k, v in files.items()}}
+        if open_there and len(files) == 1:
+            body["open"] = True   # the other side opens it only if its owner allowed that
         with self.lock:
             self.busy += 1
         try:

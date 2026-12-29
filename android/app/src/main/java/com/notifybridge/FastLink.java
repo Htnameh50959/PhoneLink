@@ -65,6 +65,7 @@ final class FastLink {
 
     private static final String CHANNEL = "transfers";
     private static final String REQUESTS = "requests";
+    private static final int CONTINUE_ID = 7501;
     private static final String RECEIVED = "received";
     private static final String CONNECTION_CHANNEL = "connection";
     private static final int REQUEST_ID = 3999;
@@ -103,7 +104,9 @@ final class FastLink {
 
         private static final AtomicInteger ids = new AtomicInteger();
         final int id = ids.incrementAndGet();
-        final String name, mime;
+        /** Changes when a received file is renamed. */
+        volatile String name;
+        final String mime;
         final long size;
         final boolean outgoing;
         volatile long done;
@@ -818,7 +821,10 @@ final class FastLink {
 
     // ------------------------------------------------------------ sending --
 
-    void sendFiles(List<OutFile> files) {
+    void sendFiles(List<OutFile> files) { sendFiles(files, false); }
+
+    /** {@code open}: the computer may open it when it arrives, if that is turned on there. One file only. */
+    void sendFiles(List<OutFile> files, boolean open) {
         if (!Prefs.sendFiles(ctx)) {
             for (OutFile file : files) closeQuietly(file.pfd);
             return;
@@ -858,7 +864,7 @@ final class FastLink {
                 return;
             }
             phase = "Waiting for " + Prefs.deviceName(ctx) + " to accept…";
-            ft.send(pc, files);
+            ft.send(pc, files, open && files.size() == 1);
             phase = null;
         }, "send-files").start();
     }
@@ -894,6 +900,10 @@ final class FastLink {
     /** No shared network: ask the computer for Wi-Fi Direct and wait until we've joined it. */
     private FileTransfer.Peer viaWifiDirect(String reason, BooleanSupplier wanted) {
         boolean forFiles = "files".equals(reason);
+        if (RemoteLink.get(ctx).active()) {      // Wi-Fi Direct is arranged over Bluetooth
+            joinError = "Lost " + Prefs.deviceName(ctx) + " on this Wi-Fi";
+            return null;
+        }
         if (!hasPermission(ctx)) {
             joinError = "Allow Nearby devices in PhoneLink";
             return null;
@@ -986,12 +996,10 @@ final class FastLink {
                 }
                 break;
             case "clipboard":
-                if (Prefs.clipboardText(ctx)) setClipboard(msg.optString("text"));
+                setClipboard(msg.optString("text"));
                 break;
             case "clipboard_image":
-                if (Prefs.clipboardImage(ctx)) {
-                    setClipboardImage(msg.optString("mime"), msg.optString("data"));
-                }
+                setClipboardImage(msg.optString("mime"), msg.optString("data"));
                 break;
             case "call_action":
                 CallRelay.act(ctx, msg.optString("key"), msg.optString("action"), msg.optString("text"));
@@ -1010,6 +1018,16 @@ final class FastLink {
                 break;
             case "open_url":
                 if (Prefs.phoneLinks(ctx)) openUrl(msg.optString("url"));
+                else NotificationForwarder.reportAction(ctx, "link", "open_url", false,
+                        "Opening links is turned off on the phone");
+                break;
+            case "open_url_result":  // "Continue on computer"
+                if (!msg.optBoolean("ok")) {
+                    toast(Rules.oneLine(msg.optString("error"), "The computer couldn't open the link", 200));
+                }
+                break;
+            case "clip_history_reply":
+                ClipHistory.onReply(ctx, msg);
                 break;
             case "transfer_cancel":
                 cancelAll();
@@ -1019,9 +1037,6 @@ final class FastLink {
                 break;
             case "remote_status":
                 RemoteControl.get(ctx).onStatus(msg);
-                if (msg.has("locked") && !msg.isNull("locked")) {
-                    LoginUnlock.get(ctx).onComputerLocked(msg.optBoolean("locked"));
-                }
                 break;
             case "mirror_request":   // "Phone screen" on the computer
                 MirrorService.configure(msg.optJSONObject("quality"));
@@ -1125,28 +1140,104 @@ final class FastLink {
         }
     }
 
+    // ------------------------------------------- continue on another device --
+
+    /** Opens a checked web link ({@link Rules#link}) in the browser. */
+    static Intent viewLink(String url) {
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+
     private void openUrl(String value) {
-        Uri uri;
-        try {
-            uri = Uri.parse(value);
-        } catch (IllegalArgumentException e) {
-            NotificationForwarder.reportAction(ctx, "link", "open_url", false, "Invalid link");
-            return;
-        }
-        String scheme = uri.getScheme();
-        if (uri.getHost() == null || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))) {
+        String url = Rules.link(value);
+        if (url == null) {
             NotificationForwarder.reportAction(ctx, "link", "open_url", false, "Only http and https links can be opened");
             return;
         }
+        show(viewLink(url), "Link from " + Prefs.deviceName(ctx), url, "No app can open this link");
+    }
+
+    /**
+     * Something the computer continued here. Android lets an app open a screen only
+     * while it is in front or may display over others; otherwise it silently does
+     * nothing, so then a notification offers it.
+     */
+    private void show(Intent view, String title, String text, String noApp) {
         main.post(() -> {
-            Intent intent = new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            try {
-                ctx.startActivity(intent);
-            } catch (android.content.ActivityNotFoundException e) {
-                android.util.Log.w("PhoneLink", "No app can open the link", e);
-                NotificationForwarder.reportAction(ctx, "link", "open_url", false, "No app can open this link");
+            android.app.Activity a = resumed;
+            if (a != null || Build.VERSION.SDK_INT < 29 || PhoneControlService.canOpenScreens(ctx)) {
+                try {
+                    if (a != null) a.startActivity(view); else ctx.startActivity(view);
+                } catch (android.content.ActivityNotFoundException e) {
+                    NotificationForwarder.reportAction(ctx, "link", "open_url", false, noApp);
+                } catch (RuntimeException e) {
+                    offer(view, title, text);
+                }
+                return;
             }
+            offer(view, title, text);
         });
+    }
+
+    private void offer(Intent view, String title, String text) {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        nm.createNotificationChannel(new NotificationChannel("continue", "Continue from the computer",
+                NotificationManager.IMPORTANCE_HIGH));
+        try {
+            nm.notify(CONTINUE_ID, new Notification.Builder(ctx, "continue")
+                    .setSmallIcon(android.R.drawable.ic_menu_view).setContentTitle(title)
+                    .setContentText("Tap to open " + text).setAutoCancel(true)
+                    .setContentIntent(PendingIntent.getActivity(ctx, CONTINUE_ID, view,
+                            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                    .build());
+        } catch (SecurityException ignored) {
+        }
+    }
+
+    /**
+     * Open a link in the computer's browser. Now or not at all: a page that opens
+     * minutes later is only in the way. Says what is wrong, or null; the computer's
+     * own "no" arrives as open_url_result. Not on the main thread.
+     */
+    String openOnComputer(String value) {
+        String url = Rules.link(value);
+        if (url == null) return "Only http and https links can be opened";
+        if (Prefs.deviceAddress(ctx) == null) return "Choose your computer in PhoneLink first";
+        if (!Prefs.remoteURL(ctx)) return "“Open links on computer” is turned off in PhoneLink";
+        JSONObject j = new JSONObject();
+        try {
+            if (Prefs.pcCan(ctx, "open_url")) j.put("type", "open_url").put("url", url);
+            else j.put("type", "remote").put("cmd", "power").put("action", "open-url").put("value", url);
+        } catch (JSONException e) {
+            return "Couldn't send the link";
+        }
+        RemoteLink.get(ctx).want();
+        return BluetoothSender.get(ctx).sendLive(j) ? null : "Not connected to " + Prefs.deviceName(ctx);
+    }
+
+    /** A single file the computer asked to open here: only if that was chosen, and only a picture or a PDF. */
+    void openArrived(Transfer t) {
+        if (t.savedAs == null || !Prefs.openArrivals(ctx)) return;
+        String name = null;
+        byte[] head = new byte[16];
+        try (android.database.Cursor c = ctx.getContentResolver().query(t.savedAs,
+                new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null);
+             java.io.InputStream in = ctx.getContentResolver().openInputStream(t.savedAs)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+            int got = 0;
+            for (int n; in != null && got < head.length && (n = in.read(head, got, head.length - got)) > 0; ) got += n;
+        } catch (IOException | RuntimeException e) {
+            return;
+        }
+        if (name == null || !Rules.mayOpen(name, head)) return;
+        show(new Intent(Intent.ACTION_VIEW).setDataAndType(t.savedAs, Rules.openAs(name))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                "File from " + Prefs.deviceName(ctx), name, "No app can open this file");
+    }
+
+    private void toast(String s) {
+        main.post(() -> android.widget.Toast.makeText(ctx, s, android.widget.Toast.LENGTH_LONG).show());
     }
 
     void syncLockOnDisconnect() {
@@ -1167,6 +1258,14 @@ final class FastLink {
         JSONArray a = msg.optJSONArray("ips");
         if (a != null) for (int i = 0; i < a.length(); i++) ips.add(a.optString(i));
         Prefs.setComputer(ctx, msg.optString("fingerprint"), msg.optInt("port", FileTransfer.PORT), ips);
+        List<String> can = new ArrayList<>();
+        JSONArray names = msg.optJSONArray("capabilities");
+        for (int i = 0; names != null && i < names.length() && i < 100; i++) {
+            if (names.optString(i).matches("[a-z0-9_]{1,40}")) can.add(names.optString(i));
+        }
+        Prefs.setPcCapabilities(ctx, can);   // none on computers before 1.3
+        ComputerSystem system = ComputerSystem.of(msg.optString("os"));   // not said before 1.3.1
+        if (system != null) Prefs.setSystem(ctx, system);
         FileTransfer.get(ctx).start();
     }
 
@@ -1471,8 +1570,11 @@ final class FastLink {
     // ------------------------------------------------------------ clipboard --
 
     /** Copied on the phone: put it on the computer's clipboard (over Bluetooth). */
-    void sendClipboard(String text) {
-        if (!Prefs.clipboardText(ctx)) return;
+    void sendClipboard(String text) { sendClipboard(text, false); }
+
+    /** {@code sensitive}: the app it was copied in marked it so; the computer forgets it after some minutes. */
+    void sendClipboard(String text, boolean sensitive) {
+        if (!Prefs.sendText(ctx)) return;
         if (text == null || text.trim().isEmpty()) return;
         if (text.equals(lastFromComputer) && SystemClock.elapsedRealtime() - lastFromComputerAt < 15_000) {
             return; // it just came from the computer: don't send it back
@@ -1481,6 +1583,7 @@ final class FastLink {
         try {
             j.put("type", "clipboard");
             j.put("text", text.length() > 100_000 ? text.substring(0, 100_000) : text);
+            if (sensitive) j.put("sensitive", true);
         } catch (JSONException e) {
             return;
         }
@@ -1488,7 +1591,7 @@ final class FastLink {
     }
 
     void sendClipboardImage(String mime, String encoded) {
-        if (!Prefs.clipboardImage(ctx) || encoded == null
+        if (!Prefs.sendPictures(ctx) || encoded == null
                 || encoded.length() > 1_333_344) return;
         if (!isImageMime(mime)) return;
         try {
@@ -1505,7 +1608,7 @@ final class FastLink {
     }
 
     private void setClipboardImage(String mime, String encoded) {
-        if (!Prefs.clipboardImage(ctx) || encoded.length() > 1_333_344 || !isImageMime(mime)) return;
+        if (!Prefs.receivePictures(ctx) || encoded.length() > 1_333_344 || !isImageMime(mime)) return;
         if (Build.VERSION.SDK_INT < 29) {
             android.util.Log.w("PhoneLink", "Image clipboard requires Android 10 or newer");
             return;
@@ -1553,11 +1656,18 @@ final class FastLink {
         }
     }
 
-    private static boolean isImageMime(String mime) {
+    /** Keep it out of Android's clipboard preview. */
+    static void markSensitive(ClipData clip) {
+        android.os.PersistableBundle extras = new android.os.PersistableBundle();
+        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+        clip.getDescription().setExtras(extras);
+    }
+
+    static boolean isImageMime(String mime) {
         return "image/png".equals(mime) || "image/jpeg".equals(mime) || "image/webp".equals(mime);
     }
 
-    private static boolean validImage(byte[] data, String mime) {
+    static boolean validImage(byte[] data, String mime) {
         if ("image/png".equals(mime)) {
             return data.length >= 8 && data[0] == (byte) 0x89 && data[1] == 'P'
                     && data[2] == 'N' && data[3] == 'G';
@@ -1572,7 +1682,7 @@ final class FastLink {
     }
 
     private void setClipboard(String text) {
-        if (text == null || text.isEmpty() || !Prefs.clipboardText(ctx)) return;
+        if (text == null || text.isEmpty() || !Prefs.receiveText(ctx)) return;
         lastFromComputer = text;
         lastFromComputerAt = SystemClock.elapsedRealtime();
         ClipboardWatcher.get(ctx).setByUs();

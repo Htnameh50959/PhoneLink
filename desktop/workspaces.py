@@ -36,13 +36,6 @@ CREATE TABLE IF NOT EXISTS note_versions (
     body TEXT NOT NULL,
     saved_at TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS clipboard_history (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind TEXT NOT NULL DEFAULT 'text',
-    content TEXT NOT NULL,
-    source TEXT NOT NULL DEFAULT 'PC',
-    created_at TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS handoffs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
@@ -83,6 +76,7 @@ def connect_db():
     database = sqlite3.connect(hub.WORKSPACE_DB)
     database.row_factory = sqlite3.Row
     database.executescript(SCHEMA)
+    hub.ensure_clipboard_schema(database)
     database.commit()
     import sync_engine   # sync columns and triggers, so UI edits are tracked for the phone
     sync_engine.ensure_schema(database)
@@ -228,7 +222,7 @@ def run_quiet(*command, timeout=8, text=True):
 def capability_row(available, title, detail):
     row = Adw.ActionRow(title=title, subtitle=detail)
     row.add_prefix(Gtk.Image(
-        icon_name="emblem-ok-symbolic" if available else "dialog-warning-symbolic",
+        icon_name="object-select-symbolic" if available else "dialog-warning-symbolic",
         css_classes=["success"] if available else ["warning"],
     ))
     row.add_suffix(theme.pill("Ready" if available else "Unavailable",

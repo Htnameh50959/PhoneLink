@@ -365,7 +365,7 @@ def describe_hello(message):
     return {
         "protocol": message.get("protocol"),
         "app": message.get("app") or message.get("appVersion"),
-        "model": message.get("phone") or message.get("model"),
+        "model": message.get("model") or message.get("phone"),
         "android": message.get("android"),
         "capabilities": capabilities,
         "reports_auth": bool(message.get("auth") or "auth" in capabilities),

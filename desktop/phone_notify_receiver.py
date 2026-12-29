@@ -15,6 +15,7 @@ import binascii
 import datetime
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -54,6 +55,7 @@ bridge = None   # fast link, clipboard and the desktop apps' control socket (fas
 popups = None
 otp_lock = threading.Lock()
 otp_generation = 0
+CODE = re.compile(r"[A-Za-z0-9-]{4,12}")     # what a code from the phone may look like
 session_ledger = session_layer.ReconnectLedger(os.path.join(DATA_DIR, "session-history.json"))
 advertiser = None  # LAN discovery record, published while the receiver runs
 
@@ -138,8 +140,12 @@ def show(note, phone):
     safe_title = title.replace(otp, "[code]") if otp else title
     safe_text = text.replace(otp, "[code]") if otp else text
     log(f"{note.get('device') or phone} | {app} | {safe_title}: {safe_text}", private=True)
-    if otp:
-        copy_otp_for_one_minute(otp)
+    if otp and settings.get("copy_codes", True) and CODE.fullmatch(otp):
+        if bridge is not None:
+            bridge.remote_clip = (otp, time.time())   # not back to the phone, and not into the history
+        if copy_otp_for_one_minute(otp):
+            text = f"{text}\nCode copied. It leaves the clipboard in a minute."
+            note = {**note, "text": text}
 
     with log_lock:
         os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
@@ -156,10 +162,11 @@ def show(note, phone):
         privacy = settings.get("notification_privacy", "full")
         if privacy in ("hide_text", "app_only"):
             # What shows on screen; the history above keeps the full text.
-            note = {**note, "text": "New notification" if privacy == "hide_text" else ""}
+            copied = "Code copied. It leaves the clipboard in a minute." if text.endswith("in a minute.") and otp else ""
+            note = {**note, "text": copied or ("New notification" if privacy == "hide_text" else "")}
             if privacy == "app_only":
                 note["title"] = app
-                note["text"] = "New notification"
+                note["text"] = copied or "New notification"
             title, text = note["title"] or app, note["text"]
         if not popups or not popups.show(note, phone, app_icon(note)):
             heading = app if title == app else f"{app} · {title}"
@@ -181,12 +188,15 @@ def _clipboard_backend():
 
 
 def copy_otp_for_one_minute(code):
-    """Copy an OTP and clear it after 60 seconds only if the user hasn't replaced it."""
+    """Copy an OTP and clear it after 60 seconds only if the user hasn't replaced it.
+    True when it was copied."""
     global otp_generation
     backend = _clipboard_backend()
     if not backend:
         log("OTP detected, but a readable clipboard tool (wl-copy/wl-paste or xclip) is unavailable")
-        return
+        return False
+    if screen_lock.is_locked():     # nobody to paste it, and on Wayland wl-copy would only wait
+        return False
     try:
         if backend == "wayland":
             subprocess.run(["wl-copy", "--", code], check=True, timeout=5)
@@ -195,7 +205,7 @@ def copy_otp_for_one_minute(code):
                            input=code, text=True, check=True, timeout=5)
     except (OSError, subprocess.SubprocessError) as error:
         log(f"Couldn't copy verification code: {error}")
-        return
+        return False
 
     with otp_lock:
         otp_generation += 1
@@ -225,6 +235,7 @@ def copy_otp_for_one_minute(code):
     timer = threading.Timer(60, clear)
     timer.daemon = True
     timer.start()
+    return True
 
 
 def close_notification(phone, key):
@@ -290,13 +301,13 @@ def deliver(msg, phone, phone_id, link):
         bridge.on_bt_message(msg, phone, link)
 
 
-# The phone's internet link (remote_access.py): it has proved its key already.
+# The phone without Bluetooth (remote_access.py): it has proved its key already.
 def internet_opened(link):
     connected[link] = link.name
     write_state()
     bridge.bt_attached(link)
-    session_ledger.record(link.address, link.name, "connected", "internet")
-    log(f"Connected over the internet: {link.name}")
+    session_ledger.record(link.address, link.name, "connected", link.route)
+    log(f"Connected over {'Wi-Fi' if link.lan else 'the internet'}: {link.name}")
 
 
 def internet_message(msg, link):
@@ -313,8 +324,8 @@ def internet_closed(link):
     bridge.bt_detached(link)
     connected.pop(link, None)
     write_state()
-    session_ledger.record(link.address, link.name, "disconnected", "internet")
-    log(f"Disconnected (internet): {link.name}")
+    session_ledger.record(link.address, link.name, "disconnected", link.route)
+    log(f"Disconnected ({'Wi-Fi' if link.lan else 'internet'}): {link.name}")
 
 
 def handle_connection(fd, device_name, device_addr=None, keys=()):

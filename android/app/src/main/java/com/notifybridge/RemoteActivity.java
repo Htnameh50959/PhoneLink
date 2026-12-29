@@ -2,11 +2,7 @@ package com.notifybridge;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.app.KeyguardManager;
 import android.content.Intent;
-import android.hardware.biometrics.BiometricManager;
-import android.hardware.biometrics.BiometricPrompt;
-import android.os.CancellationSignal;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -101,7 +97,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     private TextView[] lockRow;
     /** The computer's lock screen as last reported: null until it says. */
     private Boolean pcLocked;
-    private static final int REQ_CONFIRM_UNLOCK = 4101;
+    /** What everything here was built for. */
+    private ComputerSystem system;
     private LinearLayout commandList;
     private String shownCommands = "";
 
@@ -120,6 +117,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             return;
         }
         rc = RemoteControl.get(this);
+        system = Prefs.systemOrGuess(this);
         motionPointerSensitivity = getMotionPointerSensitivity();
         sensorManager = (SensorManager) getSystemService(SENSOR_SERVICE);
         gyroscope = sensorManager == null ? null : sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
@@ -360,7 +358,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         title.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(title);
         subtitle = text(13, R.color.text2, false);
-        subtitle.setSingleLine(true);
+        subtitle.setMaxLines(3);
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         col.addView(subtitle);
         header.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -602,8 +600,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         TextView kb = keyButton("⌨ Keyboard", true);
         kb.setOnClickListener(v -> keys.show());
         row.addView(kb);
-        for (String mod : new String[]{"Control", "Alt", "Shift", "Super"}) {
-            TextView t = keyButton(mod.equals("Control") ? "Ctrl" : mod, false);
+        for (String mod : system.modifiers()) {
+            TextView t = keyButton(system.keyLabel(mod), false);
             t.setOnClickListener(v -> {
                 rc.toggleSticky(mod);
                 paintMods();
@@ -620,6 +618,30 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             TextView t = keyButton(key[0], false);
             t.setOnClickListener(v -> {
                 rc.key(key[1]);
+                paintMods();
+            });
+            row.addView(t);
+        }
+        scroll.addView(row);
+        LinearLayout both = new LinearLayout(this);
+        both.setOrientation(LinearLayout.VERTICAL);
+        both.addView(shortcutBar());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(6);
+        both.addView(scroll, lp);
+        return both;
+    }
+
+    /** One tap for what this system's own shortcuts do. */
+    private View shortcutBar() {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (String[] s : system.shortcuts()) {
+            TextView t = keyButton(s[0], false);
+            t.setOnClickListener(v -> {
+                rc.key(s[1], java.util.Arrays.copyOfRange(s, 2, s.length));
                 paintMods();
             });
             row.addView(t);
@@ -707,7 +729,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         row.addView(full);
         controls.addView(row);
         TextView help = text(12.5f, R.color.text2, false);
-        help.setText("Tap to click · two-finger tap: right-click · long-press to drag · two fingers scroll, pinch to zoom. "
+        help.setText(system.screenHint() + "Tap to click · two-finger tap: right-click · long-press to drag · two fingers scroll, pinch to zoom. "
                 + "HD: the computer's full resolution (over the internet, as sharp as its speed allows); "
                 + "Fast: smoother on a busy Wi-Fi, and uses less mobile data.");
         help.setPadding(dp(4), dp(6), dp(4), 0);
@@ -982,8 +1004,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         TextView help = text(12.5f, R.color.text2, false);
         help.setText("Turn on Motion pointer, then tilt your phone to move the computer pointer. Tap again to stop. "
                 + "Choose Low, Medium, or High sensitivity above. "
-                + "The volume buttons change slides too while you're here. Works with PowerPoint, Google Slides "
-                + "(start it with Ctrl+F5), LibreOffice Impress and PDF viewers. Black hides the slide; press it again to bring it back.");
+                + "The volume buttons change slides too while you're here. "
+                + system.slidesHelp() + " Black hides the slide; press it again to bring it back.");
         help.setPadding(dp(4), dp(10), dp(4), 0);
         page.addView(help);
         return page;
@@ -1042,7 +1064,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         ((LinearLayout) customCommandsSection).addView(section("Your commands"));
         ((LinearLayout) customCommandsSection).addView(commandList);
         ((LinearLayout) customCommandsSection).addView(footer(
-                "Add your own on the computer in ~/.config/phone-notify/commands.json, as a list of "
+                "Add your own on the computer in " + system.commandsFile() + ", as a list of "
                         + "{\"name\": …, \"command\": …}. For anything else, use the Terminal tab."));
         col.addView(customCommandsSection);
         updatePowerFeatures();
@@ -1082,6 +1104,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         String[][] keysRow = {{"Ctrl-C", "\u0003"}, {"Ctrl-D", "\u0004"}, {"↑", "up"}, {"↓", "down"},
                 {"Clear", "clear"}};
         for (String[] k : keysRow) {
+            if (k[0].equals("Ctrl-D") && !system.hasCtrlD()) continue;
             TextView b = smallButton(k[0], v -> termKey(k[1]));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
             lp.setMarginEnd(dp(6));
@@ -1187,8 +1210,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         if (termText == null) return;
         Terminal t = Terminal.get(this);
         String shown = t.text();
-        termText.setText(shown.isEmpty() ? (t.isOpen() ? "" : "A shell on " + Prefs.deviceName(this)
-                + ", over Bluetooth. Type a command and tap Run.\n") : shown);
+        termText.setText(shown.isEmpty() ? (t.isOpen() ? "" : system.terminal() + " on " + Prefs.deviceName(this)
+                + ". Type a command and tap Run.\n") : shown);
         termStart.setText(t.isOpen() ? "Run" : "Start");
         boolean secret = isPasswordPrompt();
         int type = android.text.InputType.TYPE_CLASS_TEXT | (secret
@@ -1272,7 +1295,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         if ("open-url".equals(action)) {
             showUrlDialog();
         } else if ("lock_toggle".equals(action)) {
-            if (Boolean.TRUE.equals(pcLocked)) confirmThenUnlock();
+            if (Boolean.TRUE.equals(pcLocked)) toast("It is locked already. Unlock it at the computer");
             else {
                 rc.command("power", "lock");
                 toast("Lock…");
@@ -1281,54 +1304,6 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             rc.command("power", action);
             toast(title + "…");
         }
-    }
-
-    /**
-     * Unlocking the computer skips its password, so the phone's owner proves it's
-     * them first: fingerprint / face, or the phone's PIN, pattern or password.
-     */
-    private void confirmThenUnlock() {
-        KeyguardManager km = getSystemService(KeyguardManager.class);
-        if (km == null || !km.isDeviceSecure()) {
-            toast("Set a screen lock on this phone first: unlocking the computer needs it");
-            return;
-        }
-        String title = "Unlock " + Prefs.deviceName(this);
-        if (Build.VERSION.SDK_INT >= 30) {
-            BiometricPrompt prompt = new BiometricPrompt.Builder(this)
-                    .setTitle(title)
-                    .setSubtitle("Confirm it's you")
-                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG
-                            | BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-                    .build();
-            prompt.authenticate(new CancellationSignal(), getMainExecutor(),
-                    new BiometricPrompt.AuthenticationCallback() {
-                        @Override
-                        public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
-                            sendUnlock();
-                        }
-                    });
-        } else {
-            @SuppressWarnings("deprecation")
-            Intent confirm = km.createConfirmDeviceCredentialIntent(title, "Confirm it's you");
-            if (confirm == null) sendUnlock();  // isDeviceSecure() said yes: shouldn't happen
-            else startActivityForResult(confirm, REQ_CONFIRM_UNLOCK);
-        }
-    }
-
-    private void sendUnlock() {
-        if (!rc.connected()) {
-            toast("Not connected to " + Prefs.deviceName(this));
-            return;
-        }
-        rc.command("power", "unlock");
-        toast("Unlocking…");
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_CONFIRM_UNLOCK && resultCode == RESULT_OK) sendUnlock();
     }
 
     /** Show a dialog asking the user for a URL, then send open-url command. */
@@ -1383,6 +1358,10 @@ public class RemoteActivity extends Activity implements SensorEventListener {
     // ----------------------------------------------------------- refresh --
 
     private void refresh() {
+        if (system != Prefs.systemOrGuess(this)) {      // it said what it runs, or runs its other system now
+            recreate();
+            return;
+        }
         boolean connected = rc.connected();
         long now = System.currentTimeMillis();
         if (connected && now - lastStatusAsk > 3000) {
@@ -1396,9 +1375,16 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             sub = why != null ? "Not connected. " + why : "Not connected. Is PhoneLink running on "
                     + Prefs.deviceName(this) + "?";
         } else {
-            sub = RemoteLink.get(this).active() ? "Connected over the internet" : "Connected over Bluetooth";
+            RemoteLink other = RemoteLink.get(this);
+            sub = "Connected over " + (other.active() ? other.route() : "Bluetooth") + " · " + system.shortName();
             JSONObject bat = s == null ? null : s.optJSONObject("battery");
             if (bat != null) sub += " · battery " + bat.optInt("percent") + "%" + (bat.optBoolean("charging") ? " ⚡" : "");
+            // Said by computers whose desktop lets no other program move the pointer (anything but GNOME)
+            if (s != null && !s.has("control") && s.has("volume") && system == ComputerSystem.GLEAMOS) {
+                sub += "\nUpdate PhoneLink on the computer: control of GleamOS needs 1.3.1 or newer";
+            } else if (s != null && !s.optBoolean("control", true)) {
+                sub += "\nPointer, keyboard and screen don't work with this computer's desktop";
+            }
         }
         subtitle.setText(sub);
         subtitle.setTextColor(color(connected ? R.color.text2 : R.color.warn));
@@ -1449,6 +1435,9 @@ public class RemoteActivity extends Activity implements SensorEventListener {
                 brightValue.setText(b + "%");
             }
         }
+        // Not every desktop lets a program turn the display off
+        ((View) screenRow[0].getParent().getParent()).setVisibility(
+                s.has("display_on") && s.isNull("display_on") ? View.GONE : View.VISIBLE);
         if (!s.isNull("display_on")) {
             boolean on = s.optBoolean("display_on");
             screenRow[0].setText(on ? "Screen off" : "Screen on");
@@ -1457,9 +1446,8 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         }
         if (!s.isNull("locked") && s.has("locked")) {
             pcLocked = s.optBoolean("locked");
-            lockRow[0].setText(pcLocked ? "Unlock" : "Lock");
-            lockRow[1].setText(pcLocked ? "The screen is locked. Unlock it with your fingerprint or PIN"
-                    : "Locks the screen");
+            lockRow[0].setText(pcLocked ? "Locked" : "Lock");
+            lockRow[1].setText(pcLocked ? "Unlock it at the computer" : "Locks the screen");
         }
         JSONObject bat = s.optJSONObject("battery");
         battery.setText(bat == null ? "Plugged in"

@@ -104,13 +104,18 @@ final class BluetoothSender {
     }
 
     // ------------------------------------------------------------- status --
-    /** Connected by either route: Bluetooth, or the internet while that is out of range. */
+    /** Connected by any route: Bluetooth, or the same Wi-Fi or the internet while that is out of range. */
     State state() { return RemoteLink.get(ctx).active() ? State.CONNECTED : state; }
     boolean bluetoothUp() { return state == State.CONNECTED; }
+    /** Connected, and the computer accepted us. Until then another route stays in use. */
+    boolean bluetoothReady() { return bluetoothUp() && linkUp() && open(); }
     /** The person tapped Disconnect (or the computer refused us): stay away until asked. */
     boolean suppressed() { return reconnectSuppressed; }
-    /** The internet link just came up: send what is waiting. */
-    void routeUp() { wakeUp(); }
+    /** Wi-Fi or the internet just came up: send what is waiting. */
+    void routeUp() {
+        if (!RemoteLink.get(ctx).overInternet()) releaseHeld();
+        wakeUp();
+    }
     String lastError() { return lastError; }
     int sentCount() { return sentCount; }
     int waiting() {
@@ -151,7 +156,7 @@ final class BluetoothSender {
     /** Puts a notification aside while only the internet link is up. False: send it now. */
     private boolean hold(JSONObject message) {
         if (!Delivery.waitsForBluetooth("notification".equals(message.optString("type")), message.optBoolean("test"),
-                RemoteLink.get(ctx).active(), bluetoothUp())) return false;
+                RemoteLink.get(ctx).overInternet(), bluetoothUp())) return false;
         synchronized (held) {
             while (held.size() >= MAX_QUEUE) held.pollFirst();
             held.offerLast(message);
@@ -312,8 +317,6 @@ final class BluetoothSender {
                     } catch (IOException | SecurityException e) {
                         closeSocket();
                         fail(e);
-                        // the computer may be at its login screen: offer "Unlock" (once set up)
-                        LoginUnlock.get(ctx).probe();
                         // don't wait minutes once the computer is back
                         backoff = Math.min(backoff * 2, 60_000);
                     }
@@ -467,7 +470,7 @@ final class BluetoothSender {
                 }
                 try {
                     RemoteLink internet = RemoteLink.get(ctx);
-                    if (!internet.active() || ("notification".equals(msg.optString("type")) && !msg.optBoolean("test"))) {
+                    if (!internet.active() || (internet.overInternet() && "notification".equals(msg.optString("type")) && !msg.optBoolean("test"))) {
                         awaitOpen();
                         write(msg);
                     }
@@ -524,9 +527,9 @@ final class BluetoothSender {
             case "notification":
                 return Prefs.enabled(ctx);   // over the internet they wait: see hold()
             case "clipboard":
-                return Prefs.clipboardText(ctx);
+                return Prefs.sendText(ctx);
             case "clipboard_image":
-                return Prefs.clipboardImage(ctx);
+                return Prefs.sendPictures(ctx);
             case "phone_status":
                 return Prefs.phoneStatus(ctx) || message.optBoolean("disabled");
             case "call":
@@ -546,6 +549,7 @@ final class BluetoothSender {
 
     private void note(Exception e) {
         if (reconnectSuppressed || renew) return;     // disconnected on purpose, or another computer was chosen
+        if (RemoteLink.get(ctx).active()) return;      // connected anyway
         String text = "Couldn't reach " + Prefs.deviceName(ctx) + " over Bluetooth: " + e.getMessage() + paired();
         String why = LogText.explain(e.getMessage());
         ErrorLog.add(ctx, why.isEmpty() ? text : text + "\n    " + why);
@@ -641,14 +645,15 @@ final class BluetoothSender {
         hello.put("protocol", PROTOCOL);
         hello.put("app", "2.0");
         hello.put("android", Build.VERSION.RELEASE);
-        hello.put("phone", Build.MANUFACTURER + " " + Build.MODEL);
+        hello.put("phone", Prefs.phoneName(ctx));
+        hello.put("model", Prefs.model());   // stays the same when the phone is renamed
         hello.put("auth", true);
         org.json.JSONArray capabilities = new org.json.JSONArray();
         for (String capability : new String[]{"notifications", "clipboard_text",
                 "clipboard_image", "files", "ring", "media", "links", "screen",
                 "remote", "calls", "status", "auth", "ping", "mirror_quality", "rotate",
                 "phone_api", "camera", "extension", "collab", "p2p_host", "terminal", "pc_files", "phone_api_tunnel",
-                "remote_access", "hotspot"}) {
+                "remote_access", "hotspot", "open_transfer"}) {
             capabilities.put(capability);
         }
         hello.put("capabilities", capabilities);
@@ -684,6 +689,7 @@ final class BluetoothSender {
                     state = State.IDLE;
                     if (!reconnectSuppressed) lastError = "Computer disconnected";   // else it said why
                     ErrorLog.add(ctx, "Bluetooth connection to " + Prefs.deviceName(ctx) + " ended");
+                    if (!reconnectSuppressed) RemoteLink.get(ctx).bluetoothLost();
                     FastLink.get(ctx).clearConnectedNotification();
                 }
             }

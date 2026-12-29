@@ -80,14 +80,14 @@ public sealed partial class Hub
     async void JoinHotspot(PhoneConnection p)
     {
         int me = ++_hotspotTry; _hotspotOn = ""; var until = DateTime.UtcNow.AddSeconds(120); while (DateTime.UtcNow < until && _hotspotOn != p.Address) { await Task.Delay(1000); if (me != _hotspotTry) return; }        // the phone may first ask its owner to press the switch
-        if (_hotspotOn != p.Address) return; var saved = await Task.Run(Wifi.Saved); var name = Settings.Hotspots.GetValueOrDefault(p.Address) is { } known && saved.Contains(known) ? known : saved.Find(s => s == p.OwnName);
+        if (_hotspotOn != p.Address) return; var saved = await Task.Run(Wifi.Saved); var name = Settings.Hotspots.GetValueOrDefault(p.Address) is { } known && saved.Contains(known) ? known : saved.Find(s => s == p.OwnName || s == p.Model);
         if (name == null) { Cards.Tell("Phone hotspot is on", "Connect this computer to it once from Windows' Wi-Fi menu. After that PhoneLink does it for you."); return; }
         if (await Task.Run(Wifi.Profile) == name) return; bool ok = await Task.Run(() => Wifi.Join(name)); AppHost.Log(ok ? "joined the phone's hotspot" : "couldn't join the phone's hotspot"); if (!ok && me == _hotspotTry) Cards.Tell("Couldn't join the phone's hotspot", $"“{name}” isn't in range of this computer");
     }
     /// <summary>Remembers the Wi-Fi in use if its router is a phone.</summary>
     async void LearnHotspot()
     {
-        if (_ips == _looked || _group != null || _joining is { IsCompleted: false } || Phone is not { Internet: false, Fingerprint.Length: > 0 } p) return; _looked = _ips;
+        if (_ips == _looked || _group != null || _joining is { IsCompleted: false } || Phone is not { Far: false, Fingerprint.Length: > 0 } p) return; _looked = _ips;
         try { var (name, router) = await Task.Run(() => (Wifi.Profile(), Wifi.Gateway())); if (name == null || router == null || Settings.Hotspots.GetValueOrDefault(p.Address) == name) return; if (await Files.Find(p.Fingerprint, p.Name, [router], p.Port) is { } at && at.Ip == router) { Settings.Hotspots[p.Address] = name; Settings.Save(); AppHost.Log("this Wi-Fi is the phone's hotspot: remembered"); } }
         catch (Exception e) when (e is System.Net.NetworkInformation.NetworkInformationException or System.IO.IOException) { AppHost.Log($"hotspot: {e.Message}"); }
     }

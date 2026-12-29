@@ -350,7 +350,7 @@ class Window(Adw.ApplicationWindow):
         box.append(navbar)
         self.toasts = Adw.ToastOverlay(child=box)
         self.set_content(self.toasts)
-        self.set_default_size(420, 860)
+        self.set_default_size(*theme.fit_screen(420, 860))
 
         drop = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
         drop.connect("drop", self._dropped)
@@ -418,7 +418,7 @@ class Window(Adw.ApplicationWindow):
         geo = mon.get_geometry() if mon else None
         sw, sh = (geo.width, geo.height) if geo else (1920, 1080)
         if h >= w:
-            ph = int(sh * 0.82)
+            ph = min(int(sh * 0.82), sh - 170 - CHROME_PX)     # a top bar and a dock
             pw = int(ph * w / h)
         else:
             pw = int(sw * 0.7)

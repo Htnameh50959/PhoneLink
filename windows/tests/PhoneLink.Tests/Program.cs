@@ -5,6 +5,8 @@ using System.Text.Json.Nodes;
 using PhoneLink.Core;
 
 if (args[0] == "pc") { Pc(args); return 0; }
+if (args[0] == "lan") { WifiLinkTests.Listen(); return 0; }
+if (args[0] == "near") { WifiLinkTests.Near(); return 0; }
 int bad = 0;
 void Is<T>(T got, T want, string what) { bool ok = Equals(got, want); if (!ok) bad++; Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {what}{(ok ? "" : $"  got {got}, wanted {want}")}"); }
 
@@ -53,6 +55,39 @@ var cal = new PcCalendar(Path.Combine(outside, "cal.json")); cal.Put(new("x", "D
 cal.Put(cal.All[0] with { Start = noon.AddDays(1), Reminded = false }); Is(cal.Due(noon.AddDays(1).AddMinutes(31)).Count, 0, "none for what has long started"); cal.Remove("x"); Is(cal.All.Count, 0, "an event can be deleted");
 at = 0; var lq = new LinkQuality(() => at); void Pings(int n, double trip) { for (int i = 0; i < n; i++) { var no = lq.Sent(); at += trip; if (trip < 6) { lq.Answered(no); lq.Heard(); } at += 10; } }
 Is(lq.Now(0).Label, "Measuring…", "no rating before the first answer"); Pings(6, .3); Is(lq.Now(0) is { Score: 100, Trip: 300 }, true, "a sleepy Bluetooth link is a good link"); Is(lq.Now(2).Score, 84, "drops count against it"); Pings(6, 7); Is(lq.Now(0) is { Lost: 6, Tone: "warn" or "error" }, true, "so do lost pings"); Pings(20, .3); Is(lq.Now(0).Lost, 0, "until enough went well again");
+
+// ---- the Wi-Fi link (1.4)
+WifiLinkTests.Vectors((ok, what) => Is(ok, true, "Wi-Fi link, " + what));
+
+// ---- links, names, arrivals and the history (1.3)
+foreach (var (t, w) in new (string, string?)[] { ("https://example.com/a?b=1", "https://example.com/a?b=1"), ("example.com", "https://example.com/"), ("file:///C:/x.exe", null), ("javascript:alert(1)", null), ("ms-settings:x", null), (@"\\evil\share", null), ("https://u:p@bank.com", null), ("https://a.b/ --flag", null), ("", null), ("ftp://a.b", null), ("https://", null), ("https://a.b/\u0000x", null) }) Is(WebLink.Check(t), w, $"link \"{t.Replace('\0', '0')}\": {w ?? "refused"}");
+Is(WebLink.Check(null), null, "no link is no link"); Is(WebLink.First("see (https://a.org/x_(y)) now"), "https://a.org/x_(y)", "a link is found in a text"); Is(WebLink.First("www.a.org/b."), "https://www.a.org/b", "without the full stop"); Is(WebLink.First("me@a.org file:///x"), null, "an address or a file isn't one");
+Is(WebLink.Only(" https://a.org/x \n"), "https://a.org/x", "a copied link opens"); Is(WebLink.Only("https://a.org and more"), null, "a text with a link in it stays a text");
+Is(Arrival.Name("My\u202e\nphone\0", "x"), "My phone", "a phone's name is one clean line"); Is(Arrival.Name("  ", "Pixel"), "Pixel", "an empty one changes nothing"); Is(Arrival.Name(new string('a', 500), "x").Length, 60, "a long one is cut");
+var got = Path.Combine(outside, "got"); Directory.CreateDirectory(got); byte[] png = [0x89, .. "PNG\r\n\x1a\nrest of the picture"u8];
+foreach (var (n, d, w) in new (string, byte[], bool)[] { ("a.png", png, true), ("a.JPG", [0xff, 0xd8, 0xff, 0xe0], true), ("a.pdf", "%PDF-1.7"u8.ToArray(), true), ("a.webp", "RIFF1234WEBPVP8 "u8.ToArray(), true), ("b.webp", "RIFF1234WAVEfmt "u8.ToArray(), false), ("c.png", "MZ program"u8.ToArray(), false), ("a.exe", png, false), ("a.png.exe", png, false), ("a.lnk", png, false), ("a.html", "<html>"u8.ToArray(), false), ("a.svg", "<svg/>"u8.ToArray(), false) }) { File.WriteAllBytes(Path.Combine(got, n), d); Is(Arrival.MayOpen(Path.Combine(got, n)), w, $"{n} {(w ? "may" : "may never")} open by itself"); }
+File.CreateSymbolicLink(Path.Combine(got, "link.png"), Path.Combine(got, "a.png")); Is(Arrival.MayOpen(Path.Combine(got, "link.png")) || Arrival.MayOpen(Path.Combine(got, "none.png")) || Arrival.MayOpen(got), false, "nor a link, a missing file or a folder");
+
+Directory.CreateDirectory(Path.Combine(outside, "docs")); File.CreateSymbolicLink(Path.Combine(outside, "shortcut"), Path.Combine(home, "b.txt")); int binnedBefore = binned.Count;
+Is(Do("rename", ("path", Path.Combine(outside, "shortcut")), ("name", "x")).Bool("ok"), false, "a link elsewhere that points into home can't be renamed"); Is(Do("trash", ("paths", new JsonArray(Path.Combine(outside, "shortcut")))).Bool("ok") || binned.Count != binnedBefore, false, "or binned");
+foreach (var n in new[] { "../x", "a/b", @"a\b", "..", "", "CON", "a:b" }) Is(Do("rename", ("path", Path.Combine(home, "b.txt")), ("name", n)).Bool("ok"), false, $"renaming to \"{n}\" is refused");
+Is(Do("rename", ("path", Path.Combine(home, "none")), ("name", "y")).Bool("ok"), false, "what isn't there can't be renamed"); Is(Do("rename", ("path", Path.Combine(home, "b.txt")), ("name", "c d.txt")).Bool("ok") && File.Exists(Path.Combine(home, "c d.txt")), true, "an ordinary rename works");
+
+var hist = Path.Combine(outside, "hist"); Directory.CreateDirectory(hist); var clock = noon; int forget = 10; byte[] Flip(byte[] b) => [.. b.Select(x => (byte)(x ^ 0x5a))];
+File.WriteAllText(Path.Combine(hist, "history.json"), """{"Clipboard":[{"At":"2026-01-01T10:00:00","Kind":"text","Text":"from before","From":"PC"}],"Handoffs":[]}""");
+History Open() => new(hist, Flip, Flip, () => forget, _ => { }, () => clock); var h = Open(); string OnDisk() => System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(Path.Combine(hist, "history.dat")));
+Is(h.Clipboard[0].Text == "from before" && !File.Exists(Path.Combine(hist, "history.json")) && !OnDisk().Contains("from before"), true, "a plain history from before is encrypted and the plain file is gone");
+h.Pin(h.Clipboard[0].Id, true); for (int i = 0; i < 120; i++) h.Copied($"text {i}", "PC"); Is(h.Clipboard.Count == 101 && h.Clipboard[0].Text == "from before", true, "pinned entries stay on top and outlast the limit");
+h.Copied("from before", "Phone"); Is(h.Clipboard[0].Pinned, true, "also when copied again"); Is(h.Copied("Tr0ub4dor&3x", "PC"), false, "a password isn't kept");
+h.Copied("482 913", "Phone"); h.Copied("my note", "Phone", true); clock = clock.AddMinutes(9); Is(h.Clipboard.Any(k => k.Text == "482 913"), true, "a code stays for some minutes"); clock = clock.AddMinutes(2); Is(h.Clipboard.Any(k => k.Text is "482 913" or "my note"), false, "and goes, like what was marked private");
+forget = 0; h.Copied("482 914", "Phone"); clock = clock.AddYears(1); Is(h.Clipboard.Any(k => k.Text == "482 914"), true, "unless that is turned off");
+Is(Open().Clipboard.Count, h.Clipboard.Count, "it is all there after a restart"); h.ClearClipboard(); Is(h.Clipboard.Count, 1, "clearing leaves what is pinned");
+var ans = h.Answer(new() { ["type"] = "clip_history" }, true); Is(ans.Str("type") == "clip_history_reply" && ans["items"]!.AsArray().Count == 1, true, "the phone can see the history"); Is(h.Answer([], false) is { } no && !no.Bool("ok") && no["items"]!.AsArray().Count == 0, true, "not when that is off");
+foreach (var id in new JsonNode?[] { null, "1 OR 1=1", true, -1, 1e300, new JsonObject() }) Is(h.Answer(new() { ["action"] = "pin", ["id"] = id, ["pinned"] = true }, true).Str("error"), "That entry is gone", "an odd entry number does nothing");
+h.Answer(new() { ["action"] = "delete", ["id"] = h.Clipboard[0].Id }, true); Is(h.Clipboard.Count, 1, "the phone can't delete"); h.Answer(new() { ["action"] = "pin", ["id"] = h.Clipboard[0].Id, ["pinned"] = false }, true); Is(h.Clipboard[0].Pinned, false, "but can pin and unpin");
+for (int i = 0; i < 20; i++) h.Copied(new string('x', 30_000) + i, "PC"); Is(h.Answer([], true)["items"]!.AsArray().Sum(i => i!["text"]!.GetValue<string>().Length) <= History.PageTotal, true, "an answer stays small enough for Bluetooth");
+var locked = new History(hist, _ => throw new InvalidOperationException("no key"), _ => throw new InvalidOperationException("no key"), () => 10, _ => { }); locked.Copied("not in plain", "PC"); Is(locked.Problem.Length > 0 && !File.Exists(Path.Combine(hist, "history.dat")) && File.Exists(Path.Combine(hist, "history.dat.unreadable")) && Directory.GetFiles(hist).All(f => !System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(f)).Contains("not in plain")), true, "without a key nothing is written in plain, and the old file is put aside");
+
 Directory.Delete(home, true); Directory.Delete(outside, true);
 Console.WriteLine(bad == 0 ? "phonelink rules: all passed" : $"phonelink rules: {bad} FAILED"); return bad;
 
@@ -63,7 +98,7 @@ static void Pc(string[] args)
     void Log(string s) => Console.WriteLine("log " + s);
     var trust = new Trust(Path.Combine(dir, "trusted.json"), () => "AA:BB:CC:DD:EE:FF");
     var files = new Transfer("Test-PC", new string('c', 64), Path.Combine(dir, "in"), trust.IsPartner, Log, 54318 + more) { Ask = o => Task.FromResult(!o.Names.Contains("no.bin")) };
-    files.Received += (from, paths, folder) => Console.WriteLine($"received {paths.Count} {folder}");
+    files.Received += (from, paths, folder) => Console.WriteLine($"received {paths.Count} {folder}"); files.Arrived += (path, fp) => Console.WriteLine($"arrived {Path.GetFileName(path)}");
     PhoneConnection? phone = null;
     var l = new TcpListener(IPAddress.Loopback, 54400 + more); l.Start();
     new Thread(() =>
@@ -83,7 +118,7 @@ static void Pc(string[] args)
     if (far)
     {
         var key = new RelayKey(new string('f', 64), "11:22:33:44:55:66", "Pixel", Convert.FromHexString(args[4])); relay = new Relay(Log, () => files.Port, () => [key]);
-        relay.Opened = (k, stream) => new Thread(() =>
+        relay.Opened = (k, stream, _) => new Thread(() =>
         {
             var p = new PhoneConnection(stream, k.Address, k.Name, trust, Log, true); p.Message += (_, m) => Console.WriteLine("message " + m.ToJsonString());
             p.Ready += x => { Console.WriteLine($"ready {x.Name} {(x.Internet ? "internet" : "bluetooth")} {x.Fingerprint}"); x.Send(new() { ["type"] = "pc_hello" }); if (x.Send(new() { ["type"] = "p2p_offer" })) Console.WriteLine("message leaked"); };

@@ -23,6 +23,7 @@ Input and capture go through Mutter's own remote-desktop API (the one GNOME's
 Remote Desktop uses), so it works on Wayland with nothing extra installed, and
 GNOME shows its "being controlled" indicator in the top bar while a session is
 open. The session closes after IDLE_CLOSE_S without input or a viewer.
+Other desktops (GleamOS) have no such API: see plain_session.py.
 """
 
 import json
@@ -40,6 +41,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import gi
 from gi.repository import Gio, GLib
+import desktop_session
+import plain_session
 from mirror_sessions import MirrorSessions
 import screen_lock
 from screen_quality import MAX_FPS, ScreenQuality
@@ -55,6 +58,7 @@ except (ValueError, ImportError):
 
 RD = "org.gnome.Mutter.RemoteDesktop"
 SC = "org.gnome.Mutter.ScreenCast"
+SINK = "@DEFAULT_AUDIO_SINK@"
 PROPS = "org.freedesktop.DBus.Properties"
 # Laptop Gestures (GNOME extension): what each touchpad gesture does is set there
 GESTURES = ("org.gnome.Shell", "/org/gnome/Shell/Extensions/LaptopGestures",
@@ -82,6 +86,10 @@ EXAMPLE_COMMANDS = [
 ]
 
 
+NO_SECOND_SCREEN = ("A second screen needs GNOME: other desktops, this one included, "
+                    "don't let PhoneLink add a monitor.")
+
+
 def _v(fmt, *args):
     return GLib.Variant(fmt, args)
 
@@ -94,7 +102,8 @@ COMMAND_PERMISSION = {"media": "media", "volume": "media", "brightness": "media"
                       "power": "power", "run": "commands"}
 CONFIRM_POWER = ("logout", "suspend", "poweroff", "reboot")
 POWER_WORDS = {"logout": "Sign out", "suspend": "Sleep", "poweroff": "Shut down", "reboot": "Restart",
-               "lock": "Lock", "unlock": "Unlock", "screen_off": "Screen off", "screen_on": "Screen on",
+               "lock": "Lock", "unlock": "Unlock",  # only older phone apps send that one
+               "screen_off": "Screen off", "screen_on": "Screen on",
                "screen_toggle": "Screen off/on", "open-url": "Open link", "bluetooth": "Bluetooth"}
 
 
@@ -108,8 +117,11 @@ def remote_policy(settings):
     """The phone's permissions on this computer, with safe defaults."""
     policy = {"pointer": True, "keyboard": True, "screen": True, "media": True, "power": True,
               "commands": True, "terminal": True, "files": True, "privacy": False,
-              "timeout_s": 180, "confirm_power": False, "unlock": True}
-    policy.update((settings or {}).get("remote") or {})
+              "timeout_s": 180, "confirm_power": False}
+    saved = (settings or {}).get("remote") or {}
+    policy.update(saved)
+    # Links had no switch of their own up to 1.2.7: they came with Power.
+    policy["links"] = bool(saved.get("links", policy["power"]))
     try:
         policy["timeout_s"] = min(max(int(policy["timeout_s"]), 30), 3600)
     except (TypeError, ValueError):
@@ -117,13 +129,21 @@ def remote_policy(settings):
     return policy
 
 
+def open_url(value):
+    """Open a web link here; anything but http and https is refused (ValueError)."""
+    url = validate_http_url(value)
+    subprocess.Popen(["xdg-open", url], cwd=os.path.expanduser("~"), stdin=subprocess.DEVNULL,
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return url
+
+
 def input_allowed(policy, event):
     kind = INPUT_PERMISSION.get(event)
     return kind is None or bool(policy.get(kind))
 
 
-def command_allowed(policy, command):
-    kind = COMMAND_PERMISSION.get(command)
+def command_allowed(policy, command, action=None):
+    kind = "links" if (command, action) == ("power", "open-url") else COMMAND_PERMISSION.get(command)
     return kind is None or bool(policy.get(kind))
 
 
@@ -158,6 +178,12 @@ def mirror_quality(request):
     if "adaptive" in request:
         out["adaptive"] = bool(request["adaptive"])
     return out
+
+
+def _absent(error):
+    """The desktop doesn't have the service that was asked."""
+    return error.matches(Gio.dbus_error_quark(), Gio.DBusError.SERVICE_UNKNOWN) or \
+        error.matches(Gio.dbus_error_quark(), Gio.DBusError.NAME_HAS_NO_OWNER)
 
 
 class MutterSession:
@@ -218,6 +244,22 @@ class MutterSession:
     def input(self, method, args):
         self.bus.call_sync(RD, self.rd, RD + ".Session", method, args, None, 0, 2000, None)
 
+    @staticmethod
+    def can_type(text):
+        return all(c in "\n\t" or 0x20 <= ord(c) <= 0x7E for c in text)
+
+    def watching(self):
+        return not self.closed
+
+    def settle(self):
+        pass        # Mutter has done each call when it returns
+
+    def nudge(self):
+        pass        # Mutter sends the first picture by itself
+
+    def source(self):
+        return f"pipewiresrc path={self.node}"
+
     def stop(self):
         for s in self._subs:
             self.bus.signal_unsubscribe(s)
@@ -248,6 +290,9 @@ class Remote:
         self.screen_off = False             # we turned the display off ("Screen off" on the phone)
         self.work = ThreadPoolExecutor(max_workers=1, thread_name_prefix="remote-cmd")
         self.input_error_at = 0.0
+        self.told_at = 0.0                  # when a phone was last told that control can't work here
+        self._control = (0.0, True)         # (asked at, GNOME's remote-desktop API is there)
+        self._portal = (0.0, False)         # (asked at, the desktop shares its screen with apps)
         self.phone_name = None              # fallback title for a phone-screen window
         self.name_for = lambda _phone: None # phone id -> display name (set by the bridge)
         self.token_phone = {}               # screen token -> phone id that sent it
@@ -265,6 +310,49 @@ class Remote:
             cached = remote_policy(load_settings())
             self._policy = (time.time(), cached)
         return cached
+
+    def has_gnome(self):
+        """Is GNOME's remote-desktop API here? It does pointer, keyboard, screen and extra monitors."""
+        at, there = self._control
+        if time.time() - at > 20:
+            try:
+                (there,) = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                              "NameHasOwner", _v("(s)", RD), GLib.VariantType("(b)"),
+                                              0, 2000, None).unpack()
+            except GLib.Error:
+                there = True      # not an answer: let the attempt itself say what is wrong
+            self._control = (time.time(), there)
+        return there
+
+    def can_control(self):
+        """Can the pointer and the keyboard be used here?"""
+        return self.has_gnome() or plain_session.can_input()
+
+    def can_screen(self):
+        """Can the screen be shown on the phone here?"""
+        if self.has_gnome():
+            return True
+        at, there = self._portal
+        if time.time() - at > 20:
+            there = plain_session.can_screen(self.bus)
+            self._portal = (time.time(), there)
+        return there
+
+    @staticmethod
+    def no_control():
+        """Why the pointer and keyboard don't work here, for the phone and the window."""
+        return (f"The pointer and keyboard can't be used from the phone on {desktop_session.pretty()} yet: "
+                "install PhoneLink's .deb package on the computer, then restart it.")
+
+    @staticmethod
+    def no_screen():
+        return f"The screen can't be shown on the phone: {desktop_session.pretty()} doesn't share it with apps."
+
+    def _say_no_control(self, phone):
+        if time.time() - self.told_at > 15:     # not once per finger movement
+            self.told_at = time.time()
+            self.log("Remote input: " + self.no_control())
+            self.work.submit(self._tell, phone, error=self.no_control())
 
     def end_session(self):
         """Close the control session and drop every screen viewer (from the PC)."""
@@ -317,7 +405,7 @@ class Remote:
                 self.session.stop()
                 self.session = None
             if not self.session:
-                self.session = MutterSession(self.bus, self.log)
+                self.session = (MutterSession if self.has_gnome() else plain_session.PlainSession)(self.bus, self.log)
             self.last_input = time.time()
             return self.session
 
@@ -332,7 +420,7 @@ class Remote:
                     self.session = None
 
     # -------------------------------------------------------------- input --
-    def on_input(self, msg):
+    def on_input(self, msg, phone=None):
         """Pointer and keyboard from the phone (called on the Bluetooth thread: keep it quick)."""
         if self.screen_off:  # GNOME doesn't wake the screen for remote input: do it here
             self.screen_off = False
@@ -345,6 +433,9 @@ class Remote:
         try:
             if msg.get("e") in ("gesture", "window"):
                 self._gesture(msg)
+                return
+            if not self.can_control():
+                self._say_no_control(phone)
                 return
             if msg.get("target") == "extension":
                 s = self.extension
@@ -371,10 +462,12 @@ class Remote:
                 self._key(s, msg.get("key"), msg.get("mods") or [])
             elif e == "text":
                 self._type(s, str(msg.get("text") or "")[:2000])
-        except (GLib.Error, ValueError, TypeError) as err:
+        except (GLib.Error, OSError, ValueError, TypeError) as err:
             if time.time() - self.input_error_at > 10:   # not once per finger movement
                 self.input_error_at = time.time()
                 self.log(f"Remote input: {err}")
+                if isinstance(err, plain_session.NoAccess):
+                    self.work.submit(self._tell, phone, error=str(err))
             with self.lock:
                 if self.session and "not found" in str(err).lower():
                     self.session.closed = True  # recreate next time
@@ -465,13 +558,14 @@ class Remote:
             self._keysym(s, m, False)
 
     def _type(self, s, text):
-        if all(c in "\n\t" or 0x20 <= ord(c) <= 0x7E for c in text):
+        if s.can_type(text):
             for c in text:
                 sym = KEYSYMS["Return"] if c == "\n" else KEYSYMS["Tab"] if c == "\t" else ord(c)
                 self._keysym(s, sym, True)
                 self._keysym(s, sym, False)
             return
         # Letters the keyboard layout can't type (accents, other scripts, emoji): paste them.
+        s.settle()      # an earlier paste must not get this text
         self.set_clipboard(text)
         time.sleep(0.15)
         self._key(s, "v", ["Control"])
@@ -490,9 +584,9 @@ class Remote:
             self.leave()
             return
         policy = self.policy()
-        if not command_allowed(policy, cmd):
+        if not command_allowed(policy, cmd, action):
             self.log(f"Remote control: {cmd} refused (turned off on this computer)")
-            self.send({"type": "remote_status", "error": f"{cmd.capitalize()} is turned off on "
+            self.send({"type": "remote_status", "error": f"{'Opening links' if action == 'open-url' else cmd.capitalize()} is turned off on "
                                                           "the computer", **self.status()}, phone)
             return
         if cmd == "power" and action in CONFIRM_POWER and policy.get("confirm_power"):
@@ -513,20 +607,22 @@ class Remote:
                 self._brightness(action, msg.get("value"))
             elif cmd == "power":
                 self._power(action, msg.get("value"))
-                if action not in ("screen_toggle", "lock", "unlock"):
+                if action not in ("screen_toggle", "lock"):
                     return
             elif cmd == "run":
                 self._run(msg.get("index"), msg.get("name"))
             elif cmd != "status":
                 return
-            if cmd == "power" and action in ("lock", "unlock"):
-                time.sleep(1.0)   # the lock screen takes a moment to come or go
+            if cmd == "power" and action == "lock":
+                time.sleep(1.0)   # the lock screen takes a moment to come
             elif cmd in ("media", "volume", "brightness", "power"):
                 time.sleep(0.25)  # let the player / mixer catch up before reporting
             self.send({"type": "remote_status", **self.status()}, phone)
         except (GLib.Error, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError) as e:
             self.log(f"Remote {cmd} {action or ''}: {e}")
-            self._tell(phone, error=f"{POWER_WORDS.get(action, cmd.capitalize())} didn't work: {_brief(e)}")
+            why = (f"{desktop_session.pretty()} doesn't offer it to other programs"
+                   if isinstance(e, GLib.Error) and _absent(e) else _brief(e))
+            self._tell(phone, error=f"{POWER_WORDS.get(action, cmd.capitalize())} didn't work: {why}")
 
     def _tell(self, phone, **message):
         """A note for the phone's Remote PC screen ("notice" or "error"), with the usual status."""
@@ -556,7 +652,8 @@ class Remote:
         return {"volume": vol, "muted": muted, "brightness": self._get_brightness(),
                 "battery": self._battery(), "player": self._player_status(),
                 "commands": [c["name"] for c in self._commands()],
-                "screen": Gst is not None, "display_on": self._display_is_on(),
+                "control": self.can_control(),
+                "screen": Gst is not None and self.can_screen(), "display_on": self._display_is_on(),
                 "locked": screen_lock.is_locked(), "gestures": self._active_gestures()}
 
     # media ---------------------------------------------------------------
@@ -646,20 +743,32 @@ class Remote:
         """The speakers/headphones sound plays on."""
         return self._pactl("get-default-sink").stdout.strip()
 
+    def _wpctl(self, *args):
+        """PipeWire's own tool, for systems without pactl (GleamOS)."""
+        return subprocess.run(["wpctl", *args], capture_output=True, text=True, timeout=3)
+
     def _get_volume(self):
         if not shutil.which("pactl"):
-            return None, False
+            if not shutil.which("wpctl"):
+                return None, False
+            out = self._wpctl("get-volume", SINK).stdout          # Volume: 0.45 [MUTED]
+            vol = re.search(r"(\d+(?:\.\d+)?)", out)
+            return (round(float(vol.group(1)), 2) if vol else None), "MUTED" in out
         sink = self._real_sink()
         vol = re.search(r"(\d+)%", self._pactl("get-sink-volume", sink).stdout)
         muted = "yes" in self._pactl("get-sink-mute", sink).stdout
         return (round(int(vol.group(1)) / 100, 2) if vol else None), muted
 
     def _volume(self, action, value):
-        if not shutil.which("pactl"):
-            raise OSError("pactl isn't installed")
-        sink = self._real_sink()
+        pulse = bool(shutil.which("pactl"))
+        if not pulse and not shutil.which("wpctl"):
+            raise OSError("neither pactl nor wpctl is installed")
+        sink = self._real_sink() if pulse else SINK
         if action == "mute":
-            self._pactl("set-sink-mute", sink, "toggle")
+            if pulse:
+                self._pactl("set-sink-mute", sink, "toggle")
+            else:
+                self._wpctl("set-mute", sink, "toggle")
             return
         current, _ = self._get_volume()
         current = current or 0.0
@@ -670,6 +779,11 @@ class Remote:
         elif action == "set":
             target = float(value)
         else:
+            return
+        if not pulse:
+            self._wpctl("set-volume", sink, f"{min(max(target, 0.0), 1.0):.2f}")
+            if target > current or action == "set":
+                self._wpctl("set-mute", sink, "0")
             return
         self._pactl("set-sink-volume", sink, f"{round(min(max(target, 0.0), 1.0) * 100)}%")
         if target > current or action == "set":
@@ -713,6 +827,15 @@ class Remote:
         """Ask on this computer before the phone shuts it down (Remote PC setting)."""
         words = {"logout": "sign you out", "suspend": "put this computer to sleep",
                  "poweroff": "shut down this computer", "reboot": "restart this computer"}[action]
+        if not shutil.which("zenity"):
+            try:
+                answer = subprocess.run(["notify-send", "--app-name", "PhoneLink", "--urgency", "critical",
+                                         "--expire-time", "30000", "-A", "no=No", "-A", "yes=Yes", "--wait",
+                                         "PhoneLink", f"The phone wants to {words}. Allow it?"],
+                                        capture_output=True, text=True, timeout=30, check=False)
+                return answer.stdout.strip() == "yes"
+            except (OSError, subprocess.TimeoutExpired):
+                return False
         try:
             result = subprocess.run(["zenity", "--question", "--timeout=30", "--title=PhoneLink",
                                      f"--text=The phone wants to {words}. Allow it?"],
@@ -735,23 +858,11 @@ class Remote:
         elif action == "lock":
             screen_lock.lock()
         elif action == "unlock":
-            # The phone asked for its owner's fingerprint / PIN first; the link is a
-            # bonded (encrypted) Bluetooth connection. The computer can turn this off.
-            if not self.policy().get("unlock", True):
-                raise RuntimeError("Unlocking from the phone is turned off on the computer")
-            screen_lock.unlock()
+            raise RuntimeError("PhoneLink no longer unlocks the computer: do it there")
         elif action == "bluetooth":
             self._toggle_bluetooth()
         elif action == "open-url":
-            url = validate_http_url(value)
-            subprocess.Popen(
-                ["xdg-open", url],
-                cwd=os.path.expanduser("~"),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
+            open_url(value)
         elif action == "logout":
             self.bus.call_sync("org.gnome.SessionManager", "/org/gnome/SessionManager",
                                "org.gnome.SessionManager", "Logout", _v("(u)", 1), None, 0, 5000, None)
@@ -838,6 +949,8 @@ class Remote:
         if not policy.get("screen"):
             return self._refuse(h, 403, "Screen viewing is turned off on the computer "
                                         "(PhoneLink → Remote PC)")
+        if not self.can_screen():
+            return self._refuse(h, 503, self.no_screen())
         if Gst is None:
             return self._refuse(h, 503, "GStreamer isn't installed on the computer")
         try:
@@ -850,6 +963,8 @@ class Remote:
             virtual = extension_size(q)
         except ValueError:
             return self._refuse(h, 400, "Bad parameters")
+        if virtual and not self.has_gnome():
+            return self._refuse(h, 503, NO_SECOND_SCREEN)
         try:
             if virtual:
                 s = self._open_extension(virtual)
@@ -857,9 +972,18 @@ class Remote:
                 fps = min(max(int(q.get("vfps", 30)), 10), 60)
             else:
                 s = self._session()
+                if isinstance(s, plain_session.PlainSession):
+                    if screen_lock.is_locked():
+                        return self._refuse(h, 503, "The computer is locked. Unlock it there first.")
+                    if not s.watch():       # the phone asks again by itself
+                        return self._refuse(h, 503, "Click Share on the computer: "
+                                                    "it asks whether PhoneLink may show its screen.")
+            source = s.source()
+        except (RuntimeError, OSError) as e:
+            return self._refuse(h, 503, str(e))
         except GLib.Error as e:
             if screen_lock.is_locked():   # GNOME shares nothing while locked
-                return self._refuse(h, 503, "The computer is locked. Unlock it in the Power tab.")
+                return self._refuse(h, 503, "The computer is locked. Unlock it there first.")
             return self._refuse(h, 503, f"Can't capture the screen: {e.message}")
         if s.node is None:
             return self._refuse(h, 503, "GNOME did not start the screen stream")
@@ -883,10 +1007,11 @@ class Remote:
             # Mutter caps the frame rate itself (max-framerate); videorate would abort on
             # PipeWire's duration-less buffers and take the whole receiver down with it.
             # For a virtual monitor the caps also choose its size.
-            f"pipewiresrc path={s.node} always-copy=true keepalive-time=1000 "
+            f"{source} always-copy=true keepalive-time=1000 "
             f"! {size_caps} ! videoconvert ! videoscale "
             f"! capsfilter name=size caps={size_of(width)} ! videoconvert "
-            f"! capsfilter name=colour caps=video/x-raw,format={chroma} ! jpegenc name=jpeg quality={quality} "
+            # JPEG means full-range colours; without saying so, white arrives grey.
+            f"! capsfilter name=colour caps=video/x-raw,format={chroma},colorimetry=1:4:7:1 ! jpegenc name=jpeg quality={quality} "
             f"! appsink name=out max-buffers=1 drop=true sync=false")
         sink = pipe.get_by_name("out")
 
@@ -923,13 +1048,16 @@ class Remote:
                 pass
             gap, next_at = use(adapt.level) if adapt else 1.0 / fps, 0.0
             pipe.set_state(Gst.State.PLAYING)
-            while gen == self.viewer_gen and not s.closed:
+            s.nudge()
+            while gen == self.viewer_gen and s.watching():
                 wait = next_at - time.monotonic()
                 if wait > 0:
                     time.sleep(wait)  # at most fps frames a second, always the newest one
                 sample = sink.emit("try-pull-sample", Gst.SECOND)
                 if not sample:
                     h.wfile.write(struct.pack(">Iq", 0, int(time.time() * 1000)))  # still here
+                    if not frames:
+                        s.nudge()
                     continue
                 buf = sample.get_buffer()
                 data = buf.extract_dup(0, buf.get_size())
@@ -979,6 +1107,8 @@ class Remote:
         session.stop()   # GNOME removes the virtual monitor and moves its windows back
 
     def start_extension(self, phone=None, config=None):
+        if not self.has_gnome():
+            raise RuntimeError(NO_SECOND_SCREEN)
         config = config or {}
         message = {"type": "extension_start", **{k: config[k] for k in
                                                 ("width", "height", "fps", "portrait") if k in config}}

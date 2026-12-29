@@ -22,7 +22,7 @@ except (ValueError, ImportError):  # pragma: no cover - depends on the system
 
 KINDS = (
     ("all", "All files", "folder-symbolic"),
-    ("photo", "Photos", "emblem-photos-symbolic"),
+    ("photo", "Photos", "image-x-generic-symbolic"),
     ("video", "Videos", "video-x-generic-symbolic"),
     ("audio", "Audio", "audio-x-generic-symbolic"),
     ("document", "Documents", "x-office-document-symbolic"),
@@ -228,7 +228,7 @@ class FilesPage(Page):
     def _row(self, item):
         row = Gtk.Box(spacing=12, css_classes=["pl-row"])
         kind = hub.media_kind(item["name"])
-        icon = {"photo": "emblem-photos-symbolic", "video": "video-x-generic-symbolic",
+        icon = {"photo": "image-x-generic-symbolic", "video": "video-x-generic-symbolic",
                 "audio": "audio-x-generic-symbolic"}.get(kind, "x-office-document-symbolic")
         row.append(theme.icon_tile(icon, "accent", 18, 34))
 
@@ -283,7 +283,7 @@ class FilesPage(Page):
             frame.append(picture)
         else:
             kind = hub.media_kind(item["name"])
-            icon = {"photo": "emblem-photos-symbolic", "video": "video-x-generic-symbolic",
+            icon = {"photo": "image-x-generic-symbolic", "video": "video-x-generic-symbolic",
                     "audio": "audio-x-generic-symbolic"}.get(kind, "x-office-document-symbolic")
             frame.append(Gtk.Image(icon_name=icon, pixel_size=30, hexpand=True,
                                    vexpand=True, opacity=0.6))

@@ -102,15 +102,25 @@ final class FileTransfer {
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private volatile ServerSocket server;
     private volatile int port = PORT;
-    private volatile Peer lastPc;
-    private volatile long lastPcAt;
-    private final Object pcSeen = new Object();
+    /** Where a computer answered, by fingerprint: Linux and Windows on one computer are two. */
+    private final Map<String, Seen> pcSeen = new HashMap<>();
+    private static final class Seen {
+        final Peer at;
+        final long when = SystemClock.elapsedRealtime();
+        final int link;
+        Seen(Peer at, int link) {
+            this.at = at;
+            this.link = link;
+        }
+    }
 
     /** The one incoming session at a time. */
     private volatile Session session;
 
     private static final class Session {
         final String id, ip;
+        /** "Continue on phone": the computer asks to open the one file it sends. */
+        boolean open;
         final Map<String, In> files = new HashMap<>();
         volatile boolean cancelled;
         /** Ended by a lost connection or a newer attempt: its partial files must stay. */
@@ -149,7 +159,7 @@ final class FileTransfer {
     JSONObject info(boolean withNet) {
         JSONObject j = new JSONObject();
         try {
-            j.put("alias", Build.MANUFACTURER + " " + Build.MODEL);
+            j.put("alias", Prefs.phoneName(ctx));
             j.put("version", "1.0");
             j.put("deviceModel", Build.MODEL);
             j.put("deviceType", "mobile");
@@ -250,7 +260,11 @@ final class FileTransfer {
                 offset(out, ip, query);
             } else if (method.equals("POST") && path.equals(API + "/register")) {
                 JSONObject body = new JSONObject(readBody(in, length));
-                if (isPartner(body.optString("fingerprint"))) seenPc(ip, body.optInt("port", PORT));
+                for (Prefs.Pc pc : Prefs.pcs(ctx)) {
+                    if (pc.fp.equals(body.optString("fingerprint"))) {
+                        seenPc(pc.fp, new Peer(ip, body.optInt("port", PORT)), body.optInt("link"));
+                    }
+                }
                 reply(out, 200, info(false));
             } else if (method.equals("POST") && path.equals(API + "/prepare-upload")) {
                 prepareUpload(out, ip, new JSONObject(readBody(in, length)));
@@ -303,8 +317,9 @@ final class FileTransfer {
                 }
             }
         }
-        seenPc(ip, info.optInt("port", PORT));
+        seenPc(info.optString("fingerprint"), new Peer(ip, info.optInt("port", PORT)), info.optInt("link"));
         Session s = new Session(randomHex(12), ip);
+        s.open = files.length() == 1 && Boolean.TRUE.equals(req.opt("open"));
         java.util.Set<String> usedKeys = new java.util.HashSet<>();
         JSONObject tokens = new JSONObject();
         for (Iterator<String> it = files.keys(); it.hasNext(); ) {
@@ -445,6 +460,7 @@ final class FileTransfer {
         t.done = t.size;
         FastLink.get(ctx).finished(t, true, null);
         FastLink.get(ctx).received(t);
+        if (s.open) FastLink.get(ctx).openArrived(t);
         f.done = true;
         f.partial.delete();
         reply(out, 200, null);
@@ -554,33 +570,49 @@ final class FileTransfer {
 
     // ---------------------------------------------------------- discovery --
 
-    private void seenPc(String ip, int port) {
+    /** "link": the port where it answers on Wi-Fi without Bluetooth; it can change when it restarts. */
+    private void seenPc(String fp, Peer at, int link) {
+        if (fp == null) return;
         synchronized (pcSeen) {
-            lastPc = new Peer(ip, port);
-            lastPcAt = SystemClock.elapsedRealtime();
+            Seen before = pcSeen.get(fp);
+            pcSeen.put(fp, new Seen(at, link > 0 || before == null ? link : before.link));
             pcSeen.notifyAll();
+        }
+    }
+
+    /** That port as it said last, or the one we were told over Bluetooth. */
+    int linkOf(Prefs.Pc pc) {
+        synchronized (pcSeen) {
+            Seen seen = pcSeen.get(pc.fp);
+            return seen == null || seen.link <= 0 ? pc.link : seen.link;
         }
     }
 
     /** The computer's transfer server, if we can reach it now (same Wi-Fi or an existing link). */
     Peer findPc(long waitMs) {
-        String fp = Prefs.pcFingerprint(ctx);
-        if (fp == null) return null;
-        List<Peer> candidates = new ArrayList<>();
-        if (lastPc != null) candidates.add(lastPc);
-        int pcPort = Prefs.pcPort(ctx);
-        for (String ip : Prefs.pcIps(ctx)) candidates.add(new Peer(ip, pcPort));
-        for (Peer p : candidates) {
-            if (probe(p, fp)) return p;
-        }
-        if (waitMs <= 0) return null;
-        // Ask the network: the computer answers with /register (Wi-Fi only).
+        Prefs.Pc pc = Prefs.pc(ctx);
+        return pc == null ? null : findPc(pc, waitMs);
+    }
+
+    /**
+     * Asks everywhere at once: at the addresses it had, and on the network, where it answers with
+     * /register (Wi-Fi only). An old address can take seconds to turn out dead.
+     */
+    Peer findPc(Prefs.Pc pc, long waitMs) {
         long since = SystemClock.elapsedRealtime();
+        List<Peer> candidates = new ArrayList<>();
+        synchronized (pcSeen) {
+            Seen seen = pcSeen.get(pc.fp);
+            if (seen != null) candidates.add(seen.at);
+        }
+        for (String ip : pc.ips) candidates.add(new Peer(ip, pc.port));
         announce();
-        long deadline = since + waitMs;
+        for (Peer p : candidates) new Thread(() -> probe(p, pc.fp), "find-computer").start();
+        long deadline = since + (candidates.isEmpty() ? waitMs : Math.max(waitMs, 2600));
         synchronized (pcSeen) {
             while (SystemClock.elapsedRealtime() < deadline) {
-                if (lastPc != null && lastPcAt >= since) return lastPc;
+                Seen seen = pcSeen.get(pc.fp);
+                if (seen != null && seen.when >= since) return seen.at;
                 try {
                     pcSeen.wait(Math.max(1, deadline - SystemClock.elapsedRealtime()));
                 } catch (InterruptedException e) {
@@ -600,7 +632,7 @@ final class FileTransfer {
             if (c.getResponseCode() != 200) return false;
             JSONObject info = new JSONObject(readAll(c.getInputStream()));
             if (!fp.equals(info.optString("fingerprint"))) return false;
-            seenPc(p.ip, p.port);
+            seenPc(fp, p, info.optInt("link"));
             return true;
         } catch (IOException | JSONException e) {
             return false;
@@ -613,7 +645,7 @@ final class FileTransfer {
     boolean register(Peer pc) {
         try {
             post(pc, "/register", info(true), null, 3000);
-            seenPc(pc.ip, pc.port);
+            seenPc(Prefs.pcFingerprint(ctx), pc, 0);
             return true;
         } catch (IOException e) {
             return false;
@@ -640,7 +672,7 @@ final class FileTransfer {
     // -------------------------------------------------------------- client --
 
     /** Send files: prepare-upload, then every file on its own request, PARALLEL at a time. */
-    void send(Peer pc, List<FastLink.OutFile> files) {
+    void send(Peer pc, List<FastLink.OutFile> files, boolean open) {
         JSONObject list = new JSONObject();
         Map<String, FastLink.OutFile> byId = new HashMap<>();
         try {
@@ -659,6 +691,7 @@ final class FileTransfer {
             JSONObject req = new JSONObject();
             req.put("info", info(true));
             req.put("files", list);
+            if (open) req.put("open", true);
             // waits while the computer asks "Accept?" (up to a minute)
             String resp = post(pc, "/prepare-upload", req, null, 75_000);
             if (resp.isEmpty()) {

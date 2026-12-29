@@ -198,7 +198,7 @@ class PhoneGalleryView(Gtk.Box):
                                    + (f" in {self.album}" if self.album else ""))
         if not items:
             self.timeline.append(theme.empty_state(
-                "emblem-photos-symbolic", "Nothing to show",
+                "image-x-generic-symbolic", "Nothing to show",
                 "Photos and videos on the phone appear here. Drop files here to add them to the phone."))
             return
         month, flow = None, None
@@ -355,7 +355,7 @@ class PhoneGalleryView(Gtk.Box):
             form.add(row)
         panel.append(form)
         actions = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_top=8)
-        actions.append(theme.button("Back up now", "emblem-synchronizing-symbolic",
+        actions.append(theme.button("Back up now", "view-refresh-symbolic",
                                     css="suggested-action", on_click=lambda _b: self._backup_now()))
         actions.append(theme.button("Open folder", "folder-open-symbolic", css="flat",
                                     on_click=lambda _b: open_path(self.folder_row.get_subtitle())))

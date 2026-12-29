@@ -12,6 +12,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 import hub  # noqa: E402
 import theme  # noqa: E402
+from url_utils import first_link  # noqa: E402
 from workspaces import (  # noqa: E402
     Page, connect_db, confirm, iso_now, list_row, preference, remember, run_quiet,
     set_preference,
@@ -299,27 +300,30 @@ class CalendarPage(Page):
 
 
 class HandoffPage(Page):
-    """Task Handoff: send a URL or text to the phone, and keep a real history."""
+    """Task Handoff: continue a link, text, picture or file on the phone."""
 
     module_id = "handoff"
+    HINTS = {"url": "https://example.com", "text": "Text for the phone's clipboard"}
 
     def __init__(self, window):
         super().__init__(
             window,
             "Task Handoff",
-            "Continue a link or a piece of text on the phone.",
+            "Continue a link, text, a picture or a file on the phone.",
         )
         self.database = connect_db()
 
         form = theme.card(spacing=10)
-        form.append(theme.label("Send to phone", "pl-section-title"))
+        form.append(theme.label("Continue on the phone", "pl-section-title"))
         row = Gtk.Box(spacing=8)
         self.kind_combo = Gtk.ComboBoxText()
         self.kind_combo.append("url", "Link")
         self.kind_combo.append("text", "Text")
         self.kind_combo.set_active_id("url")
+        self.kind_combo.connect("changed", lambda c: self.content_entry.set_placeholder_text(
+            self.HINTS[c.get_active_id()]))
         row.append(self.kind_combo)
-        self.content_entry = Gtk.Entry(placeholder_text="https://example.com", hexpand=True)
+        self.content_entry = Gtk.Entry(placeholder_text=self.HINTS["url"], hexpand=True)
         self.content_entry.connect("activate", lambda _e: self._send())
         row.append(self.content_entry)
         row.append(theme.button("Paste", icon_name="edit-paste-symbolic", css="flat",
@@ -327,10 +331,24 @@ class HandoffPage(Page):
         row.append(theme.button("Send", icon_name="mail-send-symbolic",
                                 css="suggested-action", on_click=lambda _b: self._send()))
         form.append(row)
+        more = Gtk.Box(spacing=8)
+        more.append(theme.button("What I copied", icon_name="edit-copy-symbolic",
+                                 tooltip="A link, text, a picture or files, whatever is on the clipboard",
+                                 on_click=lambda _b: self._continue()))
+        more.append(theme.button("File…", icon_name="document-send-symbolic",
+                                 on_click=lambda _b: self._pick_file()))
+        form.append(more)
         form.append(theme.label(
-            "Links open in the phone's browser. Text is copied into the phone's clipboard "
-            "when clipboard sync is enabled in the phone app.", "pl-dim", wrap=True))
+            "Links open in the phone's browser and text goes on its clipboard. A file is sent, and opens "
+            "by itself only if you turned that on in the phone app.", "pl-dim", wrap=True))
         self.body.append(form)
+
+        self.arrival = theme.panel()
+        self.arrival.append(theme.panel_header("From the phone"))
+        self.arrival_form = Adw.PreferencesGroup(margin_start=12, margin_end=12, margin_bottom=12)
+        self.arrival.append(self.arrival_form)
+        self.arrival_rows = []
+        self.body.append(self.arrival)
 
         history = theme.panel(vexpand=True)
         history.append(theme.panel_header(
@@ -343,12 +361,68 @@ class HandoffPage(Page):
         self.body.append(history)
         self._refresh()
 
+    def on_show(self):
+        self._refresh()
+
+    # ------------------------------------------------------ open on arrival
+    def _fill_arrival(self):
+        from notification_policy import load_settings
+        for row in self.arrival_rows:
+            self.arrival_form.remove(row)
+        self.arrival_rows = []
+        allowed = load_settings().get("open_on_arrival") or []
+        phones = (hub.control({"cmd": "status"}) or {}).get("phones") or []
+        for phone in phones:
+            key = hub.device_key(phone)
+            row = Adw.SwitchRow(
+                title=f"Open what {hub.display_name(phone.get('address'), phone.get('name') or 'this phone')} continues here",
+                subtitle="A picture or PDF sent with Continue on computer opens when it arrives. Other files never do")
+            row.set_active(key in allowed)
+            row.connect("notify::active", self._save_arrival, key)
+            self.arrival_form.add(row)
+            self.arrival_rows.append(row)
+        self.arrival.set_visible(bool(phones))
+
+    def _save_arrival(self, row, _pspec, key):
+        from notification_policy import load_settings, save_settings
+        settings = load_settings()
+        allowed = [k for k in settings.get("open_on_arrival") or [] if k != key]
+        settings["open_on_arrival"] = allowed + ([key] if row.get_active() else [])
+        try:
+            save_settings(settings)
+        except OSError as error:
+            self.toast(f"Could not save: {error.strerror}")
+
+    # ------------------------------------------------------------- sending
     def _paste(self):
         text, error = hub.clip_read()
         if text:
             self.content_entry.set_text(text.strip()[:2000])
         elif error:
             self.toast(error)
+
+    def _continue(self):
+        from modules.phone_files import run_async
+        phone = self.phone()
+        run_async(lambda: hub.control({"cmd": "continue", "phone": phone}), self._continued)
+
+    def _continued(self, response, error):
+        if error or not response.get("ok"):
+            self.toast(str(error or response.get("error") or "The phone did not answer"))
+            return
+        self.toast(f"Continued on the phone: {response.get('sent')}")
+        self._refresh()
+
+    def _pick_file(self):
+        def chosen(dialog, result):
+            try:
+                path = dialog.open_finish(result).get_path()
+            except Exception:  # noqa: BLE001 - closed without choosing
+                return
+            if path:
+                self.command({"cmd": "send_files", "paths": [path], "phone": self.phone(), "open": True},
+                             "Sending to the phone")
+        Gtk.FileDialog(title="Continue a file on the phone").open(self.window, None, chosen)
 
     def _send(self):
         content = self.content_entry.get_text().strip()
@@ -370,22 +444,17 @@ class HandoffPage(Page):
         if not response.get("ok"):
             self.toast(response.get("error") or "The phone did not accept the handoff")
             return
-        self.database.execute(
-            "INSERT INTO handoffs(kind, content, target, created_at) VALUES (?, ?, 'phone', ?)",
-            (kind, content, iso_now()),
-        )
-        remember(self.database, "handoff", f"Handed off a {kind}", content[:120])
-        self.database.commit()
+        hub.record_handoff(kind, content)
+        remember(self.database, "handoff", f"Handed off a {'link' if kind == 'url' else 'text'}")
         self.content_entry.set_text("")
         self._refresh()
         self.toast("Handed off to the phone")
 
     def _refresh(self):
+        self._fill_arrival()
         while (child := self.history_list.get_first_child()) is not None:
             self.history_list.remove(child)
-        rows = self.database.execute(
-            "SELECT id, kind, content, created_at FROM handoffs ORDER BY created_at DESC LIMIT 40"
-        ).fetchall()
+        rows = hub.handoff_rows(self.database)
         if not rows:
             self.history_list.append(theme.empty_state(
                 "mail-send-symbolic", "Nothing handed off yet",
@@ -401,7 +470,7 @@ class HandoffPage(Page):
                                         on_click=lambda _b, i=row["id"]: self._remove(i)))
             icon = "insert-link-symbolic" if row["kind"] == "url" else "edit-paste-symbolic"
             self.history_list.append(list_row(
-                row["content"][:90], f"{row['kind']} · {hub.when(row['created_at'])}",
+                row["content"][:90], f"{'link' if row['kind'] == 'url' else row['kind']} · {hub.when(row['created_at'])}",
                 icon, "accent", buttons))
 
     def _again(self, row):
@@ -436,12 +505,14 @@ class ClipboardPage(Page):
     """Super Clipboard: a real history of what was copied, shareable with the phone."""
 
     module_id = "clipboard"
+    EXPIRY = ((1, "After 1 minute"), (10, "After 10 minutes"), (60, "After 1 hour"), (1440, "After 1 day"),
+              (0, "Never"))
 
     def __init__(self, window):
         super().__init__(
             window,
             "Super Clipboard",
-            "Copy on one device, paste on the other — with a local history.",
+            "Copy on one device, paste on the other. The history is encrypted on this computer.",
         )
         self.database = connect_db()
         self.privacy = preference(self.database, "clipboard_privacy", "1") == "1"
@@ -471,9 +542,9 @@ class ClipboardPage(Page):
         sync.append(theme.panel_header("Sync"))
         form = Adw.PreferencesGroup(margin_start=12, margin_end=12, margin_bottom=12)
         self.auto_row = Adw.SwitchRow(
-            title="Send what I copy on this computer to the phone",
-            subtitle="Automatic, through the PhoneLink top-bar extension (GNOME). Copies on "
-                     "the phone come here when clipboard sync is on in the phone app.")
+            title="Send the text I copy here to the phone",
+            subtitle="By itself, through the PhoneLink top-bar extension (GNOME). On other desktops use "
+                     "Send to phone here or in the tray menu")
         self.auto_row.set_active(bool(settings.get("clipboard_auto_sync")))
         self.auto_row.connect("notify::active", self._save_sync)
         form.add(self.auto_row)
@@ -483,10 +554,41 @@ class ClipboardPage(Page):
                      "this computer and show masked in history")
         self.filter_row.set_active(bool(settings.get("clipboard_filter_sensitive", True)))
         self.filter_row.connect("notify::active", self._save_sync)
+        self.from_phone_row = Adw.SwitchRow(
+            title="Accept text copied on the phone",
+            subtitle="It goes on this computer's clipboard. Sending it is switched on in the phone app")
+        self.from_phone_row.set_active(bool(settings.get("clipboard_from_phone", True)))
+        self.image_to_row = Adw.SwitchRow(
+            title="Send pictures to the phone's clipboard", subtitle="PNG, JPEG and WebP up to 1 MB")
+        self.image_to_row.set_active(bool(settings.get("clipboard_image_sync", True)))
+        self.image_from_row = Adw.SwitchRow(title="Accept pictures copied on the phone")
+        own = settings.get("clipboard_image_from_phone")
+        self.image_from_row.set_active(bool(settings.get("clipboard_image_sync", True) if own is None else own))
+        self.codes_row = Adw.SwitchRow(
+            title="Copy sign-in codes from the phone's notifications",
+            subtitle="The code can be pasted here for a minute, then it is cleared unless you copied "
+                     "something else")
+        self.codes_row.set_active(bool(settings.get("copy_codes", True)))
+        self.shared_row = Adw.SwitchRow(
+            title="Show this history on the phone", subtitle="Without anything that looks like a secret")
+        self.shared_row.set_active(bool(settings.get("clipboard_history_on_phone", True)))
+        for row in (self.from_phone_row, self.image_to_row, self.image_from_row, self.codes_row, self.shared_row):
+            row.connect("notify::active", self._save_sync)
+            form.add(row)
+        self.expiry_row = Adw.ComboRow(
+            title="Forget codes and private text", subtitle="Pinned entries stay",
+            model=Gtk.StringList.new([label for _m, label in self.EXPIRY]))
+        minutes = settings.get("clipboard_expire_minutes", 10)
+        self.expiry_row.set_selected(next((i for i, (m, _l) in enumerate(self.EXPIRY) if m == minutes), 1))
+        self.expiry_row.connect("notify::selected", self._save_sync)
+        form.add(self.expiry_row)
         form.add(self.filter_row)
         sync.append(form)
         self.body.append(sync)
 
+        self.locked = theme.label("", "pl-dim", wrap=True)
+        self.locked.set_visible(False)
+        self.body.append(self.locked)
         self.list = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.body.append(theme.scroll(self.list))
         self._refresh()
@@ -496,6 +598,12 @@ class ClipboardPage(Page):
         settings = load_settings()
         settings["clipboard_auto_sync"] = self.auto_row.get_active()
         settings["clipboard_filter_sensitive"] = self.filter_row.get_active()
+        settings["clipboard_from_phone"] = self.from_phone_row.get_active()
+        settings["clipboard_image_sync"] = self.image_to_row.get_active()
+        settings["clipboard_image_from_phone"] = self.image_from_row.get_active()
+        settings["copy_codes"] = self.codes_row.get_active()
+        settings["clipboard_history_on_phone"] = self.shared_row.get_active()
+        settings["clipboard_expire_minutes"] = self.EXPIRY[self.expiry_row.get_selected()][0]
         try:
             save_settings(settings)
         except OSError as error:
@@ -505,7 +613,18 @@ class ClipboardPage(Page):
             self.toast("Enable the PhoneLink extension (Extensions app) for automatic sync")
 
     def on_show(self):
-        self._refresh()   # the receiver adds synced items in the background
+        """The receiver adds synced items in the background. The key store may ask for its password."""
+        from modules.phone_files import run_async
+        import vault
+        run_async(lambda: vault.key(prompt=True), lambda _key, _error: self._unlocked())
+
+    def _unlocked(self):
+        import vault
+        self.locked.set_label(vault.why())
+        self.locked.set_visible(bool(vault.why()))
+        hub.ensure_clipboard_schema(self.database)     # older entries are encrypted now
+        self.database.commit()
+        self._refresh()
 
     def _toggle_privacy(self, switch, _pspec):
         self.privacy = switch.get_active()
@@ -531,20 +650,21 @@ class ClipboardPage(Page):
         self.entry.set_text("")
 
     def _store(self, text):
-        self.database.execute(
-            "INSERT INTO clipboard_history(kind, content, source, created_at) "
-            "VALUES ('text', ?, 'PC', ?)", (text, iso_now()))
-        self.database.commit()
+        import vault
+        try:
+            added = hub.record_clipboard(text, "PC")
+        except vault.NoKey as error:
+            self.toast(str(error))
+            return
         self._refresh()
-        self.toast("Added to the clipboard history")
+        self.toast("Added to the clipboard history" if added else "It is already the newest entry")
 
     def _refresh(self):
         while (child := self.list.get_first_child()) is not None:
             self.list.remove(child)
-        rows = self.database.execute(
-            "SELECT id, kind, content, source, created_at FROM clipboard_history "
-            "ORDER BY created_at DESC LIMIT 100"
-        ).fetchall()
+        hub.purge_clipboard(self.database)
+        self.database.commit()
+        rows = hub.clipboard_rows(self.database, 100)
         if not rows:
             self.list.append(theme.empty_state(
                 "edit-paste-symbolic", "No clipboard history",
@@ -560,16 +680,39 @@ class ClipboardPage(Page):
             footer.append(theme.label(f"{row['source']} · {hub.when(row['created_at'])}",
                                       "pl-dim"))
             footer.append(Gtk.Box(hexpand=True))
+            link = first_link(row["content"])
+            if link:
+                footer.append(theme.button("Open", icon_name="web-browser-symbolic", css="flat", tooltip=link[:200],
+                                           on_click=lambda _b, u=link: self._open(u)))
+                footer.append(theme.button("Open on phone", icon_name="insert-link-symbolic", css="flat",
+                                           on_click=lambda _b, u=link: self.command(
+                                               {"cmd": "open_url", "url": u, "phone": self.phone()},
+                                               "Opened on the phone")))
             footer.append(theme.button("Copy", icon_name="edit-copy-symbolic", css="flat",
                                        on_click=lambda _b, c=row["content"]: self._copy(c)))
             footer.append(theme.button("Send to phone", icon_name="phone-symbolic",
                                        css="flat",
                                        on_click=lambda _b, c=row["content"]: self._send(c)))
+            pin = theme.button(icon_name="view-pin-symbolic", css="suggested-action" if row["pinned"] else "flat",
+                               tooltip="Unpin" if row["pinned"] else "Pin: stays on top and is never cleared",
+                               on_click=lambda _b, r=row: self._pin(r))
+            footer.append(pin)
             footer.append(theme.button(icon_name="user-trash-symbolic", css="flat",
                                        tooltip="Delete entry",
                                        on_click=lambda _b, i=row["id"]: self._remove(i)))
             card.append(footer)
             self.list.append(card)
+
+    def _pin(self, row):
+        hub.pin_clipboard(self.database, row["id"], not row["pinned"])
+        self._refresh()
+
+    def _open(self, link):
+        from remote import open_url
+        try:
+            open_url(link)
+        except (OSError, ValueError) as error:
+            self.toast(str(error))
 
     def _copy(self, content):
         ok, error = hub.clip_write(content)
@@ -586,10 +729,10 @@ class ClipboardPage(Page):
 
     def _clear(self):
         def clear():
-            self.database.execute("DELETE FROM clipboard_history")
+            self.database.execute("DELETE FROM clipboard_history WHERE pinned=0")
             self.database.commit()
             self._refresh()
             self.toast("Clipboard history cleared")
 
         confirm(self.window, "Clear clipboard history?",
-               "Every saved entry is deleted from this computer.", clear)
+               "Every entry that isn't pinned is deleted from this computer.", clear)

@@ -1,7 +1,8 @@
 """
 The setup guide shown in both apps: laptop Settings › Setup guide, and the
-phone's Setup guide screen (android/app/src/main/assets/setup_guide.json, a copy
-of SECTIONS; tests/test_setup_guide.py keeps the two the same).
+phone's Setup guide screen (android/app/src/main/assets/setup_guide.json, made
+from the lists here; tests/test_setup_guide.py keeps the two the same). The phone
+shows the guide for the system its computer runs: "linux", "gleamos" or "windows".
 
 Each section: (title, GNOME icon name, [steps], [(button label, action)]).
 Actions starting "phone:" are buttons in the phone app, "pc:" in the laptop app;
@@ -31,8 +32,9 @@ SECTIONS = [
         "When the phone rings, the computer shows the caller with Answer and Decline, and pauses "
         "music. The call itself stays on the phone.",
         "Choose which apps and keywords pass, and set quiet hours, on the computer's Notifications page.",
-        "Ongoing notifications (music, downloads) and verification codes are off until you turn "
-        "them on in the phone app's Features.",
+        "Ongoing notifications (music, downloads) are off until you turn them on in the phone app's Features.",
+        "A one-time code goes to the computer's clipboard and leaves it after a minute. Android 15 and "
+        "newer hide codes from apps until you allow it over USB (see Clipboard).",
     ], [("Notification rules", "pc:page:notifications"), ("Calls", "pc:page:calls")]),
     ("Clipboard", "edit-paste-symbolic", [
         "Copy on one device and paste on the other. Turn it on or off in the phone app's Features.",
@@ -41,9 +43,12 @@ SECTIONS = [
         "adb shell pm grant com.notifybridge android.permission.READ_LOGS",
         "adb shell appops set com.notifybridge SYSTEM_ALERT_WINDOW allow",
         "adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS",
+        "Android 15 and newer, for one-time codes: adb shell cmd appops set com.notifybridge RECEIVE_SENSITIVE_NOTIFICATIONS allow",
         "Then open PhoneLink once. On Android 13+ answer Allow when it asks for log access.",
         "Copied on the phone while the computer is locked: it's on the computer's clipboard when you unlock.",
-        "Images (PNG, JPEG, WebP up to 1 MB) sync too.",
+        "Pictures sync too, up to 1 MB; the phone makes larger ones smaller first.",
+        "Continue on phone (Super+Alt+C) opens the copied link, picture or file there. On the phone: "
+        "Share, or select text, then Continue on computer.",
     ], [("Allow without a tap", "phone:overlay"),
       ("Grant over USB (phone plugged in)", "pc:adb_clipboard"), ("Clipboard history", "pc:page:clipboard")]),
     ("Files and photos", "folder-download-symbolic", [
@@ -62,7 +67,7 @@ SECTIONS = [
         "Keyboard types on the computer.",
         "Screen: the computer's screen, live, with touch control (same Wi-Fi or Wi-Fi Direct).",
         "Media: play/pause, skip, volume, brightness. Slides: a presentation clicker.",
-        "Power: screen off, lock / unlock, sleep, restart, shut down, sign out, and your own commands "
+        "Power: screen off, lock, sleep, restart, shut down, sign out, and your own commands "
         "from ~/.config/phone-notify/commands.json.",
         "The phone's screen stays on only on the Screen and Slides tabs. Elsewhere it locks as usual.",
         "Choose what the phone may do on the computer's Remote PC page.",
@@ -73,27 +78,19 @@ SECTIONS = [
         "WRITE_SECURE_SETTINGS grant (see Clipboard), PhoneLink turns Accessibility on only while "
         "you control it, so payment apps don't flag PhoneLink as a risky app.",
     ], [("Accessibility settings", "phone:accessibility"), ("Mirror", "pc:page:mirror")]),
-    ("Lock and unlock", "system-lock-screen-symbolic", [
-        "Phone app home: Lock laptop locks the computer. While it's locked, the button says "
-        "Unlock laptop: confirm with your fingerprint or PIN and it unlocks.",
-        "Also in Remote control › Power, the Quick Settings tile \"Unlock laptop\", and the "
-        "notification that appears when the computer locks.",
-        "Computer Settings › Lock & unlock: allow unlocking from the phone, lock when the phone "
-        "disconnects, keep the computer awake while the phone is connected (uses more battery).",
-        "Unlocking from the phone needs a screen lock (PIN, pattern or fingerprint) on the phone.",
-    ], [("Add Unlock tile", "phone:add_tile"), ("Lock & unlock settings", "pc:lock_settings")]),
-    ("Unlock at the login screen", "dialog-password-symbolic", [
-        "After a reboot or sign-out, log in from the phone. One-time setup in a terminal on the computer:",
-        "sudo bash desktop/login/install.sh",
-        "sudo phonelink-login enroll   — then within 2 minutes, on the phone: Unlock laptop › Set up",
-        "sudo bash desktop/login/install.sh --pam   — turns it on at the login screen",
-        "Each time: tap Unlock laptop on the phone, confirm, then click your name on the computer "
-        "within a minute.",
-        "Saved passwords (Wi-Fi, browser) may ask for your password once after a phone login.",
-        "If the login screen ever misbehaves: Ctrl+Alt+F3, log in with your password, and run "
-        "sudo bash desktop/login/uninstall.sh",
-    ], [("Set up on this phone", "phone:login_unlock"), ("1. Install", "pc:login_install"),
-      ("2. Register the phone", "pc:login_enroll"), ("3. Turn on at login", "pc:login_pam")]),
+    ("Lock", "system-lock-screen-symbolic", [
+        "Phone app home: Lock laptop locks the computer. Also in Remote control › Power.",
+        "PhoneLink doesn't unlock it: use the computer's own password, fingerprint or face.",
+        "Computer Settings › Lock: lock when the phone disconnects, keep the computer awake while "
+        "the phone is connected (uses more battery).",
+    ], [("Lock settings", "pc:lock_settings")]),
+    ("Without Bluetooth", "network-wireless-signal-good-symbolic", [
+        "When Bluetooth isn't connected, the phone goes straight to the same Wi-Fi, and else to the internet "
+        "if you set that up (below).",
+        "Connect once over Bluetooth first: that is how the phone gets its key. Nothing else to set up for Wi-Fi.",
+        "Everything on the Wi-Fi link is encrypted. A guest Wi-Fi often keeps devices apart: use another one, "
+        "or the phone's hotspot.",
+    ], []),
     ("Reach the computer from anywhere", "network-wireless-symbolic", [
         "PhoneLink stays connected over the internet when the phone is out of Bluetooth range, even "
         "with the app closed. Phone notifications and Wi-Fi Direct wait until it's nearby again.",
@@ -130,13 +127,110 @@ SECTIONS = [
 ]
 
 
+# What is different on GleamOS: whole sections, by title.
+GLEAMOS = {
+    "Control the computer from the phone": [
+        "Phone app › Remote control. Touchpad, Keyboard, Screen, Media, Slides, Power and Terminal all work on GleamOS.",
+        "Screen, the first time: GleamOS asks on the computer whether PhoneLink may see the screen. Click Share "
+        "there once; it is remembered.",
+        "⌘ Cmd and Option on the phone are GleamOS's own keys: Cmd+C copies, Cmd+Tab switches windows, Cmd+Q quits.",
+        "The Shortcuts row has GleamOS's own: Overview, snap left and right, full screen, screenshot, clipboard history.",
+        "Not on GleamOS: the phone as a second screen, turning only the display off, and GNOME's top-bar menu.",
+        "Nothing moves? Log out and back in once after installing PhoneLink.",
+        "Choose what the phone may do on the computer's Remote PC page.",
+    ],
+}
+
+WINDOWS = [
+    ("Getting started", [
+        "On the computer, install PhoneLink-Setup.exe and open PhoneLink. It starts with Windows and stays in the tray.",
+        "On the computer choose Pair a phone: a QR code appears. On the phone: Choose computer › Add by QR code.",
+        "Accept the Bluetooth pairing on both.",
+        "Allow notification access. If Android calls it a \"restricted setting\": Settings › Apps › PhoneLink › ⋮ › "
+        "Allow restricted settings, then try again.",
+        "Tap Send test: a notification appears on the computer.",
+        "vivo, Xiaomi, Oppo, Samsung: Settings › Battery › PhoneLink › allow background activity, so Android "
+        "doesn't close it.",
+    ], [("Notification access", "notification_access"), ("Allow Bluetooth", "bluetooth"),
+        ("Choose computer", "choose_computer"), ("Send test", "send_test"),
+        ("Battery: no limits", "app_settings")]),
+    ("Notifications and calls", [
+        "Phone notifications appear as Windows notifications (or in Custom Island). Open, Dismiss and Reply act on the phone.",
+        "Nothing appears? Turn off Do not disturb in Windows, and check the Notifications page in PhoneLink.",
+        "When the phone rings, the computer shows the caller with Answer and Decline. The call itself stays on the phone.",
+        "Ongoing notifications (music, downloads) are off until you turn them on in the phone app's Features.",
+    ], []),
+    ("Clipboard", [
+        "Copy on one device and paste on the other. Win+V on the computer shows what came.",
+        "Phone → computer by itself (Android 10+ hides copies from apps in the background) needs a one-time setup "
+        "over USB, with USB debugging on:",
+        "adb shell pm grant com.notifybridge android.permission.READ_LOGS",
+        "adb shell appops set com.notifybridge SYSTEM_ALERT_WINDOW allow",
+        "adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS",
+        "Then open PhoneLink once. On Android 13+ answer Allow when it asks for log access.",
+    ], [("Allow without a tap", "overlay")]),
+    ("Files and photos", [
+        "Phone → computer: share any file or photo to PhoneLink. It lands in Downloads\\Phone.",
+        "Computer → phone: Send files in PhoneLink. It lands in Download/PhoneLink on the phone.",
+        "Files don't arrive? Allow PhoneLink through Windows Firewall: Computer page › Allow files from the phone.",
+    ], [("Transfers", "transfers"), ("Computer access", "access")]),
+    ("Control the computer from the phone", [
+        "Phone app › Remote control. The Win key and the Shortcuts row are Windows' own: Task view, Show desktop, "
+        "Explorer, snipping, emoji.",
+        "Touchpad: one finger moves, tap clicks, two-finger tap right-clicks, two fingers scroll, pinch zooms.",
+        "Screen: the computer's screen, live, with touch control.",
+        "Terminal is Windows' Command Prompt: dir, cd, ipconfig. Type powershell for PowerShell.",
+        "Your own commands: %LOCALAPPDATA%\\PhoneLink\\commands.json.",
+        "Windows doesn't let any app control its administrator questions and its lock screen: do those at the computer.",
+    ], [("Open Remote control", "remote")]),
+    ("Phone screen on the computer", [
+        "Show this screen on computer (phone) or Mirror (computer). Android asks once to allow screen sharing.",
+        "Control the phone from the computer needs PhoneLink in Settings › Accessibility.",
+    ], [("Accessibility settings", "accessibility")]),
+    ("Lock", [
+        "Phone app home: Lock laptop locks the computer. Unlock it there with your PIN, face or fingerprint.",
+    ], []),
+]
+# These read the same whatever the computer runs.
+SHARED = ("Without Bluetooth", "Linux and Windows on the same computer")
+WINDOWS_END = [
+    ("Reach the computer from anywhere", [
+        "In PhoneLink on the computer: Computer page › Internet access › Set up. It needs a free Cloudflare "
+        "account and Node.js.",
+        "Open PhoneLink on the phone once near the computer: it gets its key over Bluetooth.",
+        "The computer must be on, awake and online. Everything is encrypted between the phone and the computer.",
+    ], [("Open Remote control", "remote")]),
+    ("If something isn't working", [
+        "Is PhoneLink running? Look for its icon in the tray, next to the clock.",
+        "Won't connect after pairing? On the phone and in Windows, remove each other in Bluetooth settings, then "
+        "pair again and scan a new QR code.",
+        "Allow PhoneLink on private networks in Windows Security › Firewall.",
+        "Error log below shows what went wrong on this phone. The computer's is %LOCALAPPDATA%\\PhoneLink\\log.txt.",
+    ], [("Error log", "error_log"), ("App settings", "app_settings")]),
+]
+
+
+def _phone_actions(actions):
+    return [(label, action[len("phone:"):]) for label, action in actions if action.startswith("phone:")]
+
+
+def for_phone(system):
+    """[(title, steps, [(label, action)])] for a computer running "linux", "gleamos" or "windows"."""
+    linux = [(title, steps, _phone_actions(actions)) for title, _icon, steps, actions in SECTIONS]
+    if system == "windows":
+        shared = {title: section for section in linux for title in section[:1]}
+        return WINDOWS + [shared[title] for title in SHARED] + WINDOWS_END
+    if system == "gleamos":
+        return [(title, GLEAMOS.get(title, steps), actions) for title, steps, actions in linux]
+    return linux
+
+
 def as_json():
     """The phone app's copy (assets/setup_guide.json)."""
-    return json.dumps([{"title": t, "steps": steps,
-                        "actions": [{"label": label, "action": action[len("phone:"):]}
-                                    for label, action in actions if action.startswith("phone:")]}
-                       for t, _icon, steps, actions in SECTIONS],
-                      indent=2, ensure_ascii=False) + "\n"
+    return json.dumps({system: [{"title": title, "steps": steps,
+                                 "actions": [{"label": label, "action": action} for label, action in actions]}
+                                for title, steps, actions in for_phone(system)]
+                       for system in ("linux", "gleamos", "windows")}, indent=1, ensure_ascii=False) + "\n"
 
 
 if __name__ == "__main__":

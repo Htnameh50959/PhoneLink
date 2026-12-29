@@ -1,0 +1,3 @@
+# PhoneLink: the person at this computer may make a virtual mouse and keyboard, which is how
+# the phone's touchpad and keyboard work on desktops without GNOME (desktop/plain_session.py).
+SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"

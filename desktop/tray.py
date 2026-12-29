@@ -50,12 +50,14 @@ class Tray:
         self._item("Notification rules and history…", self._open_app, notifications)
 
         clipboard = self._submenu("Clipboard sync")
+        self._item("Continue what I copied on the phone", self._continue, clipboard)
         self._item("Clipboard settings…", self._open_app, clipboard)
 
         computer = self._submenu("Computer controls")
         self._item("Control and feature settings…", self._open_app, computer)
 
         self.menu.append(Gtk.SeparatorMenuItem())
+        self._item("Continue what I copied on the phone", self._continue)
         self._item("Open a link on phone…", self._open_phone_link)
         self._item("Open PhoneLink", self._open_app)
         self._item("Quit receiver", self._quit_receiver)
@@ -78,7 +80,7 @@ class Tray:
     def _refresh(self):
         status = self._request({"cmd": "status"})
         phones = status.get("phones") or []
-        self.status.set_label(", ".join(p["name"] + (" · Internet" if p.get("route") == "internet" else " · Bluetooth")
+        self.status.set_label(", ".join(p["name"] + (" · " + {"internet": "Internet", "wifi": "Wi-Fi"}.get(p.get("route"), "Bluetooth"))
                                         for p in phones) if phones else "Waiting for phone")
         return self.GLib.SOURCE_CONTINUE
 
@@ -100,6 +102,12 @@ class Tray:
 
     def _phone_media(self, action):
         self._request({"cmd": "phone_media", "action": action})
+
+    def _continue(self):
+        """The copied link, text, picture or files, on the phone."""
+        response = self._request({"cmd": "continue"})
+        if response.get("ok"):
+            self._report(f"Continued on the phone: {response.get('sent')}")
 
     def _open_phone_link(self):
         dialog = self.Gtk.Dialog(title="Open a link on phone", flags=self.Gtk.DialogFlags.MODAL)
@@ -154,7 +162,7 @@ class Tray:
         run_dir = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-                connection.settimeout(3)
+                connection.settimeout(15 if payload.get("cmd") == "continue" else 3)   # reads the clipboard first
                 connection.connect(os.path.join(run_dir, "phone-notify.sock"))
                 connection.sendall((json.dumps(payload) + "\n").encode())
                 response = json.loads(connection.makefile("rb").readline() or b"{}")

@@ -97,11 +97,13 @@ public sealed class Collab
     readonly Hub _hub; readonly DispatcherTimer _watch = new() { Interval = TimeSpan.FromMilliseconds(50) }; readonly HwndSource _keys; CollabWindow? _on; DateTime? _since; bool _rest = true;
     /// <summary>False when another program already uses Win+Alt+P.</summary>
     public bool Shortcut { get; }
+    /// <summary>Win+Alt+C: continue what was copied on the phone.</summary>
+    public bool ContinueKey { get; }
     public bool Running => _on != null;
     public Collab(Hub hub)
     {
-        _hub = hub; _keys = new HwndSource(new HwndSourceParameters("PhoneLink keys") { ParentWindow = -3, WindowStyle = 0 }); _keys.AddHook((nint _, int msg, nint id, nint _, ref bool done) => { if (msg == 0x0312 && id == 1) { done = true; Switch(); } return 0; });
-        Shortcut = RegisterHotKey(_keys.Handle, 1, 0x4000 | 8 | 1, 0x50); if (!Shortcut) AppHost.Log("Win+Alt+P is taken by another program"); _watch.Tick += (_, _) => Edge(); Follow();
+        _hub = hub; _keys = new HwndSource(new HwndSourceParameters("PhoneLink keys") { ParentWindow = -3, WindowStyle = 0 }); _keys.AddHook((nint _, int msg, nint id, nint _, ref bool done) => { if (msg == 0x0312 && id == 1) { done = true; Switch(); } else if (msg == 0x0312 && id == 2) { done = true; _hub.ContinueCopied(); } return 0; });
+        Shortcut = RegisterHotKey(_keys.Handle, 1, 0x4000 | 8 | 1, 0x50); if (!Shortcut) AppHost.Log("Win+Alt+P is taken by another program"); ContinueKey = RegisterHotKey(_keys.Handle, 2, 0x4000 | 8 | 1, 0x43); if (!ContinueKey) AppHost.Log("Win+Alt+C is taken by another program"); _watch.Tick += (_, _) => Edge(); Follow();
     }
     /// <summary>Watches the edge only while that is wanted and a phone is here.</summary>
     public void Follow() { bool want = _hub.Settings.CollabEdge && _hub.Phone is { } p && p.Can.Contains("collab") && _on == null; if (want != _watch.IsEnabled) { _since = null; _rest = true; if (want) _watch.Start(); else _watch.Stop(); } if (_on is { Here: false }) _on.Leave(); }
@@ -120,7 +122,7 @@ public sealed class Collab
         _on.Closed += (_, _) => { _on = null; var l = _hub.LinkTo(p.Address); l?.Send(new() { ["type"] = "phone_input", ["e"] = "cursor_hide" }); l?.Send(new() { ["type"] = "collab_stop" }); AppHost.Log("mouse and keyboard are back"); Follow(); _hub.Touch(); };
         _on.Show(); Follow(); _hub.Touch();
     }
-    public void Stop() { _on?.Leave(); UnregisterHotKey(_keys.Handle, 1); _keys.Dispose(); }
+    public void Stop() { _on?.Leave(); UnregisterHotKey(_keys.Handle, 1); UnregisterHotKey(_keys.Handle, 2); _keys.Dispose(); }
     [DllImport("user32")] static extern bool RegisterHotKey(nint h, int id, uint mods, uint vk);
     [DllImport("user32")] static extern bool UnregisterHotKey(nint h, int id);
     [DllImport("shell32")] static extern int SHQueryUserNotificationState(out int state);

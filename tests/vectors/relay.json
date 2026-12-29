@@ -1,0 +1,52 @@
+{
+ "relay": {
+  "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "kid": "17654847cfbdccef5eac5f0d9b89302f",
+  "phone_private": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgIqtO0r+lvfo5a9Qyd6PAoo5XMcH/dP2FcgYs1Q5yOtuhRANCAASsbnmc7sQiCs9kOfH5wY857Jp7uc33vwqT4TgveTrIt8KIeQ1eM6hklVVmvKG0y4Jg/huCPQbKQMahOj7hESdd",
+  "pc_private": "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgVUuYEKh+dAihLmwim4FFLX3xvx+JsVai0o6jPwvX7k6hRANCAARYVy5bwmU9n1w7Kc3qsJQPfXLxQjh14vKvaA8evnPDm3otASVQV7PmgrLBTh2rFzu7HD455oELt0U15CIMQiOg",
+  "phone_nonce": "Z2uLuEznJn3VIN7KSBHI8QpT5jY1LwaYf0L+QlrO3YA=",
+  "phone_pub": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAErG55nO7EIgrPZDnx+cGPOeyae7nN978Kk+E4L3k6yLfCiHkNXjOoZJVVZryhtMuCYP4bgj0GykDGoTo+4REnXQ==",
+  "pc_nonce": "BICpPS6bCUuJ4I4Bl2CJrBgZOvgCxmtjHMjS3BuujIg=",
+  "pc_pub": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWFcuW8JlPZ9cOynN6rCUD31y8UI4deLyr2gPHr5zw5t6LQElUFez5oKywU4dqxc7uxw+OeaBC7dFNeQiDEIjoA==",
+  "to_pc": "a20a303ef8d8767fe7511d95c2269514e691c588a67dbe8f9af7488faf777d54",
+  "to_phone": "76d6d26b0584151a9cab6b5da385b3cc0984985518a7ac29f1ffbed00f43ea9f",
+  "pc_proof": "d07aa1ff06f27da3c0187fc8bd1b14a1d67ee10433876802840055a9cbb73f38",
+  "phone_proof": "d3326a7a2d3aa0720c138598b3fac6ecdc35dc979f743cb768e3f3926cf57d65",
+  "frames_to_pc": [
+   [
+    "7b226f70656e223a22636f6e74726f6c227d",
+    "5f21dd7ace53f17df71d8519b91bf572dfbf430fc30fd779df10bd22581bceaf54b6"
+   ],
+   [
+    "",
+    "e44332cc03cb91bafbe91f5e6aaf0a06"
+   ],
+   [
+    "00474554202f20485454502f312e310d0a0d0a",
+    "0d520febb2f6d9e802f3401790dd74af934c9297a2e4a552719d42a95d03f7992dfb72"
+   ],
+   [
+    "0100010000",
+    "813c3f8a0fe5e6603f39377635e53a78f4d5068737"
+   ]
+  ],
+  "frames_to_phone": [
+   [
+    "7b226f70656e223a22636f6e74726f6c227d",
+    "5edf2841d9bd7ba7251bff003b2c88266b580d04e7963ef672d10ca3c4d087508ac7"
+   ],
+   [
+    "",
+    "08cb33b193b655075a1655617fdd5d6a"
+   ],
+   [
+    "00474554202f20485454502f312e310d0a0d0a",
+    "8df0873c508b3ad3543382e115dda03a710ec9832ecde4e9fdb2c0a088f1e8d33e57c6"
+   ],
+   [
+    "0100010000",
+    "cce057908d3d21282753783c9a0f1a3ace2c4bf2af"
+   ]
+  ]
+ }
+}

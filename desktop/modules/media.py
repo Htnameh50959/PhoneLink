@@ -108,7 +108,7 @@ class GalleryPage(Page):
             self.grid_holder.remove(child)
         if not shown:
             self.grid_holder.append(theme.empty_state(
-                "emblem-photos-symbolic", "No photos or videos yet",
+                "image-x-generic-symbolic", "No photos or videos yet",
                 "Send a photo from the phone with Share → PhoneLink and it appears here."))
             return
 
@@ -137,7 +137,7 @@ class GalleryPage(Page):
             frame.append(picture)
         else:
             icon = "video-x-generic-symbolic" if hub.media_kind(item["name"]) == "video" \
-                else "emblem-photos-symbolic"
+                else "image-x-generic-symbolic"
             frame.append(Gtk.Image(icon_name=icon, pixel_size=34, hexpand=True,
                                    vexpand=True, opacity=0.6))
         return frame

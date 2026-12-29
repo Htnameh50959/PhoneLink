@@ -11,14 +11,37 @@ using System.Text.RegularExpressions;
 
 namespace PhoneLink.Core;
 
-/// <summary>End-to-end encryption of the internet link (desktop/relay_crypto.py, RelayCrypto.java). Cloudflare carries the
-/// bytes but can't read or change them: both sides prove a key that only ever went over Bluetooth.</summary>
+/// <summary>End-to-end encryption of the internet link and the Wi-Fi link (desktop/relay_crypto.py describes it, RelayCrypto.java is the phone's half). Whoever
+/// carries the bytes can't read or change them: both sides prove a key that only ever went over Bluetooth. tests/vectors/ holds the three together.</summary>
 public static class RelayCrypto
 {
-    const string Label = "phonelink-relay-v1";
+    /// <summary>What a handshake is for; one for the internet is worthless on the Wi-Fi link.</summary>
+    public sealed record Purpose(string Label, string IdName)
+    {
+        public static readonly Purpose Relay = new("phonelink-relay-v1", "phonelink-relay-id"), Lan = new("phonelink-lan-v1", "phonelink-lan-id"), Pair = new("phonelink-pair-v1", "phonelink-pair-id");
+    }
+    /// <summary>How every P-256 key starts in X.509 DER: anything else isn't one.</summary>
+    static readonly byte[] P256 = Convert.FromHexString("3059301306072a8648ce3d020106082a8648ce3d03010703420004");
     public sealed class Refused(string why) : IOException(why);
     static string Name(byte[] key, string what) => Convert.ToHexStringLower(HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(what)))[..32];
-    public static string KeyId(byte[] key) => Name(key, "phonelink-relay-id");
+    public static string KeyId(byte[] key, Purpose? purpose = null) => Name(key, (purpose ?? Purpose.Relay).IdName);
+    /// <summary>Only the one correct way to write it: the text itself goes into the transcript.</summary>
+    static byte[] Decode(string text) { try { var d = Convert.FromBase64String(text); if (Convert.ToBase64String(d) == text) return d; } catch (FormatException) { } throw new Refused("bad base64"); }
+    /// <summary>The six digits both screens show while pairing over Wi-Fi.</summary>
+    public static string Number(byte[] transcript, byte[] reveal) => (BinaryPrimitives.ReadUInt64BigEndian(SHA256.HashData([.. "phonelink-pair-number"u8, .. transcript, .. reveal])) % 1_000_000).ToString("D6");
+    /// <summary>phone→pc key, pc→phone key, pc proof, phone proof, transcript.</summary>
+    static (byte[] In, byte[] Out, string Mine, string Theirs, byte[] Talk) Derive(byte[] key, byte[] shared, string kid, string nonce, string pub, string pcNonce, string pcPub, Purpose p)
+    {
+        var talk = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', p.Label, kid, nonce, pub, pcNonce, pcPub)));
+        var k = HKDF.DeriveKey(HashAlgorithmName.SHA256, [.. key, .. shared], 128, talk, Encoding.UTF8.GetBytes(p.Label));
+        string Proof(byte[] part) => Convert.ToHexStringLower(HMACSHA256.HashData(part, talk)); return (k[..32], k[32..64], Proof(k[64..96]), Proof(k[96..]), talk);
+    }
+    static byte[] Agree(ECDiffieHellman me, string pub)
+    {
+        var der = Decode(pub); if (der.Length != 91 || !der.AsSpan().StartsWith(P256)) throw new Refused("bad public key");
+        try { using var them = ECDiffieHellman.Create(); them.ImportSubjectPublicKeyInfo(der, out _); return me.DeriveRawSecretAgreement(them.PublicKey); }
+        catch (Exception e) when (e is CryptographicException or ArgumentException) { throw new Refused("bad public key"); }
+    }
     /// <summary>Where the phone calls on the relay.</summary>
     public static string Room(byte[] key) => Name(key, "phonelink-room-id");
 
@@ -39,28 +62,21 @@ public static class RelayCrypto
     static JsonObject Read(string text) { try { return JsonNode.Parse(text) as JsonObject ?? throw new Refused("bad handshake"); } catch (JsonException) { throw new Refused("bad handshake"); } }
 
     /// <summary>The computer's side of one call.</summary>
-    public sealed class Handshake(Func<string, byte[]?> keyFor)
+    /// <param name="own">A given throwaway key and nonce: for the tests only.</param>
+    public sealed class Handshake(Func<string, byte[]?> keyFor, Purpose? purpose = null, (byte[] Pkcs8, string Nonce)? own = null)
     {
-        public string Kid { get; private set; } = ""; byte[] _in = [], _out = []; string _theirs = "";
+        readonly Purpose _for = purpose ?? Purpose.Relay; public string Kid { get; private set; } = ""; public string Number { get; private set; } = ""; byte[] _in = [], _out = [], _talk = []; string _theirs = "", _nonce = "";
         public string Answer(string hello)
         {
             var h = Read(hello); string kid = h.Str("kid"), nonce = h.Str("nonce"), pub = h.Str("pub"); var key = keyFor(kid) ?? throw new Refused("unknown key");
-            try { if (Convert.FromBase64String(nonce).Length != 32) throw new Refused("bad nonce"); } catch (FormatException) { throw new Refused("bad nonce"); }
-            Kid = kid; byte[] shared; string mine, own = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            try
-            {
-                using var me = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256); using var them = ECDiffieHellman.Create(); them.ImportSubjectPublicKeyInfo(Convert.FromBase64String(pub), out _);
-                shared = me.DeriveRawSecretAgreement(them.PublicKey); mine = Convert.ToBase64String(me.ExportSubjectPublicKeyInfo());
-            }
-            catch (Exception e) when (e is CryptographicException or FormatException or ArgumentException) { throw new Refused("bad public key"); }
-            var talk = SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', Label, kid, nonce, pub, own, mine)));
-            var k = HKDF.DeriveKey(HashAlgorithmName.SHA256, [.. key, .. shared], 128, talk, Encoding.UTF8.GetBytes(Label));
-            string Proof(byte[] part) => Convert.ToHexStringLower(HMACSHA256.HashData(part, talk));
-            (_in, _out, _theirs) = (k[..32], k[32..64], Proof(k[96..])); return new JsonObject { ["nonce"] = own, ["pub"] = mine, ["mac"] = Proof(k[64..96]) }.ToJsonString();
+            if (Decode(nonce).Length != 32) throw new Refused("bad nonce"); (Kid, _nonce) = (kid, nonce); var mine = own?.Nonce ?? Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            using var me = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256); if (own is { } o) me.ImportPkcs8PrivateKey(o.Pkcs8, out _); var myPub = Convert.ToBase64String(me.ExportSubjectPublicKeyInfo());
+            (_in, _out, var proof, _theirs, _talk) = Derive(key, Agree(me, pub), kid, nonce, pub, mine, myPub, _for); return new JsonObject { ["nonce"] = mine, ["pub"] = myPub, ["mac"] = proof }.ToJsonString();
         }
         public Box Finish(string message)
         {
-            if (_theirs.Length == 0 || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(Read(message).Str("mac")), Encoding.UTF8.GetBytes(_theirs))) throw new Refused("the phone doesn't have the key");
+            var m = Read(message); if (_theirs.Length == 0 || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(m.Str("mac")), Encoding.UTF8.GetBytes(_theirs))) throw new Refused("the phone doesn't have the key");
+            if (_for == Purpose.Pair) { var reveal = Decode(m.Str("reveal")); if (reveal.Length != 32 || Convert.ToBase64String(SHA256.HashData(reveal)) != _nonce) throw new Refused("the phone changed its mind"); Number = RelayCrypto.Number(_talk, reveal); }
             return new Box(_out, _in);
         }
     }
@@ -94,16 +110,16 @@ public sealed class Relay(Action<string> log, Func<int> transferPort, Func<IRead
     public static readonly HashSet<string> BluetoothOnly = ["auth_response", "auth_challenge", "auth_ok", "auth_failed", "session_reconnect", "remote_access", "p2p_request", "p2p_hosted", "p2p_host_failed", "p2p_failed", "p2p_offer", "p2p_host_request", "p2p_joined", "p2p_close", "p2p_unavailable"];
     const int Chunk = 64 * 1024, MaxFrame = (1 << 20) + 64, Window = 1 << 20, MaxWaiting = 16, MaxStreams = 24; const byte Data = 0, Ack = 1;
 
-    /// <summary>A phone called: a stream of message lines, already proved to be this phone. The handler reads it until it ends.</summary>
-    public Action<RelayKey, Stream> Opened { get; set; } = (_, s) => s.Dispose();
+    /// <summary>A phone called: a stream of message lines, already proved to be this phone; the last value says whether on the same Wi-Fi. The handler reads it until it ends.</summary>
+    public Action<RelayKey, Stream, bool> Opened { get; set; } = (_, s, _) => s.Dispose();
     public event Action? Changed;
     /// <summary>The last phone that had PhoneLink open over the internet closed it.</summary>
     public event Action? Left;
     public bool On => _stop != null; public bool Online { get; private set; } public string Problem { get; private set; } = "";
-    public bool InUse => _links.Values.Any(l => l.InUse);
+    public bool InUse => _links.Values.Concat(_near.Values).Any(l => l.InUse);
 
     CancellationTokenSource? _stop; Wire? _line; string _url = "", _token = ""; int _waiting, _streams;
-    readonly ConcurrentDictionary<string, Control> _links = new(); readonly ConcurrentDictionary<string, (string Owner, TaskCompletionSource<(Wire, RelayCrypto.Box, TaskCompletionSource)> Got)> _calls = new();
+    readonly ConcurrentDictionary<string, Control> _links = new(), _near = new(); readonly ConcurrentDictionary<string, (string Owner, TaskCompletionSource<(Wire, RelayCrypto.Box, TaskCompletionSource)> Got)> _calls = new();
 
     public static bool Usable(string url) => Uri.TryCreate(url, UriKind.Absolute, out var u) && (u.Scheme == "https" || u.Scheme == "http" && u.IsLoopback);
     public void Start(string url, string token)
@@ -114,7 +130,13 @@ public sealed class Relay(Action<string> log, Func<int> transferPort, Func<IRead
     }
     public void Stop() { if (_stop is not { } s) return; _stop = null; s.Cancel(); foreach (var l in _links.Values) l.Dispose(); Online = false; Problem = ""; Changed?.Invoke(); }
     public void Dispose() => Stop();
-    public void HangUp(string fingerprint) { if (_links.TryGetValue(fingerprint, out var l)) l.Dispose(); }
+    public void HangUp(string fingerprint) { if (_links.TryGetValue(fingerprint, out var l)) l.Dispose(); if (_near.TryGetValue(fingerprint, out var n)) n.Dispose(); }
+    /// <summary>A phone called on the same Wi-Fi (LanDoor): the same messages, without the relay. Files and the picture go directly.</summary>
+    public async Task Near(LanWire w, RelayKey who, JsonObject opening)
+    {
+        if (opening.Str("open") != "control") return; using var link = new Control(w.SendMessage, w.Dispose);
+        await Talk(link, w.ReadMessage, who, _near);
+    }
     /// <summary>A phone got its key, or was forgotten.</summary>
     public void UpdateRooms() { if (_line is { } l) _ = Rooms(l); }
     async Task Rooms(Wire l) { try { await l.Send(new JsonObject { ["rooms"] = new JsonArray([.. keys().Select(k => (JsonNode)RelayCrypto.Room(k.Key))]) }.ToJsonString()); } catch (Exception e) when (Gone(e)) { } }
@@ -198,7 +220,7 @@ public sealed class Relay(Action<string> log, Func<int> transferPort, Func<IRead
             try { opening = JsonNode.Parse(box.Open(m.Data)) as JsonObject; } catch (JsonException) { throw new RelayCrypto.Refused("bad opening"); }
         }
         finally { Interlocked.Decrement(ref _waiting); }
-        var kind = opening?.Str("open"); if (kind == "control") { await Talk(w, box, who); return; }
+        var kind = opening?.Str("open"); if (kind == "control") { using var link = new Control(d => w.Send(box, d), w.Dispose); await Talk(link, async () => await w.Read() is { } f ? box.Open(f.Data) : null, who, _links); return; }
         if (_streams >= MaxStreams) return;
         if (kind is "tcp" or "screen")
         {
@@ -210,7 +232,7 @@ public sealed class Relay(Action<string> log, Func<int> transferPort, Func<IRead
 
     // ------------------------------------------------------------ messages --
     /// <summary>One phone's messages as a stream of lines, so that the rest of the app treats it like Bluetooth.</summary>
-    sealed class Control(Wire w, RelayCrypto.Box box) : Stream
+    sealed class Control(Func<ReadOnlyMemory<byte>, Task> put, Action close) : Stream
     {
         readonly BlockingCollection<byte[]> _in = new(2000); byte[] _now = []; int _at; public long Heard = Environment.TickCount64; public bool InUse; TcpListener? _server; public TcpListener? Server { get => _server; set => _server = value; }
         public void Add(byte[] line) { try { _in.Add(line); } catch (InvalidOperationException) { } }
@@ -219,30 +241,30 @@ public sealed class Relay(Action<string> log, Func<int> transferPort, Func<IRead
             if (_at == _now.Length) { try { _now = _in.Take(); _at = 0; } catch (InvalidOperationException) { return 0; } }
             int k = Math.Min(n, _now.Length - _at); Buffer.BlockCopy(_now, _at, b, off, k); _at += k; return k;
         }
-        public Task Put(ReadOnlyMemory<byte> d) => w.Send(box, d);
-        public override void Write(byte[] b, int off, int n) { while (n > 0 && b[off + n - 1] == '\n') n--; try { Put(b.AsMemory(off, n)).GetAwaiter().GetResult(); } catch (Exception e) when (Gone(e)) { throw new IOException("the internet link is closed"); } }
-        protected override void Dispose(bool d) { if (d) { _in.CompleteAdding(); _server?.Stop(); w.Dispose(); } base.Dispose(d); }
+        public Task Put(ReadOnlyMemory<byte> d) => put(d);
+        public override void Write(byte[] b, int off, int n) { while (n > 0 && b[off + n - 1] == '\n') n--; try { Put(b.AsMemory(off, n)).GetAwaiter().GetResult(); } catch (Exception e) when (Gone(e)) { throw new IOException("the link is closed"); } }
+        protected override void Dispose(bool d) { if (d) { _in.CompleteAdding(); _server?.Stop(); close(); } base.Dispose(d); }
         public override void Flush() { }
         public override bool CanRead => true; public override bool CanWrite => true; public override bool CanSeek => false; public override long Length => throw new NotSupportedException(); public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override long Seek(long a, SeekOrigin r) => throw new NotSupportedException(); public override void SetLength(long v) => throw new NotSupportedException();
     }
 
-    async Task Talk(Wire w, RelayCrypto.Box box, RelayKey who)
+    async Task Talk(Control link, Func<Task<byte[]?>> read, RelayKey who, ConcurrentDictionary<string, Control> links)
     {
-        using var link = new Control(w, box); Control? old = null; _links.AddOrUpdate(who.Fingerprint, link, (_, o) => { old = o; return link; }); old?.Dispose(); Opened(who, link);
+        Control? old = null; links.AddOrUpdate(who.Fingerprint, link, (_, o) => { old = o; return link; }); old?.Dispose(); Opened(who, link, links == _near);
         using var quiet = new Timer(_ => { if (Environment.TickCount64 - link.Heard > 150_000) link.Dispose(); }, null, 5000, 5000);       // it pings every 45 s
         try
         {
-            while (await w.Read() is { } f)
+            while (await read() is { } data)
             {
-                var data = box.Open(f.Data); link.Heard = Environment.TickCount64; JsonObject? m; try { m = JsonNode.Parse(data) as JsonObject; } catch (JsonException) { continue; }
+                link.Heard = Environment.TickCount64; JsonObject? m; try { m = JsonNode.Parse(data) as JsonObject; } catch (JsonException) { continue; }
                 var type = m?.Str("type") ?? "";
                 if (type == "relay_ping") await link.Put(Encoding.UTF8.GetBytes(new JsonObject { ["type"] = "relay_pong", ["t"] = m!["t"]?.DeepClone() }.ToJsonString()));
                 else if (type == "remote_use") Use(link, m!.Bool("on"));
                 else if (!BluetoothOnly.Contains(type)) { if (type == "hello") m!["fingerprint"] = who.Fingerprint; link.Add(Encoding.UTF8.GetBytes(m!.ToJsonString() + "\n")); }      // the key says who it is
             }
         }
-        finally { Use(link, false); _links.TryRemove(new(who.Fingerprint, link)); }
+        finally { Use(link, false); links.TryRemove(new(who.Fingerprint, link)); }
     }
     void Use(Control l, bool on) { bool before = InUse; l.InUse = on; if (InUse == before) return; Changed?.Invoke(); if (before) Left?.Invoke(); }
 

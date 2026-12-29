@@ -35,6 +35,17 @@ DEFAULTS = {
     # Super Clipboard (Phase 7): send the PC clipboard to the phone automatically.
     "clipboard_auto_sync": False,
     "clipboard_filter_sensitive": True,
+    # Each kind and direction on its own. Pictures from the phone: null follows
+    # clipboard_image_sync, which covered both directions up to 1.2.7.
+    "clipboard_from_phone": True,
+    "clipboard_image_from_phone": None,
+    # One-time codes and copies marked private leave the history after this long (0: never).
+    "clipboard_expire_minutes": 10,
+    # The phone may show this computer's clipboard history.
+    "clipboard_history_on_phone": True,
+    "copy_codes": True,                 # sign-in codes found on the phone go on this clipboard for a minute
+    # Devices (hub.device_key) whose pictures and PDFs open by themselves when asked to. Opt-in.
+    "open_on_arrival": [],
     # Webcam (Phase 8).
     "camera": {"mode": "both", "facing": "back", "width": 1280, "height": 720, "fps": 30, "mic": True,
                "rotate": 0, "mirror": False},

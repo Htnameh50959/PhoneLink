@@ -66,6 +66,19 @@ def sensitive_reason(text):
     return None
 
 
+_CODE = re.compile(r"(?:[A-Za-z]{1,3}-)?\d{3,4}[ -]?\d{2,4}")
+_CODE_WORDS = re.compile(r"\b(?:otp|passcode|pin|(?:verification|security|login|one[- ]time)\s+(?:code|password)|"
+                         r"code)\b", re.IGNORECASE)
+
+
+def short_lived(text):
+    """A one-time code, or a short message with one: useful for minutes, then only a risk."""
+    sample = str(text or "").strip()
+    if _CODE.fullmatch(sample):
+        return 5 <= sum(ch.isdigit() for ch in sample) <= 8
+    return len(sample) <= 200 and bool(_CODE_WORDS.search(sample) and re.search(r"(?<!\d)\d{4,8}(?!\d)", sample))
+
+
 def mask(text, reason=None):
     """What history shows instead of a secret."""
     reason = reason or sensitive_reason(text)

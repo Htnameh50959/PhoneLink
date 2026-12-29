@@ -141,7 +141,7 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
     public async Task Command(JsonObject m, string phone = "")
     {
         string cmd = m.Str("cmd"), action = m.Str("action");
-        bool allowed = cmd switch { "media" or "volume" or "brightness" => s.Media, "power" => s.Power, "run" => s.Commands, _ => true };
+        bool allowed = cmd switch { "media" or "volume" or "brightness" => s.Media, "power" => m.Str("action") == "open-url" ? s.OpensLinks : s.Power, "run" => s.Commands, _ => true };
         if (!allowed) { send(new() { ["type"] = "remote_status", ["error"] = $"{char.ToUpper(cmd[0])}{cmd[1..]} is turned off on this computer (PhoneLink → Remote PC)" }); return; }
         string? error = null, notice = null;
         try
@@ -229,7 +229,7 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
             case "screen_toggle": return Power(_screenOff ? "screen_on" : "screen_off", "");
             case "suspend": Task.Delay(800).ContinueWith(_ => System.Windows.Forms.Application.SetSuspendState(System.Windows.Forms.PowerState.Suspend, false, false)); return "Going to sleep";
             case "poweroff": Shutdown("/s /t 3"); return "Shutting down"; case "reboot": Shutdown("/r /t 3"); return "Restarting"; case "logout": Shutdown("/l"); return null;
-            case "open-url": if (!Uri.TryCreate(value, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) throw new InvalidOperationException("That isn't a web link"); AppHost.Open(u.AbsoluteUri); return null;
+            case "open-url": AppHost.Open(WebLink.Check(value) ?? throw new InvalidOperationException("That isn't a web link")); return null;
             case "bluetooth": throw new InvalidOperationException("Turning Bluetooth off would end this connection. Do it in Windows settings.");
             default: throw new InvalidOperationException($"Windows can't do \"{action}\"");
         }

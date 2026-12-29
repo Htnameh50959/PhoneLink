@@ -40,6 +40,7 @@ def make(policy=None, reply="overview"):
     r.policy = lambda: remote_policy({"remote": policy or {}})
     r.screen_off, r.input_error_at = False, 0.0
     r.bus, r.s, r.opened = Bus(reply), Session(), []
+    r.can_control = lambda: True
     r._session = lambda: r.opened.append(1) or r.s
     return r
 

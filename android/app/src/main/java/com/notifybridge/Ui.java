@@ -105,6 +105,23 @@ final class Ui {
         return new RippleDrawable(ColorStateList.valueOf(color(c, R.color.pressed)), content, null);
     }
 
+    /** Ask for a name; the part before a file's ending is selected. */
+    static void askName(android.app.Activity a, String heading, String message, String initial,
+                        java.util.function.Consumer<String> then) {
+        android.widget.EditText input = new android.widget.EditText(a);
+        input.setSingleLine(true);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(120)});
+        input.setText(initial);
+        int dot = initial.lastIndexOf('.');
+        input.setSelection(0, dot > 0 ? dot : input.length());
+        LinearLayout box = new LinearLayout(a);
+        box.setPadding(dp(a, 20), dp(a, 8), dp(a, 20), 0);
+        box.addView(input, new LinearLayout.LayoutParams(-1, -2));
+        new android.app.AlertDialog.Builder(a).setTitle(heading).setMessage(message).setView(box)
+                .setPositiveButton("Rename", (d, w) -> then.accept(input.getText().toString()))
+                .setNegativeButton("Cancel", null).show();
+    }
+
     // ------------------------------------------------------------- text --
 
     static TextView text(Context c, float sp, int colorRes, boolean medium) {

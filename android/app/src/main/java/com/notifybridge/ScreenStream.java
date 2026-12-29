@@ -129,7 +129,7 @@ final class ScreenStream {
                 pause(gen, 1500);
                 continue;
             }
-            boolean away = RemoteLink.get(ctx).active();
+            boolean away = RemoteLink.get(ctx).overInternet();
             listener.onState(away ? "Reaching " + pc + " over the internet…" : "Finding " + pc + " on Wi-Fi…");
             FileTransfer.Peer peer = FastLink.get(ctx).reachComputer(() -> live(gen));
             if (!live(gen)) break;

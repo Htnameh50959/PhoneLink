@@ -61,15 +61,16 @@
          change from us. Only after: adb shell pm grant com.notifybridge android.permission.READ_LOGS -->
     <uses-permission android:name="android.permission.READ_LOGS"
         tools:ignore="ProtectedPermissions" />
+    <!-- Android 15+ hides one-time codes from notification listeners.
+         Only after: adb shell cmd appops set com.notifybridge RECEIVE_SENSITIVE_NOTIFICATIONS allow -->
+    <uses-permission android:name="android.permission.RECEIVE_SENSITIVE_NOTIFICATIONS"
+        tools:ignore="ProtectedPermissions" />
     <!-- Open the invisible clipboard reader (and the mirror / camera prompts) from the
          background without an Accessibility service. Grant: Settings › Display over other
          apps, or adb shell appops set com.notifybridge SYSTEM_ALERT_WINDOW allow -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- "Your computer is ringing this phone" over the lock screen (RingActivity) -->
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-
-    <!-- Fingerprint / PIN check before unlocking the computer from Remote PC -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- Answer / decline phone calls from the computer (when the dialer's notification has no buttons) -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
@@ -174,6 +175,33 @@
             </intent-filter>
         </activity>
 
+        <!-- Continue on computer: a link opens there, text goes to its clipboard, a picture
+             or PDF opens when it arrives. Also in the menu over selected text. -->
+        <activity
+            android:name=".ContinueActivity"
+            android:exported="true"
+            android:label="Continue on computer"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ClipHistoryActivity"
+            android:exported="false"
+            android:label="Clipboard history" />
+
         <!-- Control the computer: touchpad, its screen, media, slides, power.
              Rotating keeps the screen stream going instead of restarting it. -->
         <activity
@@ -268,23 +296,5 @@
             android:name=".GuideActivity"
             android:exported="false" />
 
-        <!-- Unlock the computer at its login / lock screen (desktop/login) -->
-        <activity
-            android:name=".LoginUnlockActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:label="Unlock laptop"
-            android:launchMode="singleTask"
-            android:taskAffinity="com.notifybridge.login" />
-        <service
-            android:name=".LoginTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_lock"
-            android:label="Unlock laptop"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>

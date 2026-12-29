@@ -36,24 +36,27 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 from filetransfer import API, TransferNode, local_ips, PORT
 from calls import Calls
 from ringing import Ringing
 from notification_policy import load_settings, set_lock_on_disconnect
 from phone_group import PhoneGroup
 from phone_hotspot import PhoneHotspot, bluetooth_name
-from remote import Remote
+from remote import Remote, open_url
 from terminal import Terminals
 from pc_files import PcFiles
 import api_tunnel
+import arrival
 import clipboard_filter
+import desktop_session
 import screen_lock
 import hub
 import remote_access
 import quality
 import session as sessions
 from store import load_trusted, save_trusted
-from url_utils import validate_http_url
+from url_utils import only_link, validate_http_url
 import webcam
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
@@ -74,6 +77,12 @@ INTERNET_LOCK_AFTER_S = 60
 MAX_CLIPBOARD = 100_000
 MAX_CLIPBOARD_IMAGE = 1_000_000
 IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
+# What this computer understands, for the phone (pc_hello). Computers up to 1.2.7 send
+# no list, so the phone offers the newer things only when they are named here.
+CLIPBOARD_LOOK_S = 2                            # see _watch_text_clipboard
+SECRET_KIND = "x-kde-passwordManagerHint"       # offered along with a password by password managers
+PC_CAPABILITIES = ("clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal",
+                   "open_url", "clip_history", "open_transfer")
 
 
 def control_socket_path():
@@ -82,17 +91,14 @@ def control_socket_path():
 
 
 def _clipboard_image_supported():
-    return bool(
-        (os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste") and shutil.which("wl-copy"))
-        or (os.environ.get("DISPLAY") and shutil.which("xclip"))
-    )
+    return desktop_session.wayland_clipboard() or desktop_session.x11_clipboard()
 
 
 def _read_clipboard_image():
     # Prefer xclip: on GNOME Wayland every wl-paste call maps a hidden window to
     # grab focus, which flashes a "wl-clipboard" icon in the dock on each poll.
     # Mutter mirrors the Wayland clipboard to XWayland, so xclip sees the same data.
-    if os.environ.get("DISPLAY") and shutil.which("xclip"):
+    if desktop_session.x11_clipboard():
         types = subprocess.run(["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"],
                                capture_output=True, check=True, timeout=3).stdout.decode(
                                    "ascii", "ignore").splitlines()
@@ -116,6 +122,39 @@ def _read_clipboard_image():
     if process.returncode:
         raise RuntimeError(error.decode("utf-8", "replace")[:200] or "clipboard read failed")
     return mime, image
+
+
+def _clipboard_files():
+    """Paths of the files copied in the file manager, or []."""
+    if desktop_session.x11_clipboard():
+        command = ["xclip", "-selection", "clipboard", "-t", "text/uri-list", "-o"]
+    elif os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+        command = ["wl-paste", "--no-newline", "--type", "text/uri-list"]
+    else:
+        return []
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return files_in(result.stdout.decode("utf-8", "replace")) if result.returncode == 0 else []
+
+
+def files_in(uri_list):
+    """The local files named in a text/uri-list."""
+    paths = []
+    for line in uri_list.splitlines():
+        parts = urllib.parse.urlsplit(line.strip())
+        if parts.scheme == "file" and parts.netloc in ("", "localhost"):
+            path = urllib.parse.unquote(parts.path)
+            if os.path.isfile(path):
+                paths.append(path)
+    return paths[:200]
+
+
+def pictures_from_phone(settings):
+    """Its own switch since 1.3; until that is touched, the old one for both directions."""
+    own = settings.get("clipboard_image_from_phone")
+    return bool(settings.get("clipboard_image_sync", True) if own is None else own)
 
 
 def helper(cmd):
@@ -201,6 +240,7 @@ class Bridge:
                                  is_partner=lambda fp: bool(fp) and any(
                                      d.get("fingerprint") == fp for d in self.phone_devices.values()),
                                  on_activity=self._touch)
+        self.node.on_arrival = self._open_arrived
         self.node.start()
         self.remote = Remote(log=log, send=self._bt_send, touch=self._touch, set_clipboard=set_clipboard)
         self.stay_awake = screen_lock.StayAwake(log)
@@ -215,10 +255,11 @@ class Bridge:
         self.pc_files = PcFiles(log=log, send=self._bt_send, policy=self.remote.policy,
                                 send_files=self.send_files, expect_upload=self._expect_upload)
         self.internet = remote_access.RemoteAccess(log, lambda: self.node.me.port)
-        self.internet.on_change = self._invite_all
+        self.internet.on_change = self._routes_changed
         self.internet.on_left = self._internet_left
         threading.Thread(target=self._idle_watch, name="p2p-idle", daemon=True).start()
         threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
+        threading.Thread(target=self._watch_text_clipboard, name="text-clipboard", daemon=True).start()
         threading.Thread(target=self._ping_loop, name="link-ping", daemon=True).start()
         threading.Thread(target=self._watch_ips, name="ip-watch", daemon=True).start()
 
@@ -238,7 +279,7 @@ class Bridge:
                    for link in (self.bt, *self.bt_links.values(), *self.live_links))
 
     def invite(self, link):
-        """Give the phone its key and the relay's address for internet access. Only over
+        """Give the phone its key for the Wi-Fi link and for internet access. Only over
         Bluetooth, and only once the phone is authenticated (the receiver's call)."""
         phone_id = getattr(link, "phone_id", None)
         if (not self.internet or not phone_id or not getattr(link, "trusted", False)
@@ -253,6 +294,10 @@ class Bridge:
             return
         if message["enabled"]:
             self.internet.update_rooms()
+
+    def _routes_changed(self):
+        self.node.me.link = self.internet.lan_port
+        self._invite_all()
 
     def _invite_all(self):
         with self.lock:
@@ -279,6 +324,7 @@ class Bridge:
             link.send({"type": "pc_hello", "protocol": sessions.PROTOCOL_VERSION,
                        "auth": "hmac-sha256", "fingerprint": self.node.me.fingerprint,
                        "port": self.node.me.port, "alias": self.node.me.alias,
+                       "capabilities": list(PC_CAPABILITIES), **desktop_session.system(),
                        "ips": ips if ips is not None else local_ips()})
         except OSError:
             pass
@@ -458,14 +504,17 @@ class Bridge:
                 if not capable:
                     monitor.supports_ping = False
         if msg.get("fingerprint"):
-            alias = msg.get("phone") or "phone"
+            alias = arrival.device_name(msg.get("phone"))
+            model = arrival.device_name(msg.get("model"), alias)
             address = getattr(link, "address", None) if link is not None else None
             if address:
-                alias = f"{alias} ({address[-5:].replace(':', '')})"
+                tail = f" ({address[-5:].replace(':', '')})"
+                alias, model = alias + tail, model + tail
             phone_id = str(msg["fingerprint"])
             device = {"id": phone_id, "fingerprint": phone_id,
                       "port": int(msg.get("port") or PORT),
                       "ips": msg.get("ips") or [], "alias": alias, "link": link,
+                      "model": model,     # stays the same when the phone is renamed (photo backup)
                       "address": address, "hello": hello}
             with self.lock:
                 if link is None:
@@ -507,7 +556,7 @@ class Bridge:
                 except (OSError, ValueError) as error:
                     self.log(f"Couldn't save lock-on-disconnect setting from {phone}: {error}")
         elif t == "input":
-            self.remote.on_input(msg)
+            self.remote.on_input(msg, phone_id)
         elif t == "remote":
             self.remote.on_command(msg, phone_id)
         elif t == "terminal":
@@ -549,9 +598,14 @@ class Bridge:
             force = msg.get("reason") == "files"
             threading.Thread(target=self._offer, args=(phone_id, force), daemon=True).start()
         elif t == "clipboard":
-            self._clipboard_from_phone(msg.get("text") or "", phone)
+            text = msg.get("text")
+            self._clipboard_from_phone(text if isinstance(text, str) else "", phone, msg.get("sensitive") is True)
         elif t == "clipboard_image":
             self._clipboard_image_from_phone(msg, phone)
+        elif t == "open_url":
+            self._open_from_phone(msg.get("url"), phone, link)
+        elif t == "clip_history":
+            threading.Thread(target=self._clip_history, args=(msg, link), name="clip-history", daemon=True).start()
         elif t == "transfer_pause":
             # the phone paused or resumed: hold our sending too (no echo back)
             self._set_paused(bool(msg.get("paused")), tell_phone=False)
@@ -581,7 +635,7 @@ class Bridge:
             self._hotspot_result(msg, phone_id or phone)
 
     # ------------------------------------------------------- public actions --
-    def send_files(self, paths, phone=None):
+    def send_files(self, paths, phone=None, open_there=False):
         files = [os.path.abspath(p) for p in paths if os.path.isfile(p)]
         if not files:
             raise RuntimeError("No files to send")
@@ -593,7 +647,7 @@ class Bridge:
                 self.cancel_requested.clear()
             self.sending += 1
         try:
-            threading.Thread(target=self._send_files, args=(files, target), name="send-files",
+            threading.Thread(target=self._send_files, args=(files, target, open_there), name="send-files",
                              daemon=True).start()
         except RuntimeError:
             with self.lock:
@@ -802,7 +856,7 @@ class Bridge:
                 raise ValueError("That phone isn't connected")
             self.selected_phone = str(phone) if phone else None
 
-    def _send_files(self, files, device):
+    def _send_files(self, files, device, open_there=False):
         try:
             peer = self._reach_phone(device)
             if not peer:
@@ -811,7 +865,7 @@ class Bridge:
             deadline = time.time() + 90
             while True:
                 try:
-                    sent = self.node.send(peer, files, self.cancel_requested.is_set)
+                    sent = self.node.send(peer, files, self.cancel_requested.is_set, open_there)
                     break
                 except OSError as e:
                     # the phone is busy with (or asking about) another transfer: wait our turn
@@ -833,7 +887,8 @@ class Bridge:
         device = device or self.phone
         if not device:
             return None
-        if getattr(device.get("link"), "internet", False):
+        lan = getattr(device.get("link"), "lan", False)      # there without Bluetooth: no Wi-Fi Direct
+        if getattr(device.get("link"), "internet", False) and not lan:
             # Background sync asks without wifi_direct: not over someone's mobile data.
             return self.internet.peer(device["id"]) if wifi_direct else None
         fp = device["fingerprint"]
@@ -846,7 +901,7 @@ class Bridge:
         peer = self.node.find(fp, timeout=1.5)
         if peer:
             return peer
-        if not wifi_direct:
+        if not wifi_direct or lan:
             return None
         # No shared network: Wi-Fi Direct. The phone registers with us once it has joined.
         # If it can't start, give up now instead of waiting the full search time.
@@ -864,7 +919,7 @@ class Bridge:
         return self._bt_send({"type": "clipboard", "text": text}, phone)
 
     def clipboard_from_pc(self, text):
-        """The desktop clipboard changed (reported by the GNOME extension).
+        """The desktop clipboard changed (reported by the GNOME extension or _watch_text_clipboard).
 
         Sent to every connected phone only when automatic sync is on, and never
         when it looks like a secret and the filter is on."""
@@ -915,7 +970,7 @@ class Bridge:
             address = device.get("address") or getattr(link, "address", None)
             phones.append({
                 "link": self._link_report(link, address),
-                "route": "internet" if getattr(link, "internet", False) else "bluetooth",
+                "route": getattr(link, "route", "bluetooth"),
                 "mirror": mirrors.get(device["id"]),
                 "camera": cameras.get(device["id"]),
                 "id": device["id"], "name": device["alias"],
@@ -1183,21 +1238,25 @@ class Bridge:
                     pass
 
     # ------------------------------------------------------------ clipboard --
-    def _clipboard_from_phone(self, text, phone):
+    def _clipboard_from_phone(self, text, phone, sensitive=False):
         text = text[:MAX_CLIPBOARD]
-        if not text:
+        if not text or not load_settings().get("clipboard_from_phone", True):
             return
         self.remote_clip = (text, time.time())
         self.log(f"Clipboard from {phone} ({len(text)} characters)")
         self.set_clipboard(text)
         try:
-            hub.record_clipboard(text, f"Phone · {phone}")
+            hub.record_clipboard(text, f"Phone · {phone}", sensitive=sensitive)
         except Exception as error:  # noqa: BLE001 - history must never break the sync
             self.log(f"Clipboard history: {error}")
 
     def _clipboard_image_from_phone(self, msg, phone):
+        if not pictures_from_phone(load_settings()):
+            return
         mime = msg.get("mime")
         encoded = msg.get("data") or ""
+        if not isinstance(encoded, str) or not isinstance(mime, str):
+            return self.log(f"Ignoring invalid image clipboard from {phone}")
         if mime not in IMAGE_MIMES or not encoded or len(encoded) > MAX_CLIPBOARD_IMAGE * 4 // 3 + 8:
             self.log(f"Ignoring invalid image clipboard from {phone}")
             return
@@ -1221,16 +1280,213 @@ class Bridge:
         except (OSError, RuntimeError) as error:
             self.log(f"Couldn't set image clipboard from {phone}: {error}")
 
+    def _answer(self, link, message):
+        """Back to the phone that asked, whichever phone is selected."""
+        if link is None:
+            return
+        try:
+            link.send(message)
+        except OSError:
+            pass
+
+    def _open_from_phone(self, url, phone, link):
+        """"Continue on the computer": a web link, opened in this computer's browser."""
+        try:
+            if not self.remote.policy().get("links"):
+                raise PermissionError("Opening links from the phone is turned off on the computer")
+            open_url(url)
+            self.log(f"Opened a link from {phone}")
+            self._answer(link, {"type": "open_url_result", "ok": True})
+        except (OSError, ValueError) as error:
+            why = str(error) if isinstance(error, (ValueError, PermissionError)) else "The computer couldn't open it"
+            self.log(f"A link from {phone} wasn't opened: {why}")
+            self._answer(link, {"type": "open_url_result", "ok": False, "error": why})
+
+    def _clip_history(self, msg, link):
+        """The phone's "Clipboard history" page; it can also pin an item, nothing else."""
+        reply = {"type": "clip_history_reply", "ok": True, "items": []}
+        if not load_settings().get("clipboard_history_on_phone", True):
+            reply.update(ok=False, error="The computer doesn't share its clipboard history "
+                                         "(PhoneLink → Super Clipboard)")
+            return self._answer(link, reply)
+        try:
+            if msg.get("action") == "pin":
+                row = msg.get("id")
+                if not isinstance(row, int) or isinstance(row, bool) or not self._pin(row, msg.get("pinned") is True):
+                    reply["error"] = "That entry is gone"
+            reply["items"] = hub.clipboard_page()
+        except Exception as error:  # noqa: BLE001 - a damaged database must not end the link
+            self.log(f"Clipboard history: {error}")
+            reply.update(ok=False, error="The computer couldn't read its clipboard history")
+        self._answer(link, reply)
+
+    @staticmethod
+    def _pin(row, pinned):
+        import sqlite3
+        database = sqlite3.connect(hub.WORKSPACE_DB, timeout=5)
+        try:
+            hub.ensure_clipboard_schema(database)
+            return hub.pin_clipboard(database, row, pinned)
+        except OverflowError:       # not a number SQLite has rows for
+            return False
+        finally:
+            database.close()
+
+    def _open_arrived(self, path, fingerprint):
+        """A file came with "open": show it, if that was turned on here for this device."""
+        device = self._device(fingerprint) if fingerprint else None
+        if not device or hub.device_key(device) not in (load_settings().get("open_on_arrival") or []):
+            return False
+        if not arrival.may_open(path):
+            self.log(f"Not opening {os.path.basename(path)} by itself: only pictures and PDFs do")
+            return False
+        subprocess.Popen(["xdg-open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+
+    def continue_on_phone(self, text=None, phone=None):
+        """"Continue on phone": the given text (a selection), else whatever is on the clipboard:
+        files, a picture, a link or text. Says what was sent."""
+        if not self._device(phone):
+            raise RuntimeError("Connect a phone first")
+        if text is None:
+            paths = _clipboard_files()
+            if paths:
+                self.send_files(paths, phone, open_there=True)
+                return "file" if len(paths) == 1 else f"{len(paths)} files"
+            try:
+                mime, image = _read_clipboard_image()
+            except (OSError, subprocess.SubprocessError, RuntimeError):
+                mime, image = "", b""
+            if image:
+                if len(image) > MAX_CLIPBOARD_IMAGE:
+                    raise RuntimeError("That picture is too big for the clipboard. Save it and send it as a file.")
+                self.send_clipboard_image(image, mime, phone)
+                return "picture"
+            text, error = hub.clip_read()
+            if error and not text:
+                raise RuntimeError(error)
+        text = str(text or "")[:MAX_CLIPBOARD]
+        if not text.strip():
+            raise RuntimeError("Nothing to continue: copy a link, text, a picture or files first")
+        url = only_link(text)
+        message = {"type": "open_url", "url": url} if url else {"type": "clipboard", "text": text}
+        if not self._bt_send(message, phone):
+            raise RuntimeError("Phone is not connected")
+        try:
+            hub.record_handoff("url" if url else "text", url or text)
+        except Exception as error:  # noqa: BLE001 - history must never break it
+            self.log(f"Handoff history: {error}")
+        return "link" if url else "text"
+
     def set_image_clipboard(self, data, mime):
         if not _clipboard_image_supported():
             raise RuntimeError("Image clipboard needs wl-copy or xclip")
-        if os.environ.get("DISPLAY") and shutil.which("xclip"):
+        if desktop_session.x11_clipboard():
             result = subprocess.run(["xclip", "-selection", "clipboard", "-t", mime, "-i"],
                                     input=data, capture_output=True, timeout=5)
         else:
-            result = subprocess.run(["wl-copy", "--type", mime], input=data, capture_output=True, timeout=5)
+            # wl-copy stays behind to serve the picture and would keep a pipe open
+            result = subprocess.run(["wl-copy", "--type", mime], input=data, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=5)
         if result.returncode:
-            raise RuntimeError(result.stderr.decode("utf-8", "replace")[:200] or "clipboard command failed")
+            raise RuntimeError((result.stderr or b"").decode("utf-8", "replace")[:200] or "clipboard command failed")
+
+    def _watch_text_clipboard(self):
+        """Automatic sync where there is no GNOME extension to report a copy. Where wl-paste can
+        watch the clipboard (KDE, Sway) it tells of each copy; elsewhere (Cutefish) this looks
+        every CLIPBOARD_LOOK_S seconds."""
+        if "GNOME" in desktop_session.name().upper() or not (
+                os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste")):
+            return
+        while True:
+            if not load_settings().get("clipboard_auto_sync"):
+                time.sleep(5)
+                continue
+            started = time.time()
+            before = self._new_copy(None)       # not sent: it was copied before sync was on
+            try:
+                watch = subprocess.Popen(
+                    ["wl-paste", "--type", "text", "--watch", "echo"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            except OSError as error:
+                self.log(f"Automatic clipboard sync: {error}")
+                return
+            try:
+                self._report_copies(watch, before)
+            finally:
+                watch.kill()
+                problem = watch.communicate()[1].strip()
+            if load_settings().get("clipboard_auto_sync") and (
+                    "Watch mode requires" in problem or time.time() - started < 3):
+                break                           # it can't here: don't try again
+            time.sleep(1)
+        self.log(f"Automatic clipboard sync: looking every {CLIPBOARD_LOOK_S} seconds, "
+                 "because this desktop doesn't report copies")
+        last = None
+        while True:
+            time.sleep(CLIPBOARD_LOOK_S)
+            # None after a pause: what is there when it goes on counts as seen, as at the start
+            last = self._new_copy(last) if self._may_look() else None
+
+    def _may_look(self):
+        """Look at the clipboard now? Only for somebody at this computer, with a phone to send to."""
+        if not load_settings().get("clipboard_auto_sync"):
+            return False
+        with self.lock:
+            if not self.phone_devices:
+                return False
+        return screen_lock.in_use()
+
+    @staticmethod
+    def _copied_text():
+        """(the copied text, whether a password manager marked it as secret). "" when there is no
+        text, None when the clipboard didn't answer."""
+        if desktop_session.x11_clipboard():
+            kinds = ["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"]
+            words = ["xclip", "-selection", "clipboard", "-o"]
+        else:
+            kinds, words = ["wl-paste", "--list-types"], ["wl-paste", "--no-newline", "--type", "text"]
+
+        def ask(command):
+            result = subprocess.run(command, capture_output=True, timeout=4)
+            if result.returncode:
+                said = result.stderr.decode("utf-8", "replace")
+                return "" if "Nothing is copied" in said or "not available" in said else None
+            return result.stdout.decode("utf-8", "replace")
+        try:
+            offered = ask(kinds)
+            if not offered:
+                return offered, False
+            if SECRET_KIND in offered.splitlines():
+                return "", True
+            text = ask(words)
+            # Asked again: a password may have been copied between the two questions
+            if text and SECRET_KIND in (ask(kinds) or "").splitlines():
+                return "", True
+            return text, False
+        except (OSError, subprocess.SubprocessError):
+            return None, False
+
+    def _new_copy(self, last):
+        """Send what is copied now if it isn't ``last``, the text seen before; returns the text
+        seen now. ``last`` None: nothing was seen yet, so this is only remembered."""
+        text, secret = self._copied_text()
+        if text is None:
+            return last
+        if last is None:
+            return text
+        if secret or not text or text == last:
+            return last
+        self.clipboard_from_pc(text)
+        return text
+
+    def _report_copies(self, watch, last):
+        """One line from ``watch`` is one change of the clipboard; ``last`` was there before."""
+        for _change in watch.stdout:
+            if not load_settings().get("clipboard_auto_sync"):
+                return
+            last = self._new_copy(last)
 
     def _watch_image_clipboard(self):
         if not _clipboard_image_supported():
@@ -1319,7 +1575,12 @@ class Bridge:
                     cmd = req.get("cmd")
                     if cmd == "send_files":
                         resp = {"ok": True, "queued": self.send_files(req.get("paths") or [],
-                                                                        req.get("phone"))}
+                                                                        req.get("phone"),
+                                                                        req.get("open") is True)}
+                    elif cmd == "continue":
+                        text = req.get("text")
+                        resp = {"ok": True, "sent": self.continue_on_phone(
+                            text if isinstance(text, str) else None, req.get("phone"))}
                     elif cmd == "clipboard":
                         resp = {"ok": True, "sent": self.send_clipboard(
                             req.get("text") or "", req.get("phone"))}

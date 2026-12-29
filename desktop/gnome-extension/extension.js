@@ -283,6 +283,10 @@ export default class PhoneLinkExtension extends Extension {
             });
             close();
             break;
+        case 'continue':
+            close();
+            this._continue(null);
+            break;
         case 'mute':
             this._muteOverride = !this._muted();
             this._action(this._muteOverride ? 'mute' : 'unmute');
@@ -412,7 +416,7 @@ export default class PhoneLinkExtension extends Extension {
         } else {
             this._cardTitle.text = phone.name || 'Phone';
             const parts = [];
-            parts.push(phone.route === 'internet' ? 'Internet' : 'Bluetooth');
+            parts.push({internet: 'Internet', wifi: 'Wi-Fi'}[phone.route] ?? 'Bluetooth');
             if (battery !== null)
                 parts.push(`${battery}%${report.charging ? ' · charging' : ''}`);
             const quality = phone.link?.quality?.label;
@@ -587,6 +591,12 @@ export default class PhoneLinkExtension extends Extension {
         });
         Main.wm.addKeybinding('collab-shortcut', this._settings, Meta.KeyBindingFlags.NONE,
             Shell.ActionMode.NORMAL, () => this._send({cmd: 'collab_enter'}));
+        Main.wm.addKeybinding('continue-shortcut', this._settings, Meta.KeyBindingFlags.NONE,
+            Shell.ActionMode.NORMAL, () => {
+                // what is selected, or else what is copied
+                St.Clipboard.get_default().get_text(St.ClipboardType.PRIMARY, (_c, text) =>
+                    this._continue(text?.trim() ? text.slice(0, 100000) : null));
+            });
     }
 
     _stopWatchers() {
@@ -597,6 +607,12 @@ export default class PhoneLinkExtension extends Extension {
             }
         }
         Main.wm.removeKeybinding('collab-shortcut');
+        Main.wm.removeKeybinding('continue-shortcut');
+    }
+
+    _continue(text) {
+        this._request(text ? {cmd: 'continue', text} : {cmd: 'continue'}).then(r => Main.notify('PhoneLink',
+            r?.ok ? `Continued on your phone: ${r.sent}` : r?.error || 'The phone is not connected'));
     }
 
     _readConf() {

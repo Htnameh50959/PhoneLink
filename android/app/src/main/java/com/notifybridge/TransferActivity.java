@@ -1,14 +1,17 @@
 package com.notifybridge;
 
 import android.app.Activity;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -93,12 +96,10 @@ public class TransferActivity extends Activity {
 
             if (rows.getChildCount() > 0) rows.addView(Ui.divider(TransferActivity.this, 74));
             rows.addView(row);
-            if (t.state == FastLink.Transfer.State.DONE && t.savedAs != null) {
-                row.setOnClickListener(v -> open(t));
-            }
         }
 
         void update(FastLink.Transfer t, boolean asking) {
+            if (!t.name.contentEquals(name.getText())) name.setText(t.name);
             int p = (int) (t.done * 1000 / Math.max(1, t.size));
             bar.setProgress(t.state == FastLink.Transfer.State.DONE ? 1000 : p);
             int tint;
@@ -126,8 +127,13 @@ public class TransferActivity extends Activity {
                     d = FastLink.size(t.size) + " · " + (t.outgoing ? "Sent" : "Saved") + " · " + mbit(t.size * 1000.0 / ms);
                     tint = R.color.good;
                     if (!t.outgoing && t.savedAs != null) {
-                        d += " · Tap to open";
-                        ((View) name.getParent().getParent()).setOnClickListener(v -> open(t));
+                        d += " · Tap to open, hold to rename";
+                        View row = (View) name.getParent().getParent();
+                        row.setOnClickListener(v -> open(t.savedAs, t.mime));
+                        row.setOnLongClickListener(v -> {
+                            rename(t.savedAs, t.name);
+                            return true;
+                        });
                     }
                     break;
                 case CANCELED:
@@ -529,17 +535,92 @@ public class TransferActivity extends Activity {
                     .append(time.format(new java.util.Date(b.at)));
             detail.setText(dt.toString());
             row.addView(detail);
+            if (!b.outgoing && b.done > 0) {
+                row.setBackgroundResource(R.drawable.row_bg);
+                row.setOnClickListener(v -> openBatch(b.id));
+            }
             historyBox.addView(row);
         }
     }
 
-    private void open(FastLink.Transfer t) {
-        if (t.savedAs == null) return;
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(t.savedAs, t.mime)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
-        } catch (android.content.ActivityNotFoundException ignored) {
+    /** Received files from the history: choose one, then open or rename it. */
+    private void openBatch(long id) {
+        List<String[]> files = TransferHistory.received(this, id);
+        if (files.isEmpty()) return;
+        if (files.size() == 1) {
+            openOrRename(files.get(0));
+            return;
         }
+        String[] names = new String[files.size()];
+        for (int i = 0; i < names.length; i++) names[i] = files.get(i)[0];
+        new android.app.AlertDialog.Builder(this).setTitle("Received files")
+                .setItems(names, (d, which) -> openOrRename(files.get(which)))
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void openOrRename(String[] file) {
+        Uri uri = Uri.parse(file[1]);
+        new android.app.AlertDialog.Builder(this).setTitle(file[0])
+                .setItems(new String[]{"Open", "Rename"}, (d, which) -> {
+                    if (which == 1) rename(uri, file[0]);
+                    else open(uri, getContentResolver().getType(uri));
+                })
+                .setNegativeButton("Close", null).show();
+    }
+
+    private void open(Uri uri, String mime) {
+        if (uri == null) return;
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        } catch (android.content.ActivityNotFoundException e) {
+            toast("No app can open this file");
+        } catch (RuntimeException e) {
+            toast("The file isn't there any more");
+        }
+    }
+
+    /** Rename a received file; it keeps its ending, and Android adds "(1)" when the name is taken. */
+    private void rename(Uri uri, String old) {
+        Ui.askName(this, "Rename file", null, old, wanted -> {
+            String name = Rules.fileName(old, wanted);
+            if (name == null) {
+                toast("That isn't a valid file name");
+                return;
+            }
+            if (name.equals(old)) return;
+            android.content.Context app = getApplicationContext();
+            new Thread(() -> {
+                String now = null;
+                try {
+                    ContentValues v = new ContentValues();
+                    v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                    if (app.getContentResolver().update(uri, v, null, null) > 0) {
+                        now = name;
+                        try (android.database.Cursor c = app.getContentResolver().query(uri,
+                                new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                            if (c != null && c.moveToFirst() && c.getString(0) != null) now = c.getString(0);
+                        }
+                    }
+                } catch (RuntimeException e) {   // moved, deleted, or no longer ours (PhoneLink was reinstalled)
+                    android.util.Log.w("PhoneLink", "Couldn't rename a received file", e);
+                }
+                if (now == null) {
+                    toast("Couldn't rename it. It may have been moved or deleted.");
+                    return;
+                }
+                TransferHistory.renamed(app, uri.toString(), now);
+                for (FastLink.Transfer t : FastLink.get(app).transfers()) if (uri.equals(t.savedAs)) t.name = now;
+                handler.post(() -> {
+                    historyShown = "";
+                    historyAt = 0;
+                });
+            }, "rename-file").start();
+        });
+    }
+
+    private void toast(String s) {
+        handler.post(() -> android.widget.Toast.makeText(getApplicationContext(), s, android.widget.Toast.LENGTH_LONG).show());
     }
 
     // ------------------------------------------------------------- helpers --

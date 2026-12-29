@@ -44,7 +44,7 @@ public sealed partial class Hub : IDisposable
     /// <summary>Every phone that is connected; Phone is the one the buttons act on.</summary>
     /// <summary>Each connected phone once, by the link in use.</summary>
     public IReadOnlyList<PhoneConnection> Phones => [.. _links.OrderBy(l => l != Phone).ThenBy(l => l.Internet).DistinctBy(l => l.Address).OrderBy(l => l.Address)];
-    public static string Route(PhoneConnection? p) => p?.Internet == true ? "Connected over the internet" : "Connected over Bluetooth";
+    public static string Route(PhoneConnection? p) => p?.Lan == true ? "Connected over Wi-Fi" : p?.Internet == true ? "Connected over the internet" : "Connected over Bluetooth";
     public JsonObject? StatusOf(PhoneConnection? p) => p == null ? null : _status.GetValueOrDefault(p);
     JsonObject? Now => StatusOf(Phone);
     public int? Battery => Now?["battery"] == null ? null : Now.Int("battery");
@@ -52,7 +52,7 @@ public sealed partial class Hub : IDisposable
     public string Signal => Now?.Str("signal") ?? "";
     public bool Hotspot => Now?.Bool("hotspot") == true;
     public Call? Call => _calls.Values.Select(c => c.Call).OrderByDescending(c => c.Ringing).FirstOrDefault();
-    public History History { get; } = new();
+    public History History { get; }
     /// <summary>Transfers since the app started, newest first.</summary>
     public List<Batch> Jobs { get; } = [];
     /// <summary>When the call list last came from the phone.</summary>
@@ -79,6 +79,7 @@ public sealed partial class Hub : IDisposable
     public Hub(Dispatcher ui)
     {
         _ui = ui; Settings = Settings.Load();
+        History = new History(AppHost.DataDir, b => System.Security.Cryptography.ProtectedData.Protect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser), b => System.Security.Cryptography.ProtectedData.Unprotect(b, null, System.Security.Cryptography.DataProtectionScope.CurrentUser), () => Settings.ForgetMinutes, AppHost.Log);
         Trust = new Trust(Path.Combine(AppHost.DataDir, "trusted.json"), () => _address ??= Bluetooth.Address());
         Files = new Transfer(Environment.MachineName, Settings.Fingerprint, Settings.Folder, Trust.IsPartner, AppHost.Log, Bluetooth.TestPort > 0 ? 54318 : 53318) { Ask = AskFiles, IgnoreLocal = Bluetooth.TestPort == 0 };
         Remote = new Remote(Settings, Send, (title, text) => Cards.Ask(title, text, "Allow", "Don't allow", 30));
@@ -87,12 +88,13 @@ public sealed partial class Hub : IDisposable
         Files.Routes[("POST", Transfer.Api + "/camera")] = r => ServeVideo(r, true);
         Files.Progress += OnProgress;
         Files.Received += (from, paths, folder) => On(() => Cards.Tell($"Received from {from}", paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{paths.Count} files in {Path.GetFileName(folder)}", ("Open", () => AppHost.Open(paths.Count == 1 ? paths[0] : folder)), ("Show in folder", () => AppHost.ShowInFolder(paths[0]))));
+        Files.Arrived += (path, from) => On(() => { if (_links.Find(l => l.Fingerprint == from) is { } l && Settings.OpenOnArrival.Contains(l.Address) && Arrival.MayOpen(path)) AppHost.Open(path); });
         _bt = new Bluetooth(Trust, p => { p.Ready += x => On(() => OnReady(x)); p.Message += (x, m) => On(() => OnMessage(x, m)); }, (p, why) => On(() => OnClosed(p, why)));
         _bt.ProblemChanged += () => On(() => Changed?.Invoke());
         _clip = new ClipboardWatch(OnCopied, OnCopied); _tunnel = new Tunnel(m => Send(m));
-        Relay = new Relay(AppHost.Log, () => Files.Port, () => Trust.InternetKeys) { Opened = (k, stream) => new Thread(() =>
+        Relay = new Relay(AppHost.Log, () => Files.Port, () => Trust.InternetKeys) { Opened = (k, stream, lan) => new Thread(() =>
         {
-            var p = new PhoneConnection(stream, k.Address, k.Name, Trust, AppHost.Log, true); p.Ready += x => On(() => OnReady(x)); p.Message += (x, m) => On(() => OnMessage(x, m));
+            var p = new PhoneConnection(stream, k.Address, k.Name, Trust, AppHost.Log, true, lan); p.Ready += x => On(() => OnReady(x)); p.Message += (x, m) => On(() => OnMessage(x, m));
             string why; try { why = p.Run(); } catch (Exception e) { why = e.Message; AppHost.Log($"internet link: {e}"); } p.Dispose(); On(() => OnClosed(p, why));
         }) { IsBackground = true, Name = "internet link" }.Start() };
         Relay.Changed += () => On(() => { KeepAwake(); Changed?.Invoke(); }); Relay.Left += () => On(() => { if (!Nearby) LockSoon(60); });
@@ -101,27 +103,28 @@ public sealed partial class Hub : IDisposable
             var now = string.Join(",", Transfer.LocalIps()); if (now == _ips) { DirectIdle(); LearnHotspot(); return; }
             _ips = now; Files.JoinAll(); if (Phone is { } p) SayHello(p);      // joined another network: tell the phone the new address
         };
+        _door = new LanDoor(AppHost.Log, kid => { foreach (var k in Trust.InternetKeys) if (RelayCrypto.KeyId(k.Key, RelayCrypto.Purpose.Lan) == kid) return (k.Key, RelayCrypto.Purpose.Lan, k); return null; }, (w, who, opening, _) => Relay.Near(w, (RelayKey)who, opening));
         SystemEvents.SessionSwitch += OnSession;
         LoadNotes(); Sync = new(this); Collab = new(this); Changed += Collab.Follow;
     }
-    string? _address; readonly Tunnel _tunnel; public Relay Relay { get; } public Sync Sync { get; } public Collab Collab { get; }
+    readonly LanDoor _door; string? _address; readonly Tunnel _tunnel; public Relay Relay { get; } public Sync Sync { get; } public Collab Collab { get; }
     /// <summary>Something the pages show has changed.</summary>
     public void Touch() => Changed?.Invoke();
 
     void On(Action a) => _ui.BeginInvoke(() => { try { a(); } catch (Exception e) { AppHost.Log($"{e}"); } });
-    public void Start() { _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => Ping(); _ping.Start(); _bt.Start(); ApplyInternet(); }
+    public void Start() { _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => Ping(); _ping.Start(); if (Settings.WifiLink) try { _door.Start(System.Net.IPAddress.Any, 53321, 53322, 53323, 0); Files.Link = _door.Port; } catch (IOException e) { AppHost.Log($"Wi-Fi link: {e.Message}"); } _bt.Start(); ApplyInternet(); }
 
     // ------------------------------------------------------------ internet --
     /// <summary>A phone is here itself, not over the internet.</summary>
     bool Nearby => _links.Any(l => !l.Internet);
     /// <summary>Turns the internet link on or off as the settings say, and tells the phones.</summary>
     public void ApplyInternet() { if (Settings.Internet) Relay.Start(Settings.RelayUrl, Settings.RelayToken); else Relay.Stop(); foreach (var l in _links) Invite(l); KeepAwake(); Changed?.Invoke(); }
-    /// <summary>Gives the phone its key and the relay's address: only over Bluetooth, once it has proved who it is.</summary>
+    /// <summary>Gives the phone its key, the relay's address and the port on Wi-Fi: only over Bluetooth, once it has proved who it is.</summary>
     void Invite(PhoneConnection p)
     {
         if (p.Internet || !p.Verified || !p.Can.Contains("remote_access")) return;
-        var key = Settings.Internet && Relay.On ? Trust.InternetKeyFor(p.Address) : ""; if (key.Length == 0) { p.Send(new() { ["type"] = "remote_access", ["enabled"] = false }); return; }
-        p.Send(new() { ["type"] = "remote_access", ["enabled"] = true, ["key"] = key, ["relay"] = Settings.RelayUrl.TrimEnd('/') }); Relay.UpdateRooms();
+        bool far = Settings.Internet && Relay.On; var key = far || _door.Port > 0 ? Trust.InternetKeyFor(p.Address) : ""; if (key.Length == 0) { p.Send(new() { ["type"] = "remote_access", ["enabled"] = false }); return; }
+        var m = new JsonObject { ["type"] = "remote_access", ["enabled"] = far, ["key"] = key, ["lan"] = _door.Port }; if (far) m["relay"] = Settings.RelayUrl.TrimEnd('/'); p.Send(m); Relay.UpdateRooms();
     }
     /// <summary>No sleep while a phone may need this computer, as far as the settings allow. Called on the window's thread, which the request belongs to.</summary>
     public void KeepAwake()
@@ -140,13 +143,13 @@ public sealed partial class Hub : IDisposable
     public bool Tell(JsonObject m, string done = "", string? to = null) { bool ok = (to == null ? Phone : LinkTo(to))?.Send(m) == true; if (ok) Said?.Invoke(done); else Report("The phone isn't connected. Open PhoneLink on the phone."); return ok; }
 
     // ------------------------------------------------------------ the link --
-    void SayHello(PhoneConnection p) => p.Send(new() { ["type"] = "pc_hello", ["protocol"] = 2, ["auth"] = "hmac-sha256", ["fingerprint"] = Settings.Fingerprint, ["port"] = Files.Port, ["alias"] = Environment.MachineName, ["ips"] = new JsonArray([.. Transfer.LocalIps().Select(i => (JsonNode)i)]) });
+    void SayHello(PhoneConnection p) => p.Send(new() { ["type"] = "pc_hello", ["protocol"] = 2, ["auth"] = "hmac-sha256", ["fingerprint"] = Settings.Fingerprint, ["port"] = Files.Port, ["alias"] = Environment.MachineName, ["os"] = "windows", ["os_name"] = "Windows", ["capabilities"] = new JsonArray("clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal", "open_url", "clip_history", "open_transfer"), ["ips"] = new JsonArray([.. Transfer.LocalIps().Select(i => (JsonNode)i)]) });
 
     void OnReady(PhoneConnection p)
     {
         foreach (var old in _links.Where(l => l != p && l.Address == p.Address && l.Internet == p.Internet).ToList()) old.Dispose();      // it came back before the old link was noticed to be gone
         p.Nick = Settings.Names.GetValueOrDefault(p.Address) ?? "";
-        if (!_links.Contains(p)) { LinkLog.Add(p.Address, "connected", p.Internet ? "Over the internet" : "Over Bluetooth"); _links.Add(p); _quality[p] = new(() => Environment.TickCount64 / 1000.0); if (p.Can.Contains("ping")) p.Send(new() { ["type"] = "ping", ["seq"] = _quality[p].Sent() }); if (!p.Internet) _epoch++; AppHost.Log($"connected: {p.Name}{(p.Internet ? " (internet)" : "")}"); }
+        if (!_links.Contains(p)) { LinkLog.Add(p.Address, "connected", p.Lan ? "Over Wi-Fi" : p.Internet ? "Over the internet" : "Over Bluetooth"); _links.Add(p); _quality[p] = new(() => Environment.TickCount64 / 1000.0); if (p.Can.Contains("ping")) p.Send(new() { ["type"] = "ping", ["seq"] = _quality[p].Sent() }); if (!p.Internet) _epoch++; AppHost.Log($"connected: {p.Name}{(p.Lan ? " (Wi-Fi)" : p.Internet ? " (internet)" : "")}"); }
         Phone = p; _api = null; _where = null; SayHello(p); Invite(p); KeepAwake(); Changed?.Invoke();
         if (p.Can.Contains("calls")) p.Send(new() { ["type"] = "call_log_request", ["limit"] = 50 });
         _ = Task.Run(async () => p.Send(await Remote.Status()));
@@ -193,7 +196,9 @@ public sealed partial class Hub : IDisposable
             case "remote": _ = Task.Run(() => Remote.Command(m, p.Address)); break;
             case "terminal": Remote.Terminal(m); break;
             case "pc_files": _ = Task.Run(() => PcFiles(p, m)); break;
-            case "clipboard": FromPhone(m.Str("text")); break;
+            case "clipboard": FromPhone(m.Str("text"), m.Bool("sensitive")); break;
+            case "open_url": p.Send(OpenFromPhone(m)); break;
+            case "clip_history": p.Send(History.Answer(m, Settings.HistoryOnPhone)); break;
             case "clipboard_image": ImageFromPhone(m); break;
             case "transfer_pause": Files.Paused = m.Bool("paused"); break;
             case "p2p_request": GoDirect(p, m.Str("reason") == "files"); break; case "p2p_hosted" or "p2p_host_failed": _hosted?.TrySetResult(m); break; case "p2p_failed": AppHost.Log($"Wi-Fi Direct: {m.Str("error")}"); break;
@@ -246,12 +251,12 @@ public sealed partial class Hub : IDisposable
         string Hide(string x) => otp.Length > 0 ? x.Replace(otp, "[code]") : x;
         var past = new PastNote(DateTime.Now, app, Hide(title), Hide(text), m.Str("package"), key, m.Bool("canReply"), m.Bool("canOpen"), key.Length > 0 && m.Bool("canDismiss", true)); Notes.Insert(0, past); if (Notes.Count > 300) Notes.RemoveAt(300);
         AppHost.Try("history", () => File.AppendAllText(NotesFile, JsonSerializer.Serialize(past) + "\n")); NotesChanged?.Invoke();
-        if (otp.Length > 0) CopyCode(otp);
+        bool copied = Settings.CopyCodes && otp.Length is >= 4 and <= 12 && otp.All(c => char.IsAsciiLetterOrDigit(c) || c == '-') && CopyCode(otp);
         if (Settings.Privacy == "hide_text") text = "New notification"; else if (Settings.Privacy == "app_only") (title, text) = (app, "New notification");
         if (_cards.Remove(key, out var old)) old();
         byte[]? icon = null; try { icon = Convert.FromBase64String(m.Str("icon")); } catch (FormatException) { }
         var url = m.Str("url"); if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) url = "";
-        _ = ShowNote(new(key, app, title, Island.Cut(text, 1000), icon, otp.Length > 0 ? "Code copied for one minute" : "", url, m.Bool("canReply"), m.Bool("canOpen"), key.Length > 0 && m.Bool("canDismiss", true)));
+        _ = ShowNote(new(key, app, title, Island.Cut(text, 1000), icon, copied ? "Code copied for one minute" : "", url, m.Bool("canReply"), m.Bool("canOpen"), key.Length > 0 && m.Bool("canDismiss", true)));
     }
 
     /// <summary>On the island if there is one, else as a normal Windows notification. Our own card is for when Windows shows none at all.</summary>
@@ -286,11 +291,11 @@ public sealed partial class Hub : IDisposable
     public void NoteAct(string key, string what, string reply = "") { var j = new JsonObject { ["type"] = "notification_action", ["key"] = key, ["action"] = what }; if (reply.Length > 0) j["text"] = reply; Tell(j, reply.Length > 0 ? "Reply sent" : ""); }
 
     int _code;
-    void CopyCode(string code)
+    bool CopyCode(string code)
     {
-        if (!_clip.Set(code, true)) return;
+        if (!_clip.Set(code, true)) return false;
         int mine = ++_code;
-        Task.Delay(60000).ContinueWith(_ => On(() => { if (mine == _code) _clip.ClearIf(code); }));
+        Task.Delay(60000).ContinueWith(_ => On(() => { if (mine == _code) _clip.ClearIf(code); })); return true;
     }
 
     // ------------------------------------------------------------ calls --
@@ -326,15 +331,21 @@ public sealed partial class Hub : IDisposable
     public void AskCalls() => Tell(new() { ["type"] = "call_log_request", ["limit"] = 100 });
 
     // ------------------------------------------------------------ clipboard --
-    void FromPhone(string text)
+    /// <summary>"Continue on computer": a web link, in this computer's browser.</summary>
+    JsonObject OpenFromPhone(JsonObject m)
+    {
+        var why = !Settings.OpensLinks ? "Opening links from the phone is turned off on the computer" : WebLink.Check(m.Str("url")) is not { } url ? "That isn't a web link" : AppHost.Try("opening a link", () => AppHost.Open(url)) ? "" : "The computer couldn't open it";
+        var r = new JsonObject { ["type"] = "open_url_result", ["ok"] = why.Length == 0 }; if (why.Length > 0) r["error"] = why; return r;
+    }
+    void FromPhone(string text, bool sensitive)
     {
         if (!Settings.ClipboardFromPhone || text.Length == 0) return;
-        Island.Tell(new() { ["copied"] = Island.Cut(text, 20000) }, true); History.Copied(text, "Phone");
+        Island.Tell(new() { ["copied"] = Island.Cut(text, 20000) }, true); History.Copied(text, "Phone", sensitive);
         if (_clip.Set(Island.Cut(text, MaxClipboard), false)) Said?.Invoke("Copied on the phone, ready to paste here");
     }
     void ImageFromPhone(JsonObject m)
     {
-        if (!Settings.ClipboardFromPhone || m.Str("data").Length > MaxImage * 4 / 3 + 8) return;
+        if (!Settings.TakesPictures || m.Str("data").Length > MaxImage * 4 / 3 + 8) return;
         try { var b = new BitmapImage(); b.BeginInit(); b.CacheOption = BitmapCacheOption.OnLoad; b.StreamSource = new MemoryStream(Convert.FromBase64String(m.Str("data"))); b.EndInit(); b.Freeze(); if (_clip.Set(b)) Said?.Invoke("Picture copied on the phone, ready to paste here"); }
         catch (Exception e) when (e is FormatException or NotSupportedException or IOException or COMException) { AppHost.Log($"picture from the phone: {e.Message}"); }
     }
@@ -344,7 +355,7 @@ public sealed partial class Hub : IDisposable
         if (Settings.ClipboardFilter && Secrets.Reason(text) is { } why) { AppHost.Log($"clipboard: not sent, it looked like {why}"); return; }
         Send(new() { ["type"] = "clipboard", ["text"] = text }); History.Copied(text, "PC");
     }
-    void OnCopied(BitmapSource pic) { if (Settings.CopyToPhone && Phone != null && Picture(pic) is { } m) Send(m); }
+    void OnCopied(BitmapSource pic) { if (Settings.SendsPictures && Phone != null && Picture(pic) is { } m) Send(m); }
     /// <summary>A picture as the phone takes it, or null when it is too big.</summary>
     static JsonObject? Picture(BitmapSource pic)
     {
@@ -370,6 +381,26 @@ public sealed partial class Hub : IDisposable
             Said?.Invoke("That picture is too big for the clipboard. Save it and send it as a file.");
         }
         catch (Exception e) when (e is ExternalException or OutOfMemoryException) { Said?.Invoke("Another app is using the clipboard. Try again."); }
+    }
+
+    /// <summary>"Continue on phone": the copied link opens there, text and pictures go on its clipboard, files are sent.</summary>
+    public void ContinueCopied()
+    {
+        try
+        {
+            if (Phone == null) { Report("Connect a phone first"); return; }
+            if (Clipboard.ContainsFileDropList()) { SendFiles([.. Clipboard.GetFileDropList().OfType<string>()], null, true); return; }
+            if (Clipboard.ContainsText()) { ContinueText(Clipboard.GetText()); return; }
+            if (Clipboard.GetImage() is not { } pic) { Report("Nothing to continue: copy a link, text, a picture or files first"); return; }
+            if (Picture(pic) is { } m) { if (Tell(m)) Report("Picture copied to the phone"); } else Report("That picture is too big for the clipboard. Save it and send it as a file.");
+        }
+        catch (Exception e) when (e is ExternalException or OutOfMemoryException) { Report("Another app is using the clipboard. Try again."); }
+    }
+    void ContinueText(string text)
+    {
+        if (text.Trim().Length == 0) { Report("Nothing to continue: copy a link, text, a picture or files first"); return; }
+        var url = WebLink.Only(text); if (!Tell(url != null ? new() { ["type"] = "open_url", ["url"] = url } : new() { ["type"] = "clipboard", ["text"] = Island.Cut(text, MaxClipboard) })) return;
+        History.HandedOff(url != null ? "url" : "text", url ?? text); Report(url != null ? "Opened on the phone" : "Copied to the phone");
     }
 
     // ------------------------------------------------------------ files --
@@ -401,14 +432,14 @@ public sealed partial class Hub : IDisposable
     async Task<Peer?> Where(PhoneConnection? of = null)
     {
         if ((of ?? Phone) is not { Fingerprint.Length: > 0 } p) { Said?.Invoke("The phone isn't connected. Open PhoneLink on the phone."); return null; }
-        if (p.Internet) { if (Relay.PhonePort(p.Fingerprint) is { } port) return new Peer("127.0.0.1", port, p.Fingerprint, p.Name); Said?.Invoke("The phone's internet link closed. Try again."); return null; }
+        if (p.Far) { if (Relay.PhonePort(p.Fingerprint) is { } port) return new Peer("127.0.0.1", port, p.Fingerprint, p.Name); Said?.Invoke("The phone's internet link closed. Try again."); return null; }
         var to = await Files.Find(p.Fingerprint, p.Name, p.Ips, p.Port);
-        if (to == null && p.Can.Contains("p2p_host")) { Said?.Invoke("No shared network: joining the phone's own Wi-Fi…"); to = await Direct(p, true); }
+        if (to == null && !p.Internet && p.Can.Contains("p2p_host")) { Said?.Invoke("No shared network: joining the phone's own Wi-Fi…"); to = await Direct(p, true); }
         if (to == null) Said?.Invoke("Can't reach the phone over the network. Connect both to the same Wi-Fi (the phone's hotspot works too)."); else _directUsed = DateTime.UtcNow;
         return to;
     }
 
-    public async void SendFiles(IReadOnlyList<string> paths, string? phone = null)
+    public async void SendFiles(IReadOnlyList<string> paths, string? phone = null, bool open = false)
     {
         var files = paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p) : File.Exists(p) ? [p] : []).ToList();
         if (files.Count == 0) { Said?.Invoke("No files to send"); return; }
@@ -418,7 +449,7 @@ public sealed partial class Hub : IDisposable
         if (to == null) { if (said != null) Unseen(said); return; }
         var b = new Batch { Sending = true, Peer = to.Name, Files = files.Count, Total = files.Sum(f => new FileInfo(f).Length) };
         Said?.Invoke("Accept the files on the phone if it asks."); Files.Paused = false; OnProgress(b);
-        await Task.Run(() => Files.Send(to, files, b));
+        await Task.Run(() => Files.Send(to, files, b, open));
         Report(b.Failed ? $"Not sent: {b.Error}" : files.Count == 1 ? "Sent" : $"{files.Count} files sent");
     }
     public void ClearJobs() { Jobs.RemoveAll(j => j.Finished); if (Batch?.Finished == true) Batch = null; Changed?.Invoke(); }
@@ -447,7 +478,7 @@ public sealed partial class Hub : IDisposable
                 else { to = await Where(); if (to == null) { _where = null; return null; } _noWay = default; }
                 _where = w = (to, DateTime.UtcNow.AddSeconds(30));
             }
-            return (p.Internet ? w.Peer : w.Peer with { Port = _api!.Value.Port }, key);
+            return (p.Far ? w.Peer : w.Peer with { Port = _api!.Value.Port }, key);
         }
         finally { _one.Release(); }
     }
@@ -478,7 +509,7 @@ public sealed partial class Hub : IDisposable
     public async Task<long> SavePhoto(PhoneConnection p, string kind, string id, string path, CancellationToken stop)
     {
         if (Phone != p) throw new IOException("The phone disconnected.");
-        if (await Api(!p.Internet) is not ({ } peer, var key)) throw new IOException("Connect the phone and this computer to the same Wi-Fi to back up photos.");
+        if (await Api(!p.Far) is not ({ } peer, var key)) throw new IOException("Connect the phone and this computer to the same Wi-Fi to back up photos.");
         return await Files.Save(peer, key, "media/file", $"&kind={kind}&id={id}", path, stop);
     }
     public void AskPermission(string name) => Tell(new() { ["type"] = "request_permission", ["name"] = name }, "Tap the notification on the phone to allow it");
@@ -529,8 +560,7 @@ public sealed partial class Hub : IDisposable
     public void SetHotspot(bool on) { if (Tell(new() { ["type"] = "hotspot", ["on"] = on }, on ? "Turning on the phone's hotspot…" : "Turning off the phone's hotspot…") && on && Phone is { } p) JoinHotspot(p); }
     public bool OpenOnPhone(string url, string? to = null)
     {
-        if (!url.Contains("://")) url = "https://" + url;
-        if (Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") return Tell(new() { ["type"] = "open_url", ["url"] = u!.AbsoluteUri }, "Opened on the phone", to);
+        if (WebLink.Check(url) is { } u) return Tell(new() { ["type"] = "open_url", ["url"] = u }, "Opened on the phone", to);
         Said?.Invoke("That isn't a web address"); return false;
     }
     JsonObject PictureQuality() { var q = Settings.Mirror; var j = new JsonObject { ["preset"] = q.Preset, ["adaptive"] = q.Adaptive }; if (q.Preset == "custom") { j["max_short"] = q.Short; j["fps"] = q.Fps; j["bitrate"] = q.Mbit * 1_000_000; } return j; }
@@ -542,7 +572,7 @@ public sealed partial class Hub : IDisposable
         foreach (var a in _mirrors.Keys) { var j = PictureQuality(); j["type"] = "mirror_config"; LinkTo(a)?.Send(j); } Said?.Invoke("Applied to the live session; saved for new ones");
     }
 
-    public void Dispose() { Collab.Stop(); if (_group != null) Wifi.LeaveGroup(_group.Value.Back); SystemEvents.SessionSwitch -= OnSession; Remote.EndTerminal(); foreach (var l in _links.ToList()) l.Dispose(); _bt.Dispose(); Relay.Dispose(); Files.Dispose(); }
+    public void Dispose() { Collab.Stop(); if (_group != null) Wifi.LeaveGroup(_group.Value.Back); SystemEvents.SessionSwitch -= OnSession; Remote.EndTerminal(); foreach (var l in _links.ToList()) l.Dispose(); _bt.Dispose(); _door.Dispose(); Relay.Dispose(); Files.Dispose(); }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct SHFILEOPSTRUCT { public nint hwnd; public uint wFunc; [MarshalAs(UnmanagedType.LPWStr)] public string pFrom; [MarshalAs(UnmanagedType.LPWStr)] public string? pTo; public ushort fFlags; [MarshalAs(UnmanagedType.Bool)] public bool fAnyOperationsAborted; public nint hNameMappings; [MarshalAs(UnmanagedType.LPWStr)] public string? lpszProgressTitle; }
     [DllImport("shell32", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT op);

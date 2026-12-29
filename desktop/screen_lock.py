@@ -2,8 +2,9 @@
 The computer's lock screen and sleep, for the phone.
 
   is_locked()        whether the screen is locked now (on_change: when that changes)
-  lock() / unlock()  this user's own graphical session, through logind. logind
-                     lets a session's owner lock and unlock it without a password
+  in_use()           whether this session is in front and unlocked
+  lock()             this user's own graphical session, through logind. logind
+                     lets a session's owner lock it without a password
                      prompt, and GNOME Shell drops its lock screen on Unlock.
   StayAwake          while a phone is connected, keep GNOME from suspending the
                      computer when it's idle (screen still blanks and locks), so
@@ -14,6 +15,8 @@ import os
 import threading
 
 from gi.repository import Gio, GLib
+
+import desktop_session
 
 LOGIN1 = "org.freedesktop.login1"
 PROPS = "org.freedesktop.DBus.Properties"
@@ -49,7 +52,7 @@ def _session_path():
                                GLib.VariantType("(v)"), 0, 3000, None).unpack()
     _session_id, path = display
     if not path or path == "/":
-        raise RuntimeError("No graphical session to lock or unlock")
+        raise RuntimeError("No graphical session to lock")
     return path
 
 
@@ -62,11 +65,13 @@ def lock():
         _session_bus().call_sync("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver",
                                  "Lock", None, None, 0, 3000, None)
     except GLib.Error:
+        if desktop_session.is_cutefish():
+            try:
+                desktop_session.perform(_session_bus(), "lock-screen")
+                return
+            except GLib.Error:
+                pass
         _session_call("Lock")
-
-
-def unlock():
-    _session_call("Unlock")
 
 
 def is_locked():
@@ -85,6 +90,20 @@ def is_locked():
         return bool(hint)
     except (GLib.Error, RuntimeError):
         return None
+
+
+def in_use():
+    """Is somebody at this session: in front (not switched to another user) and not locked?
+    What the desktop doesn't tell counts as yes."""
+    try:
+        (active,) = _system().call_sync(LOGIN1, _session_path(), PROPS, "Get",
+                                        GLib.Variant("(ss)", (f"{LOGIN1}.Session", "Active")),
+                                        GLib.VariantType("(v)"), 0, 1500, None).unpack()
+        if not active:
+            return False
+    except (GLib.Error, RuntimeError):
+        pass
+    return not is_locked()
 
 
 def on_change(callback):

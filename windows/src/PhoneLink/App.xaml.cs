@@ -19,7 +19,7 @@ public partial class App : Application
         if (Array.IndexOf(e.Args, "--send") is >= 0 and var s) AppHost.Try("send to the phone", () => { var f = Path.Combine(AppHost.DataDir, $"send-{Guid.NewGuid():N}"); File.WriteAllLines(f + ".tmp", e.Args[(s + 1)..].Select(Path.GetFullPath)); File.Move(f + ".tmp", f + ".list"); if (!first) using (var wake = EventWaitHandle.OpenExisting(@"Local\PhoneLink-show")) wake.Set(); });
         if (!first) { Shutdown(); return; }
         _hub = new Hub(Dispatcher); Ui.Install(_hub.Settings.Scheme);
-        _tray = AppHost.AddTray("PhoneLink", Open, ("Open PhoneLink", Open), ("Send files…", () => { Open(); _window!.PickFiles(); }), ("Ring my phone", () => _hub.Ring()), ("-", () => { }), ("Quit", Quit));
+        _tray = AppHost.AddTray("PhoneLink", Open, ("Open PhoneLink", Open), ("Send files…", () => { Open(); _window!.PickFiles(); }), ("Continue what I copied on the phone", () => _hub.ContinueCopied()), ("Ring my phone", () => _hub.Ring()), ("-", () => { }), ("Quit", Quit));
         _hub.Changed += () => _tray.Tip = _hub.Phone is { } p ? $"PhoneLink: {p.Name}" : "PhoneLink: no phone connected";
         _hub.Start();
         if (!e.Args.Contains("--tray")) Open(); _hub.Changed += SendWaiting;

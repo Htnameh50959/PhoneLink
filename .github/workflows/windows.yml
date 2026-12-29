@@ -4,7 +4,7 @@ on:
   push:
     branches: ["**"]
     tags: ["windows-v*"]        # also puts the tested installer on that release, which must exist (a draft will do)
-    paths: ["windows/**", ".github/workflows/windows.yml"]
+    paths: ["windows/**", "Install-PhoneLink.cmd", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
@@ -49,3 +49,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" windows/dist/PhoneLink-Setup.exe --clobber
+      - name: The one-file installer finds, downloads and checks the newest release
+        if: success() || failure()
+        shell: cmd
+        run: Install-PhoneLink.cmd check

@@ -3,7 +3,7 @@
 #
 #   ./setup.sh            asks before each step
 #   ./setup.sh --yes      every step, no questions (sudo still asks for your password)
-#   ./setup.sh STEP...    only those steps: deps app phone clipboard wifi webcam login remote
+#   ./setup.sh STEP...    only those steps: deps app phone clipboard wifi webcam remote
 #
 # Steps
 #   deps       the packages PhoneLink needs, only the missing ones (sudo; apt: Ubuntu, Mint, Debian)
@@ -13,7 +13,6 @@
 #              Accessibility only while controlling (payment apps stay happy)
 #   wifi       Wi-Fi Direct helper for fast file transfers (sudo)
 #   webcam     phone as webcam: virtual camera device (sudo)
-#   login      unlock at the login screen from the phone (sudo; asks before touching login)
 #   remote     reach this computer over the internet (free Cloudflare account, no sudo or domain;
 #              log in first: npx wrangler login)
 #
@@ -28,13 +27,13 @@ STEPS=()
 for arg in "$@"; do
     case "$arg" in
         -y|--yes) YES=1 ;;
-        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
-        deps|app|phone|clipboard|wifi|webcam|login|remote) STEPS+=("$arg") ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        deps|app|phone|clipboard|wifi|webcam|remote) STEPS+=("$arg") ;;
         *) echo "Unknown step: $arg (see ./setup.sh --help)" >&2; exit 2 ;;
     esac
 done
 if [ ${#STEPS[@]} -eq 0 ]; then
-    STEPS=(deps app phone clipboard wifi webcam login remote)
+    STEPS=(deps app phone clipboard wifi webcam remote)
     PICKED=0
 else
     PICKED=1
@@ -54,7 +53,7 @@ ask() {
 # each package in the second is for one feature.
 NEEDED=(python3 python3-gi python3-gi-cairo python3-dbus python3-qrcode python3-cryptography python3-websockets
         bluez libnotify-bin gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-ayatanaappindicator3-0.1
-        libglib2.0-bin xdg-utils)
+        gir1.2-secret-1 libglib2.0-bin xdg-utils)
 EXTRAS=(gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-tools gstreamer1.0-libav
         gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly
         gstreamer1.0-pipewire           # phone screen, camera, remote control
@@ -155,6 +154,8 @@ step_clipboard() {
     adb shell pm grant "$PKG" android.permission.READ_LOGS || failed=1
     adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow || failed=1
     adb shell pm grant "$PKG" android.permission.WRITE_SECURE_SETTINGS || failed=1
+    # One-time codes: Android 15+ hides them from apps. Older ones don't know this and need nothing.
+    adb shell "cmd appops set $PKG RECEIVE_SENSITIVE_NOTIFICATIONS allow" >/dev/null 2>&1 || true
     if [ "$failed" -eq 0 ]; then
         adb shell am force-stop "$PKG"
         adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1
@@ -179,30 +180,8 @@ step_webcam() {
     else warn "install-webcam.sh failed"; note "webcam: FAILED"; fi
 }
 
-step_login() {
-    bold "7. Unlock at the login screen from the phone"
-    echo "  Approve on the phone with your fingerprint or PIN, then click your name on the login screen."
-    echo "  If the login screen ever misbehaves: Ctrl+Alt+F3, log in, sudo bash desktop/login/uninstall.sh"
-    ask "Install the login-unlock service? (sudo; the login screen doesn't change yet)" || { note "login: skipped"; return; }
-    sudo bash "$DIR/desktop/login/install.sh" || { warn "login/install.sh failed"; note "login: FAILED"; return; }
-    ok "Service installed"
-    if ask "Register this phone now? (opens a 2-minute window)"; then
-        sudo /usr/local/sbin/phonelink-login enroll
-        echo "  On the phone: PhoneLink › Unlock laptop › Set up, and confirm with your fingerprint or PIN."
-        [ "$YES" -eq 1 ] || read -r -p "  Press Enter once the phone says Done… " _
-    fi
-    # Turning it on at the login screen changes GDM's password check: always ask, even with --yes.
-    local reply
-    read -r -p "  Turn it on at the login screen now? [y/N] " reply
-    if [[ "$reply" =~ ^[Yy] ]]; then
-        sudo bash "$DIR/desktop/login/install.sh" --pam && ok "On at the login screen" && note "login: on" && return
-        warn "Couldn't turn it on"; note "login: service only (turning it on failed)"; return
-    fi
-    note "login: service installed, not on at the login screen yet (./setup.sh login)"
-}
-
 step_remote() {
-    bold "8. Reach this computer over the internet"
+    bold "7. Reach this computer over the internet"
     echo "  Stay connected when the phone is out of Bluetooth range."
     ask "Set up internet access through Cloudflare?" || { note "remote: skipped"; return; }
     /usr/bin/python3 -c 'import websockets, cryptography' 2>/dev/null || {
@@ -231,7 +210,7 @@ PY
     note "remote: on"
 }
 
-[ "$PICKED" -eq 0 ] && echo "PhoneLink setup: eight steps; each asks first. Run any step again later: ./setup.sh STEP"
+[ "$PICKED" -eq 0 ] && echo "PhoneLink setup: seven steps; each asks first. Run any step again later: ./setup.sh STEP"
 for s in "${STEPS[@]}"; do "step_$s"; done
 
 bold "Summary"

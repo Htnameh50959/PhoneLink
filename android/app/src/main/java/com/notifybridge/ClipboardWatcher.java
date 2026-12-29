@@ -9,6 +9,9 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.ImageDecoder;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -17,11 +20,15 @@ import android.provider.Settings;
 import android.util.Log;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.util.Locale;
 
 /**
- * Sends text copied on the phone to the computer by itself.
+ * Sends text and pictures copied on the phone to the computer by itself.
  *
  * Android 10+ lets an app read the clipboard only while one of its windows has
  * focus. While PhoneLink is open, the clip-changed listener is enough. In the
@@ -44,6 +51,7 @@ final class ClipboardWatcher {
     private static final String TAG = "PhoneLinkClip";
     private static final String CHANNEL = "clipboard";
     private static final int NOTE_ID = 7301;
+    private static final int PICTURE_READ = 30 << 20, PICTURE_SEND = 1_000_000;
     private static ClipboardWatcher instance;
 
     static synchronized ClipboardWatcher get(Context c) {
@@ -85,7 +93,7 @@ final class ClipboardWatcher {
     }
 
     private void startOnMain(boolean foreground) {
-        if (!Prefs.clipboardText(ctx)) {
+        if (!Prefs.clipboardOut(ctx)) {
             stop();
             return;
         }
@@ -123,7 +131,7 @@ final class ClipboardWatcher {
         if (cm == null) return;
         try {
             ClipData clip = cm.getPrimaryClip();
-            if (!isSensitive(clip)) send(textOf(clip, ctx));
+            if (!isSensitive(clip)) sendClip(clip, ctx, false);
         } catch (SecurityException e) {
             // not in focus after all: the log watcher (if allowed) picks it up
         }
@@ -165,7 +173,7 @@ final class ClipboardWatcher {
         if (now - lastDeniedAt < 800) return; // one copy can log a few lines
         lastDeniedAt = now;
         if (recentlySetByUs()) return;
-        if (!Prefs.clipboardText(ctx) || Prefs.deviceAddress(ctx) == null) return;
+        if (!Prefs.clipboardOut(ctx) || Prefs.deviceAddress(ctx) == null) return;
         if (BluetoothSender.get(ctx).state() != BluetoothSender.State.CONNECTED) return;
         main.post(() -> {
             Intent read = new Intent(ctx, ClipboardActivity.class)
@@ -189,7 +197,7 @@ final class ClipboardWatcher {
         if (nm == null) return;
         if (nm.getNotificationChannel(CHANNEL) == null) {
             NotificationChannel ch = new NotificationChannel(CHANNEL, "Clipboard", NotificationManager.IMPORTANCE_LOW);
-            ch.setDescription("Send text copied on the phone to the computer");
+            ch.setDescription("Send what is copied on the phone to the computer");
             nm.createNotificationChannel(ch);
         }
         read.putExtra(ClipboardActivity.EXTRA_MANUAL, true);
@@ -197,7 +205,7 @@ final class ClipboardWatcher {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification n = new Notification.Builder(ctx, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_upload)
-                .setContentTitle("Copied text")
+                .setContentTitle("Copied on the phone")
                 .setContentText("Tap to send it to " + Prefs.deviceName(ctx))
                 .setContentIntent(pi)
                 .setAutoCancel(true)
@@ -215,34 +223,126 @@ final class ClipboardWatcher {
     String readAndSend(Context focused, boolean manual) {
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm != null) nm.cancel(NOTE_ID);
-        if (!Prefs.clipboardText(ctx)) return "Turn on Sync text clipboard first";
         if (Prefs.deviceAddress(ctx) == null) return "Choose your computer in PhoneLink first";
         ClipboardManager cm = focused.getSystemService(ClipboardManager.class);
         if (cm == null || !cm.hasPrimaryClip()) return "Nothing to send from the clipboard";
-        String text;
+        if (recentlySetByUs()) return manual ? "That just came from the computer" : null;
         try {
             ClipData clip = cm.getPrimaryClip();
             // Passwords and codes from password managers: only when asked for.
             if (!manual && isSensitive(clip)) return null;
-            text = textOf(clip, focused);
+            if (manual) lastSent = ""; // asked for: send even if it's the same as before
+            return sendClip(clip, focused, manual);
         } catch (SecurityException e) {
-            return "Android blocked clipboard access. Copy the text again, then retry.";
+            return "Android blocked clipboard access. Copy it again, then retry.";
         }
-        if (text == null || text.trim().isEmpty()) return "Clipboard has no text to send";
-        if (recentlySetByUs()) return null;
-        if (manual) lastSent = ""; // asked for: send even if it's the same text as before
-        send(text);
-        return "Clipboard sent to " + Prefs.deviceName(ctx);
     }
 
-    private void send(String text) {
-        if (text == null || text.trim().isEmpty()) return;
+    /** Send a copied picture or text; says what happened. */
+    private String sendClip(ClipData clip, Context c, boolean manual) {
+        String sent = "Clipboard sent to " + Prefs.deviceName(ctx);
+        Uri uri = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).getUri();
+        String type = uri == null ? "" : typeOf(clip, uri, c);
+        if (type.startsWith("image/")) {
+            if (!Prefs.sendPictures(ctx)) return "Turn on Send copied pictures first";
+            if (!fresh(uri.toString())) return sent;
+            InputStream in;
+            try {
+                in = c.getContentResolver().openInputStream(uri);   // now: the permission to read it goes with the focus
+            } catch (IOException | RuntimeException e) {
+                in = null;
+            }
+            if (in == null) return "The app it was copied in doesn't share the picture. Use Share instead.";
+            InputStream picture = in;
+            new Thread(() -> sendPicture(picture, type, manual), "clipboard-picture").start();
+            return manual ? "Sending the picture to " + Prefs.deviceName(ctx) : null;
+        }
+        if (!Prefs.sendText(ctx)) return "Turn on Send copied text first";
+        // A copied file has only an address, which means nothing on the computer.
+        if (uri != null && clip.getItemAt(0).getText() == null && !type.startsWith("text/")
+                && "content".equals(uri.getScheme())) return "Copied files can't be sent this way. Use Share instead.";
+        String text = textOf(clip, c);
+        if (text == null || text.trim().isEmpty()) return "Clipboard has nothing to send";
+        if (fresh(text)) FastLink.get(ctx).sendClipboard(text, isSensitive(clip));
+        return sent;
+    }
+
+    private static String typeOf(ClipData clip, Uri uri, Context c) {
+        String type = null;
+        try {
+            type = c.getContentResolver().getType(uri);
+        } catch (RuntimeException ignored) {
+        }
+        if (type == null && clip.getDescription() != null && clip.getDescription().getMimeTypeCount() > 0) {
+            type = clip.getDescription().getMimeType(0);
+        }
+        return type == null ? "" : type.toLowerCase(Locale.ROOT);
+    }
+
+    /** Not the same thing twice in a moment: one copy can be noticed more than once. */
+    private synchronized boolean fresh(String what) {
         long now = SystemClock.elapsedRealtime();
-        if (text.equals(lastSent) && now - lastSentAt < 5_000) return;
-        lastSent = text;
+        if (what.equals(lastSent) && now - lastSentAt < 5_000) return false;
+        lastSent = what;
         lastSentAt = now;
-        FastLink.get(ctx).sendClipboard(text);
-        Log.i(TAG, "Sent copied text (" + text.length() + " characters)");
+        return true;
+    }
+
+    private void sendPicture(InputStream in, String type, boolean manual) {
+        String problem = null;
+        try (InputStream picture = in) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            byte[] buf = new byte[64 * 1024];
+            for (int n; (n = picture.read(buf)) > 0; ) {
+                all.write(buf, 0, n);
+                if (all.size() > PICTURE_READ) throw new IOException("too large");
+            }
+            byte[] data = all.toByteArray();
+            String mime = "image/jpg".equals(type) ? "image/jpeg" : type;
+            if (data.length > PICTURE_SEND || !FastLink.isImageMime(mime) || !FastLink.validImage(data, mime)) {
+                data = shrink(data);
+                mime = "image/jpeg";
+            }
+            if (data == null) problem = "The picture is too large for the clipboard. Use Share instead.";
+            else FastLink.get(ctx).sendClipboardImage(mime, android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            Log.w(TAG, "Couldn't send the copied picture: " + e);
+            problem = "Couldn't read the copied picture. Use Share instead.";
+        }
+        if (problem != null && manual) {
+            String text = problem;
+            main.post(() -> android.widget.Toast.makeText(ctx, text, android.widget.Toast.LENGTH_LONG).show());
+        }
+    }
+
+    /** Any picture as a JPEG that fits in one message, turned the right way up; null if it can't be done. */
+    private static byte[] shrink(byte[] data) throws IOException {
+        if (Build.VERSION.SDK_INT < 28) return null;
+        for (int side = 2560; side >= 640; side = side * 3 / 4) {
+            int most = side;
+            Bitmap picture = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data)), (decoder, info, src) -> {
+                int w = info.getSize().getWidth(), h = info.getSize().getHeight(), longest = Math.max(w, h);
+                if (longest > most) {
+                    decoder.setTargetSize(Math.max(1, (int) ((long) w * most / longest)), Math.max(1, (int) ((long) h * most / longest)));
+                }
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+            });
+            Bitmap flat = Bitmap.createBitmap(picture.getWidth(), picture.getHeight(), Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(flat);
+            canvas.drawColor(android.graphics.Color.WHITE);   // JPEG has no see-through parts; they would turn black
+            canvas.drawBitmap(picture, 0, 0, null);
+            picture.recycle();
+            try {
+                for (int quality = 90; quality >= 70; quality -= 10) {
+                    ByteArrayOutputStream out = new ByteArrayOutputStream();
+                    flat.compress(Bitmap.CompressFormat.JPEG, quality, out);
+                    if (out.size() <= PICTURE_SEND) return out.toByteArray();
+                }
+            } finally {
+                flat.recycle();
+            }
+        }
+        return null;
     }
 
     private boolean recentlySetByUs() {

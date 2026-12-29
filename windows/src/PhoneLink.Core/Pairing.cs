@@ -124,6 +124,8 @@ public sealed class PhoneConnection : IDisposable
     public string Address { get; }
     /// <summary>What the phone calls itself.</summary>
     public string OwnName { get; private set; }
+    /// <summary>Its make and model, which stay when the phone is renamed.</summary>
+    public string Model { get => field.Length > 0 ? field : OwnName; private set; } = "";
     /// <summary>The name given to it on this computer, if any.</summary>
     public string Nick { get; set; } = "";
     public string Name => Nick.Length > 0 ? Nick : OwnName;
@@ -133,17 +135,21 @@ public sealed class PhoneConnection : IDisposable
     public List<string> Ips { get; private set; } = [];
     public HashSet<string> Can { get; private set; } = [];
     public bool Verified { get; private set; }
-    /// <summary>Through the relay instead of over Bluetooth. Its key was proved before the first message.</summary>
+    /// <summary>Through the relay or the same Wi-Fi instead of over Bluetooth. Its key was proved before the first message.</summary>
     public bool Internet { get; }
+    /// <summary>On the same Wi-Fi: only messages take this link, files and pictures go directly.</summary>
+    public bool Lan { get; }
+    /// <summary>Everything has to go through the relay.</summary>
+    public bool Far => Internet && !Lan;
     JsonObject? _hello;
 
     /// <summary>The phone proved its key and said who it is.</summary>
     public event Action<PhoneConnection>? Ready;
     public event Action<PhoneConnection, JsonObject>? Message;
 
-    public PhoneConnection(Stream stream, string address, string name, Trust trust, Action<string> log, bool internet = false)
+    public PhoneConnection(Stream stream, string address, string name, Trust trust, Action<string> log, bool internet = false, bool lan = false)
     {
-        Internet = Verified = internet; _s = stream; _trust = trust; _log = log;
+        Lan = lan; Internet = Verified = internet; _s = stream; _trust = trust; _log = log;
         Address = address.ToUpperInvariant(); OwnName = name;
         _writer = new Thread(Write) { IsBackground = true, Name = "to phone" }; _writer.Start();
     }
@@ -234,7 +240,7 @@ public sealed class PhoneConnection : IDisposable
     void Introduce()
     {
         if (_hello == null) return;
-        OwnName = _hello.Str("phone") is { Length: > 0 } n ? n : OwnName;
+        OwnName = Arrival.Name(_hello.Str("phone"), OwnName); Model = Arrival.Name(_hello.Str("model"), OwnName);
         Fingerprint = _hello.Str("fingerprint"); Port = _hello.Int("port", 53318);
         Ips = [.. _hello.Strings("ips")]; Can = [.. _hello.Strings("capabilities")];
         if (Fingerprint.Length > 0 && !Internet) _trust.Learn(Address, OwnName, Fingerprint);

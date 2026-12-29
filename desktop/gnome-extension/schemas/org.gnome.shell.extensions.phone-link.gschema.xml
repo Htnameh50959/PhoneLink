@@ -11,7 +11,7 @@
       <description>The top bar area where the PhoneLink icon is displayed.</description>
     </key>
     <key name="shortcuts" type="as">
-      <default>['ring', 'hotspot', 'mirror', 'send-files', 'calls', 'share-mouse', 'webcam', 'phone-files', 'open-link', 'clipboard', 'mute', 'received']</default>
+      <default>['ring', 'hotspot', 'mirror', 'send-files', 'calls', 'share-mouse', 'webcam', 'phone-files', 'open-link', 'clipboard', 'continue', 'mute', 'received']</default>
       <summary>Shortcuts in the menu</summary>
       <description>Which shortcuts the PhoneLink menu shows, in order (see shortcuts.js).</description>
     </key>
@@ -19,6 +19,11 @@
       <default><![CDATA[['<Super><Alt>p']]]></default>
       <summary>Move the mouse and keyboard to the phone</summary>
       <description>Starts Infinite Collaboration: the computer's mouse and keyboard control the phone.</description>
+    </key>
+    <key name="continue-shortcut" type="as">
+      <default><![CDATA[['<Super><Alt>c']]]></default>
+      <summary>Continue on the phone</summary>
+      <description>Sends the selected text or link, or else what is copied, to the phone.</description>
     </key>
   </schema>
 </schemalist>

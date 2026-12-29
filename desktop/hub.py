@@ -14,6 +14,7 @@ import os
 import shutil
 import socket
 import subprocess
+import time
 
 import session as sessions
 
@@ -174,7 +175,12 @@ def known_devices(data=None, trust=None):
 
 def route_text(phone):
     """How a connected phone is connected right now."""
-    return "Connected over the internet" if (phone or {}).get("route") == "internet" else "Connected over Bluetooth"
+    return {"internet": "Connected over the internet", "wifi": "Connected over Wi-Fi"}.get(
+        (phone or {}).get("route"), "Connected over Bluetooth")
+
+
+def route_name(phone):
+    return {"internet": "Internet", "wifi": "Wi-Fi"}.get((phone or {}).get("route"), "Bluetooth")
 
 
 def phone_status(phone, data=None):
@@ -384,11 +390,10 @@ def media_kind(name):
 def clip_tool():
     """How this session can read and write the desktop clipboard."""
     # xclip first: wl-copy/wl-paste flash a window in the GNOME dock on every call.
-    if os.environ.get("DISPLAY") and shutil.which("xclip"):
+    import desktop_session
+    if desktop_session.x11_clipboard():
         return "xclip"
-    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy") and shutil.which("wl-paste"):
-        return "wl"
-    return None
+    return "wl" if desktop_session.wayland_clipboard() else None
 
 
 def clip_write(text):
@@ -470,15 +475,185 @@ CLIPBOARD_SCHEMA = """CREATE TABLE IF NOT EXISTS clipboard_history (
     kind TEXT NOT NULL DEFAULT 'text',
     content TEXT NOT NULL,
     source TEXT NOT NULL DEFAULT 'PC',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    pinned INTEGER NOT NULL DEFAULT 0,
+    expires_at REAL,
+    sealed INTEGER NOT NULL DEFAULT 0
 )"""
 CLIPBOARD_KEEP = 500
+# What the phone's "Clipboard history" page gets at most: it travels over Bluetooth.
+CLIP_PAGE_ITEMS, CLIP_PAGE_TEXT, CLIP_PAGE_TOTAL = 60, 20_000, 150_000
 
 
-def record_clipboard(text, source, kind="text", path=None):
-    """Add a synced clipboard item to the shared history (secrets are masked)."""
+def ensure_clipboard_schema(database):
+    """The history table, with the columns added in 1.3 (the app and the receiver may both get here).
+
+    ``sealed`` rows are encrypted (vault.py). Rows from before are encrypted here as soon
+    as the desktop's key store gives the key."""
+    import sqlite3
+
+    sealed_now = False
+    database.execute("PRAGMA secure_delete=ON")     # deleted text is overwritten, not just unlinked
+    database.execute(CLIPBOARD_SCHEMA)
+    for table, columns in (("clipboard_history", (("pinned", "INTEGER NOT NULL DEFAULT 0"), ("expires_at", "REAL"),
+                                                  ("sealed", "INTEGER NOT NULL DEFAULT 0"))),
+                           ("handoffs", (("sealed", "INTEGER NOT NULL DEFAULT 0"),))):
+        have = {row[1] for row in database.execute(f"PRAGMA table_info({table})")}
+        for name, kind in columns if have else ():
+            if name not in have:
+                try:
+                    database.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+                except sqlite3.OperationalError as error:
+                    if "duplicate column" not in str(error):
+                        raise
+        if have and _seal_old_rows(database, table):
+            sealed_now = True
+    if sealed_now:      # what was deleted before still lay in the file's unused pages
+        database.commit()
+        try:
+            database.execute("VACUUM")
+        except sqlite3.OperationalError:
+            pass        # the other process is using it; secure_delete covers the rest
+
+
+def _seal_old_rows(database, table):
+    import vault
+
+    old = database.execute(f"SELECT id, content FROM {table} WHERE sealed=0").fetchall()
+    if not old or vault.key() is None:
+        return False
+    for row_id, content in old:
+        database.execute(f"UPDATE {table} SET content=?, sealed=1 WHERE id=? AND sealed=0",
+                         (vault.seal(str(content)), row_id))
+    if table == "handoffs" and database.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='activity'").fetchone():
+        database.execute("UPDATE activity SET detail='' WHERE kind='handoff'")    # held the same text until 1.2.7
+    return True
+
+
+def _opened(content, sealed):
+    if not sealed:
+        return str(content)
+    import vault
+    return vault.unseal(content)
+
+
+def clipboard_rows(database, limit=100):
+    """The readable history: pinned first, then newest."""
+    rows = []
+    for row_id, kind, content, sealed, source, created, pinned, expires in database.execute(
+            "SELECT id, kind, content, sealed, source, created_at, pinned, expires_at FROM clipboard_history "
+            "ORDER BY pinned DESC, created_at DESC, id DESC LIMIT ?", (limit,)):
+        text = _opened(content, sealed)
+        if text is not None:
+            rows.append({"id": row_id, "kind": kind, "content": text, "source": source,
+                         "created_at": created, "pinned": bool(pinned), "expires": expires})
+    return rows
+
+
+def handoff_rows(database, limit=40):
+    rows = []
+    for row_id, kind, content, sealed, created in database.execute(
+            "SELECT id, kind, content, sealed, created_at FROM handoffs ORDER BY created_at DESC, id DESC LIMIT ?",
+            (limit,)):
+        text = _opened(content, sealed)
+        if text is not None:
+            rows.append({"id": row_id, "kind": kind, "content": text, "created_at": created})
+    return rows
+
+
+def purge_clipboard(database, now=None):
+    """Forget what has expired. Pinned items stay."""
+    return database.execute("DELETE FROM clipboard_history WHERE pinned=0 AND expires_at IS NOT NULL "
+                            "AND expires_at <= ?", (time.time() if now is None else now,)).rowcount
+
+
+def clipboard_expiry(text, sensitive=False, minutes=None, now=None):
+    """When ``text`` should leave the history, or None to keep it."""
+    import clipboard_filter
+
+    if minutes is None:
+        from notification_policy import load_settings
+        minutes = load_settings().get("clipboard_expire_minutes", 10)
+    if not isinstance(minutes, (int, float)) or isinstance(minutes, bool) or minutes <= 0:
+        return None
+    if not (sensitive or clipboard_filter.short_lived(text) or clipboard_filter.sensitive_reason(text)):
+        return None
+    return (time.time() if now is None else now) + minutes * 60
+
+
+def pin_clipboard(database, row_id, pinned):
+    """Pin (and never expire) or unpin one item. An unpinned one may expire again."""
+    row = database.execute("SELECT content, sealed FROM clipboard_history WHERE id=?", (row_id,)).fetchone()
+    if row is None:
+        return False
+    database.execute("UPDATE clipboard_history SET pinned=?, expires_at=? WHERE id=?",
+                     (int(bool(pinned)), None if pinned else clipboard_expiry(_opened(*row) or ""), row_id))
+    database.commit()
+    return True
+
+
+def clipboard_page(path=None, now=None):
+    """The history as the phone may see it: pinned first, then newest, without anything
+    expired or that looks like a secret (entries typed in by hand are stored as they are)."""
     import sqlite3
     import clipboard_filter
+
+    path = path or WORKSPACE_DB
+    if not os.path.exists(path):
+        return []
+    database = sqlite3.connect(path, timeout=5)
+    try:
+        ensure_clipboard_schema(database)
+        purge_clipboard(database, now)
+        database.commit()
+        rows = clipboard_rows(database, CLIP_PAGE_ITEMS * 3)
+    finally:
+        database.close()
+    items, total = [], 0
+    for row in rows:
+        content, created = row["content"], row["created_at"]
+        if content.startswith("Hidden: looked like") or clipboard_filter.sensitive_reason(content):
+            continue
+        text = content[:CLIP_PAGE_TEXT]
+        if len(items) >= CLIP_PAGE_ITEMS or total + len(text) > CLIP_PAGE_TOTAL:
+            break
+        total += len(text)
+        try:
+            at = int(datetime.datetime.fromisoformat(created).timestamp())
+        except (TypeError, ValueError):
+            at = 0
+        items.append({"id": row["id"], "text": text, "from": str(row["source"])[:80], "at": at,
+                      "pinned": row["pinned"], "soon": row["expires"] is not None and not row["pinned"],
+                      "cut": len(content) > len(text)})
+    return items
+
+
+def record_handoff(kind, content, path=None):
+    """Remember something continued on the phone."""
+    import sqlite3
+    import clipboard_filter
+    import vault
+
+    path = path or WORKSPACE_DB
+    if clipboard_filter.sensitive_reason(content) or not os.path.exists(path) or vault.key() is None:
+        return
+    database = sqlite3.connect(path, timeout=5)
+    try:
+        ensure_clipboard_schema(database)
+        database.execute("INSERT INTO handoffs(kind, content, target, created_at, sealed) VALUES (?, ?, 'phone', ?, 1)",
+                         (kind, vault.seal(content), datetime.datetime.now().isoformat(timespec="seconds")))
+        database.commit()
+    finally:
+        database.close()
+
+
+def record_clipboard(text, source, kind="text", path=None, sensitive=False):
+    """Add a clipboard item to the shared history, encrypted (secrets are masked).
+    Raises vault.NoKey when there is no key: then nothing is kept."""
+    import sqlite3
+    import clipboard_filter
+    import vault
 
     text = str(text or "")
     if not text.strip():
@@ -488,18 +663,21 @@ def record_clipboard(text, source, kind="text", path=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     database = sqlite3.connect(path, timeout=5)
     try:
-        database.execute(CLIPBOARD_SCHEMA)
+        ensure_clipboard_schema(database)
+        purge_clipboard(database)
+        stored = vault.seal(shown)
         last = database.execute(
-            "SELECT content, source FROM clipboard_history ORDER BY id DESC LIMIT 1").fetchone()
-        if last and last[0] == shown and last[1] == source:
+            "SELECT content, sealed, source FROM clipboard_history ORDER BY id DESC LIMIT 1").fetchone()
+        if last and last[2] == source and _opened(last[0], last[1]) == shown:
             return None     # the same copy reported twice
         database.execute(
-            "INSERT INTO clipboard_history(kind, content, source, created_at) VALUES (?, ?, ?, ?)",
-            (kind, shown, source,
-             datetime.datetime.now().isoformat(timespec="seconds")))
+            "INSERT INTO clipboard_history(kind, content, source, created_at, expires_at, sealed) "
+            "VALUES (?, ?, ?, ?, ?, 1)",
+            (kind, stored, source,
+             datetime.datetime.now().isoformat(timespec="seconds"), clipboard_expiry(text, sensitive)))
         database.execute(
-            "DELETE FROM clipboard_history WHERE id NOT IN "
-            "(SELECT id FROM clipboard_history ORDER BY id DESC LIMIT ?)", (CLIPBOARD_KEEP,))
+            "DELETE FROM clipboard_history WHERE pinned=0 AND id NOT IN "
+            "(SELECT id FROM clipboard_history WHERE pinned=0 ORDER BY id DESC LIMIT ?)", (CLIPBOARD_KEEP,))
         database.commit()
         return shown
     finally:

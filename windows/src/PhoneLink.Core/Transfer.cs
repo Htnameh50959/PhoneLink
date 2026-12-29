@@ -54,9 +54,11 @@ public sealed partial class Transfer : IDisposable
     public Dictionary<(string Method, string Path), Action<Request>> Routes { get; } = [];
     public event Action<Batch>? Progress;
     public event Action<string, List<string>, string>? Received;
+    /// <summary>One file came with "open": its path and the sender's fingerprint. Whether it opens is up to whoever listens.</summary>
+    public event Action<string, string>? Arrived;
 
     sealed class Item { public required string Name, Token, Path, Sha; public required long Size; public bool Done, Moving; }
-    sealed class Incoming { public required string Id, Ip, From, Fingerprint, Folder; public required Dictionary<string, Item> Files; public required Batch Batch; public DateTime Last = DateTime.UtcNow; public volatile bool Cancelled; }
+    sealed class Incoming { public required string Id, Ip, From, Fingerprint, Folder; public required Dictionary<string, Item> Files; public required Batch Batch; public DateTime Last = DateTime.UtcNow; public volatile bool Cancelled; public bool Open; }
 
     public Transfer(string alias, string fingerprint, string folder, Func<string?, bool> isPartner, Action<string> log, int port = 53318)
     {
@@ -95,9 +97,12 @@ public sealed partial class Transfer : IDisposable
         Announce(true);
     }
 
+    /// <summary>The port where phones connect without Bluetooth (LanDoor); 0: none.</summary>
+    public int Link { get; set; }
     JsonObject Info(bool net = true)
     {
         var o = new JsonObject { ["alias"] = Alias, ["version"] = "1.0", ["deviceModel"] = "Windows", ["deviceType"] = "desktop", ["fingerprint"] = Fingerprint, ["download"] = false };
+        if (Link > 0) o["link"] = Link;
         if (net) { o["port"] = Port; o["protocol"] = "http"; }
         return o;
     }
@@ -255,7 +260,7 @@ public sealed partial class Transfer : IDisposable
                 var it = new Item { Name = f.Name, Token = Hex(16), Path = p, Sha = f.Sha, Size = f.Size };
                 items[f.Id] = it; tokens[f.Id] = it.Token;
             }
-            _in = new Incoming { Id = Hex(12), Ip = r.Ip, From = from, Fingerprint = fp, Folder = folder, Files = items, Batch = new Batch { Sending = false, Peer = from, Files = items.Count, Total = total } };
+            _in = new Incoming { Id = Hex(12), Ip = r.Ip, From = from, Fingerprint = fp, Folder = folder, Files = items, Batch = new Batch { Sending = false, Peer = from, Files = items.Count, Total = total }, Open = q.Bool("open") && items.Count == 1 };
         }
         _log($"Files: receiving {items.Count} from {from} into {folder}"); Progress?.Invoke(_in.Batch);
         r.Reply(200, new JsonObject { ["sessionId"] = _in.Id, ["files"] = tokens });
@@ -317,7 +322,7 @@ public sealed partial class Transfer : IDisposable
                 if (last) s.Batch.Finished = true;
             }
             Progress?.Invoke(s.Batch);
-            if (last) { _log($"Files: received {s.Files.Count} from {s.From}"); Received?.Invoke(s.From, [.. s.Files.Values.Select(i => i.Path)], s.Folder); }
+            if (last) { _log($"Files: received {s.Files.Count} from {s.From}"); Received?.Invoke(s.From, [.. s.Files.Values.Select(i => i.Path)], s.Folder); if (s.Open) Arrived?.Invoke(s.Files.Values.First().Path, s.Fingerprint); }
         }
         r.Reply(200);
     }
@@ -333,7 +338,7 @@ public sealed partial class Transfer : IDisposable
     public void CancelReceiving() { lock (_gate) CancelIn("Stopped"); }
 
     // ------------------------------------------------------------ sending --
-    public async Task Send(Peer to, IReadOnlyList<string> paths, Batch b)
+    public async Task Send(Peer to, IReadOnlyList<string> paths, Batch b, bool open = false)
     {
         var stop = b.Stop.Token; string? sid = null;
         try
@@ -345,7 +350,8 @@ public sealed partial class Transfer : IDisposable
                 files[id] = (p, name, f.Length);
                 list[id] = new JsonObject { ["id"] = id, ["fileName"] = name, ["size"] = f.Length, ["fileType"] = Mime(name), ["sha256"] = sha, ["preview"] = null, ["metadata"] = new JsonObject { ["modified"] = File.GetLastWriteTimeUtc(p).ToString("yyyy-MM-ddTHH:mm:ssZ"), ["accessed"] = null } };
             }
-            var got = await Call(to, "POST", "/prepare-upload", new JsonObject { ["info"] = Info(), ["files"] = list }, 90, stop);
+            var ask = new JsonObject { ["info"] = Info(), ["files"] = list }; if (open && files.Count == 1) ask["open"] = true;        // a wish: the phone's owner decides
+            var got = await Call(to, "POST", "/prepare-upload", ask, 90, stop);
             if (got == null) { b.Finished = true; return; }
             sid = got.Str("sessionId"); var tokens = got["files"] as JsonObject ?? [];
             using var three = new SemaphoreSlim(Together);

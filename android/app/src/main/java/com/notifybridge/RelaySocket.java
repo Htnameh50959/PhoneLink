@@ -4,7 +4,6 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
-import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -26,7 +25,7 @@ import javax.net.ssl.SSLSocketFactory;
  * relay Worker: TLS, then a WebSocket (RFC 6455, only what we need), then our own
  * end-to-end encryption.
  */
-final class RelaySocket implements Closeable {
+final class RelaySocket implements RemoteLine {
 
     static final int CHUNK = 64 * 1024;
     private static final int MAX_FRAME = (1 << 20) + 64;
@@ -116,12 +115,14 @@ final class RelaySocket implements Closeable {
         return s.toString();
     }
 
-    synchronized void send(byte[] data, int length) throws IOException {
+    @Override
+    public synchronized void send(byte[] data, int length) throws IOException {
         frame(BINARY, box.seal(data, length));
     }
 
     /** The next message, or null when the other side closed. */
-    byte[] receive() throws IOException {
+    @Override
+    public byte[] receive() throws IOException {
         byte[] data = read();
         return data == null ? null : box.open(data);
     }

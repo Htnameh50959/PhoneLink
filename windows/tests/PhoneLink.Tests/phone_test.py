@@ -62,6 +62,8 @@ try:
     t = time.time(); node.send(peer, [big, small, tmp + "/empty"]); mb = 60 / (time.time() - t); wait("received")
     inn = tmp + "/pc/in/"; check(all(sha(inn + os.path.basename(p)) == sha(p) for p in (big, small, tmp + "/empty")), f"three files arrive intact ({mb:.0f} MB/s)")
     check(not [f for f in os.listdir(inn) if ".part" in f], "no leftovers"); node.send(peer, [small]); wait("received"); check(os.path.exists(inn + "a file é (1).txt"), "a second copy gets a new name")
+    node.send(peer, [small, big], open_there=True); wait("received"); node.send(peer, [small]); wait("received"); node.send(peer, [small], open_there=True); wait("received"); mark = len(seen)
+    check(wait("arrived") == "a file é (4).txt" and not [l for l in seen[:mark] if l.startswith("arrived")], "\"open it there\" arrives with a single file, and only when asked for")
     open(tmp + "/no.bin", "wb").write(b"x")
     try: node.send(peer, [tmp + "/no.bin"]); check(False, "declining works")
     except OSError as e: check("403" in str(e) and not os.path.exists(inn + "no.bin"), "declined files aren't saved")

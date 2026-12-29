@@ -53,7 +53,7 @@ FEATURE_GROUPS = (
          "Arrange your devices"),
     )),
     ("Create", (
-        ("gallery", "Gallery", "emblem-photos-symbolic", "green", "Photos from your phone"),
+        ("gallery", "Gallery", "image-x-generic-symbolic", "green", "Photos from your phone"),
         ("camera", "Camera & Mic", "camera-photo-symbolic", "red", "For Zoom, Meet and more"),
         ("calendar", "Calendar", "x-office-calendar-symbolic", "orange", "Your schedule"),
     )),
@@ -79,7 +79,7 @@ RAIL = (
     ("files", "Files", "folder-symbolic"),
     ("clipboard", "Clipboard", "edit-paste-symbolic"),
     ("notifications", "Alerts", "preferences-system-notifications-symbolic"),
-    ("gallery", "Gallery", "emblem-photos-symbolic"),
+    ("gallery", "Gallery", "image-x-generic-symbolic"),
     ("apps", "All", "view-app-grid-symbolic"),
 )
 
@@ -109,8 +109,7 @@ class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="PhoneLink")
         self.add_css_class("pl-root")
-        self.set_default_size(1440, 900)
-        self.set_size_request(1100, 700)
+        self.set_size_request(1100, 560)
 
         self.database = connect_db()
         self.compact = False
@@ -778,7 +777,7 @@ class Window(Adw.ApplicationWindow):
         for candidate in ("pl-pill-good", "pl-pill-off", "pl-pill-warn"):
             self.status_pill.remove_css_class(candidate)
         if phones:
-            self.status_pill.set_label("Internet" if phones[0]["route"] == "internet" else "Bluetooth")
+            self.status_pill.set_label(hub.route_name(phones[0]))
             self.status_pill.add_css_class("pl-pill-good")
         elif data.get("ok"):
             self.status_pill.set_label("Waiting for phone")
@@ -946,7 +945,7 @@ class Window(Adw.ApplicationWindow):
                              preference(self.database, "window_size", "1440x900").split("x"))
         except ValueError:
             width, height = 1440, 900
-        self.set_default_size(max(1100, width), max(700, height))
+        self.set_default_size(*theme.fit_screen(max(1100, width), max(560, height)))
 
     def _on_close(self, *_args):
         width = self.get_width() or 1440

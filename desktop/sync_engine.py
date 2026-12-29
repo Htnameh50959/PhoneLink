@@ -315,7 +315,7 @@ class SyncWorker:
 
     def _phones(self):
         with self.bridge.lock:
-            return [(d["id"], d.get("alias") or "Phone") for d in self.bridge.phone_devices.values()]
+            return [(d["id"], d.get("model") or d.get("alias") or "Phone") for d in self.bridge.phone_devices.values()]
 
     def _loop(self):
         while True:

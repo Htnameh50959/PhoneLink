@@ -12,7 +12,7 @@ final class Delivery {
         return hasComputer && anythingToSync && !disconnectedByUser;
     }
 
-    /** Phone notifications don't go over the internet: they wait for Bluetooth. */
+    /** Phone notifications don't go over the internet: they wait for Bluetooth or the same Wi-Fi. */
     static boolean waitsForBluetooth(boolean notification, boolean test, boolean internet, boolean bluetooth) {
         return notification && !test && internet && !bluetooth;
     }

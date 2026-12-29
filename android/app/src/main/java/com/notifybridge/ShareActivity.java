@@ -38,21 +38,7 @@ public class ShareActivity extends Activity {
             startActivity(new Intent(this, MainActivity.class));
             return;
         }
-        Set<Uri> uris = new LinkedHashSet<>();
-        if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
-            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
-            if (list != null) uris.addAll(list);
-        } else {
-            Uri one = intent.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (one != null) uris.add(one);
-        }
-        ClipData clip = intent.getClipData();
-        if (clip != null) {
-            for (int i = 0; i < clip.getItemCount(); i++) {
-                Uri u = clip.getItemAt(i).getUri();
-                if (u != null) uris.add(u);
-            }
-        }
+        Set<Uri> uris = shared(intent);
 
         if (uris.isEmpty()) {
             CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
@@ -60,8 +46,8 @@ public class ShareActivity extends Activity {
                 toast("Nothing to send");
                 return;
             }
-            if (!Prefs.clipboardText(this)) {
-                toast("Clipboard sync is turned off in PhoneLink");
+            if (!Prefs.sendText(this)) {
+                toast("Sending copied text is turned off in PhoneLink");
                 return;
             }
             FastLink.get(this).sendClipboard(text.toString());
@@ -123,6 +109,26 @@ public class ShareActivity extends Activity {
             }
         }
         return files;
+    }
+
+    /** Every file in a share. */
+    static Set<Uri> shared(Intent intent) {
+        Set<Uri> uris = new LinkedHashSet<>();
+        if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+            ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (list != null) uris.addAll(list);
+        } else {
+            Uri one = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (one != null) uris.add(one);
+        }
+        ClipData clip = intent.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        }
+        return uris;
     }
 
     private void toast(String s) {

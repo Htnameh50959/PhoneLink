@@ -1,7 +1,8 @@
 """
-Reaching this computer from anywhere: the phone's link over the internet while
-Bluetooth is out of range. It carries the same messages, so everything works
-except Wi-Fi Direct.
+Reaching this computer without Bluetooth: over the same Wi-Fi (wifi_link.py, on
+unless settings.json has "wifi_link": false), or over the internet from anywhere.
+Both carry the same messages as Bluetooth, so everything works except Wi-Fi Direct.
+The rest of this text is about the internet.
 
 The phone and this computer both connect out to a small Cloudflare Worker
 (cloudflare/relay-worker) over HTTPS, and it joins them. (A Cloudflare Tunnel
@@ -18,7 +19,7 @@ Frames of the last three start with DATA, or are ACK + how many bytes arrived. A
 side never has more than its window on the way, so the picture can't fall seconds
 behind and big files don't pile up in the Worker.
 
-Off unless settings.json has "remote_access": true.
+The internet part is off unless settings.json has "remote_access": true.
 """
 
 import asyncio
@@ -35,6 +36,7 @@ import time
 
 import relay_crypto as crypto
 import screen_lock
+import wifi_link
 from filetransfer import Peer, local_ips
 from notification_policy import load_settings
 
@@ -167,12 +169,15 @@ class Store:
 
 class InternetLink:
     """One phone's control connection, used like fastlink.BtLink. send() may be
-    called from any thread. ``phone_id`` is set by the bridge when the phone says hello."""
+    called from any thread. ``phone_id`` is set by the bridge when the phone says hello.
+    ``lan``: it is on the same Wi-Fi, so files and the picture go there directly."""
 
-    internet = True
-    auth_mode = "internet"
+    internet = True       # not Bluetooth
 
-    def __init__(self, loop, fingerprint, alias, address):
+    def __init__(self, loop, fingerprint, alias, address, lan=False):
+        self.lan = lan
+        self.auth_mode = "session"        # its key was proved before the first message
+        self.route = "wifi" if lan else "internet"
         self.loop = loop
         self.fingerprint = fingerprint
         self.name = alias
@@ -186,7 +191,7 @@ class InternetLink:
 
     def send(self, obj):
         if self.closed.is_set():
-            raise OSError("The phone's internet link is closed")
+            raise OSError("The phone's link is closed")
         if obj.get("type") in BLUETOOTH_ONLY:
             raise OSError("Only over Bluetooth")
         self.loop.call_soon_threadsafe(self._put, json.dumps(obj, ensure_ascii=False).encode())
@@ -201,6 +206,27 @@ class InternetLink:
         self.loop.call_soon_threadsafe(self.closed.set)
 
 
+class LanMessages:
+    """A Wi-Fi connection used the way _control uses the relay's: whole messages.
+    The wire encrypts by itself, so this is its own "box" too."""
+
+    def __init__(self, wire):
+        self.wire = wire
+
+    async def send(self, data):
+        await self.wire.send_message(data)
+
+    async def __aiter__(self):
+        while (data := await self.wire.recv_message()) is not None:
+            yield data
+
+    @staticmethod
+    def seal(data):
+        return data
+
+    open = seal
+
+
 class RemoteAccess:
     def __init__(self, log, transfer_port, store=None):
         self.log = log
@@ -213,6 +239,7 @@ class RemoteAccess:
         self.online = False                   # connected to the relay Worker
         self.board = None                     # the task that keeps that connection
         self.line = None                      # the connection itself
+        self.door = None                      # wifi_link.Door while the Wi-Fi link is on
         self.problem = ""
         self.links = {}                       # fingerprint -> InternetLink
         self.waiting = 0
@@ -235,7 +262,7 @@ class RemoteAccess:
     def peer(self, phone):
         """The phone's transfer server, reached through its internet link."""
         link = self.links.get(str(phone))
-        if link is None:
+        if link is None or link.lan:
             return None
         port = asyncio.run_coroutine_threadsafe(self._phone_port(link), self.loop).result(10)
         return Peer("127.0.0.1", {"port": port, "protocol": "http", "fingerprint": link.fingerprint,
@@ -243,11 +270,14 @@ class RemoteAccess:
 
     def invitation(self, fingerprint, alias, address):
         """What the phone needs to reach us later. Bluetooth only, once it is authenticated."""
-        if not load_settings().get("remote_access"):
+        internet, lan = bool(load_settings().get("remote_access")), self.lan_port
+        if not internet and not lan:
             return {"type": "remote_access", "enabled": False}
-        return {"type": "remote_access", "enabled": True,
-                "key": self.store.key_for_phone(fingerprint, alias, address),
-                "relay": self.store.relay()[0] or ""}
+        message = {"type": "remote_access", "enabled": internet, "lan": lan,
+                   "key": self.store.key_for_phone(fingerprint, alias, address)}
+        if internet:
+            message["relay"] = self.store.relay()[0] or ""
+        return message
 
     def forget(self, fingerprint=None, address=None):
         gone = self.store.forget(fingerprint, address)
@@ -260,7 +290,8 @@ class RemoteAccess:
 
     def status(self):
         return {"enabled": bool(load_settings().get("remote_access")), "online": self.online,
-                "phones": [link.name for link in list(self.links.values())],
+                "phones": [link.name for link in list(self.links.values()) if not link.lan],
+                "wifi_port": self.lan_port,
                 "problem": self.problem}
 
     # --------------------------------------------------------------- relay --
@@ -285,7 +316,37 @@ class RemoteAccess:
             board, self.board = self.board, None
             board.cancel()
             for link in list(self.links.values()):
-                link.closed.set()
+                if not link.lan:
+                    link.closed.set()
+
+    # --------------------------------------------------------------- Wi-Fi --
+    @property
+    def lan_port(self):
+        """Where phones on the same Wi-Fi call; 0 while that is off."""
+        return self.door.port if self.door else 0
+
+    def listen_lan(self, on):
+        asyncio.run_coroutine_threadsafe(self._listen_lan(on), self.loop).result(15)
+
+    async def _listen_lan(self, on):
+        if on and self.door is None:
+            door = wifi_link.Door(self.log, self._lan_key, self._lan_call)
+            await door.start(ports=wifi_link.PORTS)
+            self.door = door
+        elif not on and self.door is not None:
+            door, self.door = self.door, None
+            await door.stop()
+
+    def _lan_key(self, kid):
+        for fp, entry in self.store.keys().items():
+            if crypto.key_id(entry["key"], crypto.LAN) == kid:
+                return entry["key"], crypto.LAN, (fp, entry)
+        return None
+
+    async def _lan_call(self, wire, who, opening, _shake):
+        if opening.get("open") == "control":
+            messages = LanMessages(wire)
+            await self._control(messages, messages, *who, lan=True)
 
     def _connect(self, path):
         import websockets
@@ -416,8 +477,8 @@ class RemoteAccess:
         fp, entry = keys[shake.kid]
         return box, fp, entry, opening
 
-    async def _control(self, ws, box, fp, entry):
-        link = InternetLink(self.loop, fp, entry.get("alias") or "phone", entry.get("address"))
+    async def _control(self, ws, box, fp, entry, lan=False):
+        link = InternetLink(self.loop, fp, entry.get("alias") or "phone", entry.get("address"), lan)
         old = self.links.get(fp)
         self.links[fp] = link
         if old:
@@ -565,6 +626,10 @@ class RemoteAccess:
         while True:
             try:
                 settings = load_settings()
+                if bool(settings.get("wifi_link", True)) != bool(self.door):
+                    self.listen_lan(not self.door)
+                    self.log(f"Wi-Fi link: on port {self.lan_port}" if self.door else "Wi-Fi link is off")
+                    self.on_change()
                 wanted = bool(settings.get("remote_access"))
                 if wanted != on:
                     self.listen(wanted)

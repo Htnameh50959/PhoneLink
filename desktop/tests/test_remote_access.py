@@ -285,3 +285,48 @@ def test_picks_up_when_a_phone_calls(relay, monkeypatch):
     assert relay.online
     relay.listen(False)
     relay.loop.call_soon_threadsafe(server.close)
+
+
+def test_the_same_link_on_wifi(relay):
+    import wifi_link
+    relay.listen_lan(True)
+    ready = []
+    relay.on_ready = getattr(relay, "on_ready", None)
+    port = relay.lan_port
+    assert port
+
+    async def go():
+        wire, _ = await wifi_link.call("127.0.0.1", port, relay.key, {"open": "control"})
+
+        async def send(msg):
+            await wire.send_message(json.dumps(msg).encode())
+        await send({"type": "hello", "fingerprint": "someone else"})
+        await send({"type": "auth_response"})            # Bluetooth's own: not here
+        await send({"type": "relay_ping", "t": 5})
+        while True:
+            msg = json.loads(await asyncio.wait_for(wire.recv_message(), 5))
+            if msg.get("type") == "relay_pong":
+                break
+        assert msg["t"] == 5
+        link = relay.links[PHONE]
+        ready.append((link.route, link.lan))
+        assert relay.peer(PHONE) is None                 # files go to the phone directly
+        with pytest.raises((crypto.RelayError, OSError)):
+            await wifi_link.call("127.0.0.1", port, os.urandom(32), {"open": "control"})
+        wire.close()
+    asyncio.run(go())
+    assert ready == [("wifi", True)]
+    until(lambda: relay.got)
+    assert [(m["type"], m["fingerprint"], fp) for m, fp in relay.got] == [("hello", PHONE, PHONE)]
+    until(lambda: PHONE not in relay.links)
+    relay.listen_lan(False)
+    assert not relay.lan_port
+
+
+def test_wifi_needs_no_internet_access(relay, monkeypatch):
+    monkeypatch.setattr(remote_access, "load_settings", lambda: {})
+    assert relay.invitation(PHONE, "Test phone", "AA:BB:CC:DD:EE:FF")["enabled"] is False
+    relay.listen_lan(True)
+    msg = relay.invitation(PHONE, "Test phone", "AA:BB:CC:DD:EE:FF")
+    assert msg["lan"] == relay.lan_port and msg["key"] == relay.key.hex() and not msg["enabled"] and "relay" not in msg
+    relay.listen_lan(False)

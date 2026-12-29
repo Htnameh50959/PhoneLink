@@ -20,7 +20,7 @@ public sealed class Sync
     {
         AppHost.Try("reminders", () => { foreach (var e in Calendar.Due(DateTime.Now)) Cards.Tell(e.Title, $"{e.Start:ddd d MMM, HH:mm}{(e.Location.Length > 0 ? $" · {e.Location}" : "")}"); });
         // never by itself over the internet: that is the phone's mobile data
-        if (_hub.Settings.Backup && _hub.Phone is { Internet: false } && DateTime.UtcNow - _last > TimeSpan.FromMinutes(30)) _ = Backup();
+        if (_hub.Settings.Backup && _hub.Phone is { Far: false } && DateTime.UtcNow - _last > TimeSpan.FromMinutes(30)) _ = Backup();
     }
     public void Stop() => _stop?.Cancel();
     public async Task Backup()

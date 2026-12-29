@@ -25,18 +25,6 @@ VERSION = updates.current()
 SERVICE = "phone-notify.service"
 
 
-def login_unlock_installed():
-    """The root login-unlock service runs and GDM's password check accepts it."""
-    try:
-        active = subprocess.run(["systemctl", "is-active", "phonelink-login.service"],
-                                capture_output=True, text=True, timeout=3, check=False).stdout.strip()
-        with open("/etc/pam.d/gdm-password", encoding="utf-8") as f:
-            pam = "phonelink-login" in f.read()
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return active == "active" and pam
-
-
 def _systemctl(*args):
     return run_quiet("systemctl", "--user", *args, timeout=8)
 
@@ -99,8 +87,8 @@ class NotificationsPage(Page):
             row.connect("changed", self._save_rules)
             form.add(row)
         self.image_sync = Adw.SwitchRow(
-            title="Sync images through the clipboard",
-            subtitle="PNG, JPEG and WebP up to 1 MB")
+            title="Send pictures to the phone's clipboard",
+            subtitle="PNG, JPEG and WebP up to 1 MB. Receiving them is set in Super Clipboard")
         self.image_sync.set_active(bool(self.settings.get("clipboard_image_sync", True)))
         self.image_sync.connect("notify::active", self._save_rules)
         form.add(self.image_sync)
@@ -432,19 +420,12 @@ class SettingsPage(Page):
         except OSError as error:
             self.toast(f"Could not save: {error.strerror}")
 
-    # ------------------------------------------------------- lock & unlock
+    # ---------------------------------------------------------------- lock
     def _lock_group(self):
         group = Adw.PreferencesGroup(
-            title="Lock &amp; unlock",
-            description="Lock and unlock this computer from the phone")
+            title="Lock",
+            description="The phone's home screen and Remote control › Power can lock this computer")
         settings = load_settings()
-        remote = settings.get("remote") if isinstance(settings.get("remote"), dict) else {}
-        self.unlock_row = Adw.SwitchRow(
-            title="Allow unlocking from the phone",
-            subtitle="The phone asks for its fingerprint or PIN first")
-        self.unlock_row.set_active(bool(remote.get("unlock", True)))
-        self.unlock_row.connect("notify::active", self._save_lock_settings)
-        group.add(self.unlock_row)
         self.awake_row = Adw.SwitchRow(
             title="Keep this computer awake while the phone is connected",
             subtitle="The screen still turns off and locks, and closing the lid still sleeps. "
@@ -458,23 +439,10 @@ class SettingsPage(Page):
         self.walk_away_row.set_active(bool(settings.get("lock_on_disconnect")))
         self.walk_away_row.connect("notify::active", self._save_lock_settings)
         group.add(self.walk_away_row)
-
-        on = login_unlock_installed()
-        login = self.login_row = Adw.ActionRow(
-            title="Unlock at the login screen",
-            subtitle=("On: approve on the phone, then click your name" if on else
-                      "Not set up: use Setup guide › Unlock at the login screen below"))
-        login.set_subtitle_lines(0)
-        self.login_pill = theme.pill("On" if on else "Not set up", "good" if on else "warn")
-        login.add_suffix(self.login_pill)
-        group.add(login)
         return group
 
     def _save_lock_settings(self, *_args):
         settings = load_settings()
-        remote = dict(settings.get("remote") or {})
-        remote["unlock"] = self.unlock_row.get_active()
-        settings["remote"] = remote
         settings["stay_awake_with_phone"] = self.awake_row.get_active()
         settings["lock_on_disconnect"] = self.walk_away_row.get_active()
         try:
@@ -555,7 +523,7 @@ class SettingsPage(Page):
         elif action == "received":
             open_path(hub.RECEIVED_DIR)
         elif action == "lock_settings":
-            self.unlock_row.grab_focus()
+            self.walk_away_row.grab_focus()
         elif action == "internet_settings":
             self.internet_row.grab_focus()
         elif action == "diagnostics":
@@ -569,27 +537,15 @@ class SettingsPage(Page):
                 ["adb", "shell", "pm", "grant", "com.notifybridge", "android.permission.READ_LOGS"],
                 ["adb", "shell", "appops", "set", "com.notifybridge", "SYSTEM_ALERT_WINDOW", "allow"],
                 ["adb", "shell", "pm", "grant", "com.notifybridge",
-                 "android.permission.WRITE_SECURE_SETTINGS"]],
+                 "android.permission.WRITE_SECURE_SETTINGS"],
+                # one-time codes on Android 15+; older ones don't know it
+                ["adb", "shell", "cmd appops set com.notifybridge RECEIVE_SENSITIVE_NOTIFICATIONS allow || true"]],
                 hint="Plug the phone in with USB debugging on, then try again")
         elif action == "wifi_direct":
             self._run_steps("Wi-Fi Direct helper",
                             [["pkexec", "bash", os.path.join(here, "install-wifi-direct.sh")]])
         elif action == "dualboot":
             self.window.set_up_dualboot()
-        elif action == "login_install":
-            self._run_steps("Login unlock", [["pkexec", "bash", os.path.join(here, "login", "install.sh")]],
-                            then=self._refresh_login_row)
-        elif action == "login_enroll":
-            if not os.path.exists("/usr/local/sbin/phonelink-login"):
-                self.toast("Do step 1 (Install) first")
-                return
-            self._run_steps("Registering the phone",
-                            [["pkexec", "/usr/local/sbin/phonelink-login", "enroll"]],
-                            done="Now on the phone: Unlock laptop › Set up (within 2 minutes)")
-        elif action == "login_pam":
-            self._run_steps("Login screen unlock",
-                            [["pkexec", "bash", os.path.join(here, "login", "install.sh"), "--pam"]],
-                            then=self._refresh_login_row)
 
     def _run_steps(self, what, commands, hint=None, done=None, then=None):
         """Run commands off the main thread (pkexec asks for the password in a dialog)."""
@@ -615,12 +571,6 @@ class SettingsPage(Page):
             return False
 
         threading.Thread(target=lambda: GLib.idle_add(finish, work()), daemon=True).start()
-
-    def _refresh_login_row(self):
-        on = login_unlock_installed()
-        self.login_row.set_subtitle("On: approve on the phone, then click your name" if on else
-                                    "Not set up: use Setup guide › Unlock at the login screen below")
-        theme.set_pill(self.login_pill, "On" if on else "Not set up", "good" if on else "warn")
 
     # ------------------------------------------------------------- general
     def _set_scheme(self, combo):
@@ -694,7 +644,7 @@ class SettingsPage(Page):
                 title=f"{detail} — {name}",
                 subtitle=f"{hub.when(event.get('at'))} · {event.get('address') or 'no address'}{extra}")
             row.add_prefix(Gtk.Image(
-                icon_name="emblem-ok-symbolic" if event.get("event") in ("connected", "auth_ok")
+                icon_name="object-select-symbolic" if event.get("event") in ("connected", "auth_ok")
                 else "dialog-warning-symbolic"))
             self.history_group.add(row)
             self.history_rows.append(row)
@@ -716,7 +666,7 @@ class SettingsPage(Page):
         checks = diagnostics()
         for title, ok, detail in checks:
             self.diag_box.append(list_row(
-                title, detail, "emblem-ok-symbolic" if ok else "dialog-warning-symbolic",
+                title, detail, "object-select-symbolic" if ok else "dialog-warning-symbolic",
                 "good" if ok else "warn",
                 theme.pill("OK" if ok else "Check", "good" if ok else "warn")))
         ready = sum(1 for _t, ok, _d in checks if ok)

@@ -153,7 +153,47 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- Lock / unlock the laptop: the thing people reach for most -->
+            <!-- What the computer runs: keys, shortcuts, help and the guide follow it -->
+            <LinearLayout
+                android:id="@+id/rowSystem"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginEnd="4dp"
+                android:background="@drawable/row_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Computer runs"
+                    android:textColor="@color/text2"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/systemName"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/text"
+                    android:textSize="14sp" />
+
+                <ImageView
+                    android:layout_width="8dp"
+                    android:layout_height="14dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron"
+                    android:tint="@color/text2" />
+            </LinearLayout>
+
+            <!-- Lock the laptop: the thing people reach for most -->
             <LinearLayout
                 android:id="@+id/btnLaptopLock"
                 android:layout_width="match_parent"
@@ -179,7 +219,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
-                    android:text="Unlock laptop"
+                    android:text="Lock laptop"
                     android:textColor="@color/on_accent"
                     android:textSize="16sp" />
             </LinearLayout>
@@ -628,7 +668,7 @@
                 <LinearLayout style="@style/Row">
                     <LinearLayout style="@style/RowText">
                         <TextView style="@style/RowTitle" android:text="Share verification codes" />
-                        <TextView style="@style/RowSub" android:text="Send detected OTP codes to the computer" />
+                        <TextView style="@style/RowSub" android:text="A one-time code goes to the computer’s clipboard for a minute. Android 15 and newer hide codes until you allow it over USB (see README)" />
                     </LinearLayout>
                     <Switch
                         android:id="@+id/swShareCodes"
@@ -652,7 +692,7 @@
 
                 <LinearLayout style="@style/RowText">
                     <TextView style="@style/RowTitle" android:text="Clipboard" />
-                    <TextView style="@style/RowSub" android:text="Text and images" />
+                    <TextView style="@style/RowSub" android:text="Text and pictures, with history" />
                 </LinearLayout>
 
                 <ImageView
@@ -667,26 +707,52 @@
 
                 <LinearLayout style="@style/Row">
                     <LinearLayout style="@style/RowText">
-                        <TextView style="@style/RowTitle" android:text="Sync text clipboard" />
-                        <TextView style="@style/RowSub" android:text="Copy text on one device and paste on the other" />
+                        <TextView style="@style/RowTitle" android:text="Send copied text" />
+                        <TextView style="@style/RowSub" android:text="What you copy on this phone, to paste on the computer" />
                     </LinearLayout>
                     <Switch
-                        android:id="@+id/swClipboardText"
+                        android:id="@+id/swSendText"
                         style="@style/RowSwitch"
-                        android:contentDescription="Sync text clipboard" />
+                        android:contentDescription="Send copied text" />
                 </LinearLayout>
 
                 <View style="@style/Divider.Full" />
 
                 <LinearLayout style="@style/Row">
                     <LinearLayout style="@style/RowText">
-                        <TextView style="@style/RowTitle" android:text="Sync image clipboard" />
-                        <TextView style="@style/RowSub" android:text="Sync supported images up to 1 MB" />
+                        <TextView style="@style/RowTitle" android:text="Send copied pictures" />
+                        <TextView style="@style/RowSub" android:text="Large ones are made smaller to fit in 1 MB" />
                     </LinearLayout>
                     <Switch
-                        android:id="@+id/swClipboardImage"
+                        android:id="@+id/swSendPictures"
                         style="@style/RowSwitch"
-                        android:contentDescription="Sync image clipboard" />
+                        android:contentDescription="Send copied pictures" />
+                </LinearLayout>
+
+                <View style="@style/Divider.Full" />
+
+                <LinearLayout style="@style/Row">
+                    <LinearLayout style="@style/RowText">
+                        <TextView style="@style/RowTitle" android:text="Receive copied text" />
+                        <TextView style="@style/RowSub" android:text="What you copy on the computer, to paste here" />
+                    </LinearLayout>
+                    <Switch
+                        android:id="@+id/swReceiveText"
+                        style="@style/RowSwitch"
+                        android:contentDescription="Receive copied text" />
+                </LinearLayout>
+
+                <View style="@style/Divider.Full" />
+
+                <LinearLayout style="@style/Row">
+                    <LinearLayout style="@style/RowText">
+                        <TextView style="@style/RowTitle" android:text="Receive copied pictures" />
+                        <TextView style="@style/RowSub" android:text="Up to 1 MB, saved in Pictures/PhoneLink" />
+                    </LinearLayout>
+                    <Switch
+                        android:id="@+id/swReceivePictures"
+                        style="@style/RowSwitch"
+                        android:contentDescription="Receive copied pictures" />
                 </LinearLayout>
 
                 <View style="@style/Divider.Full" />
@@ -699,6 +765,20 @@
                             style="@style/RowSub"
                             android:text="Off" />
                     </LinearLayout>
+                </LinearLayout>
+
+                <View style="@style/Divider.Full" />
+
+                <LinearLayout
+                    android:id="@+id/rowClipHistory"
+                    style="@style/Row.Tappable">
+                    <LinearLayout style="@style/RowText">
+                        <TextView style="@style/RowTitle" android:text="Clipboard history" />
+                        <TextView style="@style/RowSub" android:text="Copied on the computer and sent to it: copy, pin, open links" />
+                    </LinearLayout>
+                    <ImageView
+                        style="@style/Chevron"
+                        android:importantForAccessibility="no" />
                 </LinearLayout>
 
                 <Button
@@ -763,6 +843,19 @@
                         style="@style/RowSwitch"
                         android:contentDescription="Receive files and photos" />
                 </LinearLayout>
+
+                <View style="@style/Divider.Full" />
+
+                <LinearLayout style="@style/Row">
+                    <LinearLayout style="@style/RowText">
+                        <TextView style="@style/RowTitle" android:text="Open what is continued here" />
+                        <TextView style="@style/RowSub" android:text="A picture or PDF this computer sends with “Continue on phone” opens by itself" />
+                    </LinearLayout>
+                    <Switch
+                        android:id="@+id/swOpenArrivals"
+                        style="@style/RowSwitch"
+                        android:contentDescription="Open what is continued here" />
+                </LinearLayout>
             </LinearLayout>
 
             <View style="@style/Divider" />
@@ -792,6 +885,19 @@
             <LinearLayout
                 android:id="@+id/bodyComputerControls"
                 style="@style/GroupBody">
+
+                <LinearLayout style="@style/Row">
+                    <LinearLayout style="@style/RowText">
+                        <TextView style="@style/RowTitle" android:text="Keep screen on in Remote control" />
+                        <TextView style="@style/RowSub" android:text="Only on the Screen and Slides tabs; elsewhere the phone locks as usual" />
+                    </LinearLayout>
+                    <Switch
+                        android:id="@+id/swRemoteKeepAwake"
+                        style="@style/RowSwitch"
+                        android:contentDescription="Keep screen on in Remote control" />
+                </LinearLayout>
+
+                <View style="@style/Divider.Full" />
 
                 <LinearLayout style="@style/Row">
                     <LinearLayout style="@style/RowText">
@@ -1011,70 +1117,6 @@
                         android:id="@+id/swPhoneStatus"
                         style="@style/RowSwitch"
                         android:contentDescription="Share phone status" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <View style="@style/Divider" />
-
-            <!-- Lock & unlock -->
-            <LinearLayout
-                android:id="@+id/rowLockUnlock"
-                style="@style/Row.Tappable">
-
-                <ImageView
-                    style="@style/RowIcon"
-                    android:background="@drawable/hue_orange"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_lock" />
-
-                <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Lock &amp; unlock" />
-                    <TextView style="@style/RowSub" android:text="Unlock the computer with your fingerprint or PIN" />
-                </LinearLayout>
-
-                <ImageView
-                    android:id="@+id/chevronLockUnlock"
-                    style="@style/Chevron"
-                    android:importantForAccessibility="no" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/bodyLockUnlock"
-                style="@style/GroupBody">
-
-                <LinearLayout style="@style/Row">
-                    <LinearLayout style="@style/RowText">
-                        <TextView style="@style/RowTitle" android:text="Unlock notification" />
-                        <TextView style="@style/RowSub" android:text="Offer Unlock when the computer locks or waits at its login screen" />
-                    </LinearLayout>
-                    <Switch
-                        android:id="@+id/swUnlockOffer"
-                        style="@style/RowSwitch"
-                        android:contentDescription="Unlock notification" />
-                </LinearLayout>
-
-                <View style="@style/Divider.Full" />
-
-                <LinearLayout style="@style/Row">
-                    <LinearLayout style="@style/RowText">
-                        <TextView style="@style/RowTitle" android:text="Keep screen on in Remote control" />
-                        <TextView style="@style/RowSub" android:text="Only on the Screen and Slides tabs; elsewhere the phone locks as usual" />
-                    </LinearLayout>
-                    <Switch
-                        android:id="@+id/swRemoteKeepAwake"
-                        style="@style/RowSwitch"
-                        android:contentDescription="Keep screen on in Remote control" />
-                </LinearLayout>
-
-                <View style="@style/Divider.Full" />
-
-                <LinearLayout
-                    android:id="@+id/rowLoginUnlock"
-                    style="@style/Row.Tappable">
-                    <LinearLayout style="@style/RowText">
-                        <TextView style="@style/RowTitle" android:text="Unlock at the login screen" />
-                        <TextView style="@style/RowSub" android:text="Set up once, then log in from the phone after a reboot" />
-                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
 

@@ -93,6 +93,8 @@ public sealed class ComputerFiles(string home, Action<IReadOnlyList<string>> rec
         return r.Equals(h, c) || r.StartsWith(h + Path.DirectorySeparatorChar, c);
     }
     bool IsHome(string p) => Real(p).Equals(Real(_home), _win ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    /// <summary>For renaming and the Recycle Bin: the thing itself, so the folder it is in must be inside home too. (A link elsewhere that points into home isn't.)</summary>
+    string MyItem(string p) { var f = Mine(p); return IsHome(f) || InHome(Path.GetDirectoryName(f.TrimEnd(Path.DirectorySeparatorChar))!) ? f : throw new UnauthorizedAccessException("Changes are allowed only inside your home folder"); }
     string Mine(string p) { var f = In(p); return InHome(f) ? f : throw new UnauthorizedAccessException("Changes are allowed only inside your home folder"); }
     static string Name(string n) => n.Trim() is { Length: > 0 and <= 255 } t && Transfer.SafeName(t) == t ? t : throw new IOException("That isn't a valid name");
 
@@ -139,12 +141,12 @@ public sealed class ComputerFiles(string home, Action<IReadOnlyList<string>> rec
                     if (Path.Exists(made)) throw new IOException("Something with that name is already there");
                     Directory.CreateDirectory(made); r = new() { ["path"] = Out(parent) }; break;
                 case "rename":
-                    var old = Mine(m.Str("path")); if (IsHome(old)) throw new UnauthorizedAccessException("Your home folder can't be renamed");
+                    var old = MyItem(m.Str("path")); if (!Path.Exists(old)) throw new IOException("It isn't there any more"); if (IsHome(old)) throw new UnauthorizedAccessException("Your home folder can't be renamed");
                     var into = Path.Combine(Path.GetDirectoryName(old)!, Name(m.Str("name"))); if (Path.Exists(into)) throw new IOException("Something with that name is already there");
                     if (Directory.Exists(old)) Directory.Move(old, into); else File.Move(old, into);
                     r = new() { ["path"] = Out(Path.GetDirectoryName(old)!) }; break;
                 case "trash":
-                    var gone = m.Strings("paths").Take(MaxGet).Select(Mine).ToList(); if (gone.Count == 0) throw new IOException("Nothing to move to Trash");
+                    var gone = m.Strings("paths").Take(MaxGet).Select(MyItem).ToList(); if (gone.Count == 0) throw new IOException("Nothing to move to Trash");
                     if (gone.Any(IsHome)) throw new UnauthorizedAccessException("Your home folder can't be moved to Trash");
                     recycle(gone); r = new() { ["count"] = gone.Count, ["path"] = Out(Path.GetDirectoryName(gone[0])!) }; break;
                 default: throw new IOException($"Unknown request: {action}");

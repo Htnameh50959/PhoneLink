@@ -183,3 +183,26 @@ def test_expected_upload_lands_in_the_folder_once(tmp_path, monkeypatch):
     assert node._take_expected("fp") is None          # one use
     node.expect_upload("fp", str(tmp_path), ttl=-1)
     assert node._take_expected("fp") is None          # expired
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", "/etc/x", "..", ".", "", "  ", "a\x00b", "x" * 300, None])
+def test_rename_refuses_names_that_are_paths(fake_home, name):
+    (fake_home / "a.txt").write_text("x")
+    pf, replies = _files()
+    assert _ask(pf, replies, {"action": "rename", "path": str(fake_home / "a.txt"), "name": name})["ok"] is False
+    assert [p.name for p in fake_home.iterdir()] == ["a.txt"]
+
+
+def test_a_link_outside_that_points_home_cant_be_renamed_or_trashed(fake_home, tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (fake_home / "docs").mkdir()
+    link = outside / "shortcut"
+    link.symlink_to(fake_home / "docs")
+    trashed = []
+    pf, replies = _files(trashed=trashed)
+    assert _ask(pf, replies, {"action": "rename", "path": str(link), "name": "mine"})["ok"] is False
+    assert _ask(pf, replies, {"action": "trash", "paths": [str(link)]})["ok"] is False
+    assert link.is_symlink() and not trashed
+    assert _ask(pf, replies, {"action": "rename", "path": str(fake_home / "docs"), "name": "Docs 2"})["ok"] is True
+    assert _ask(pf, replies, {"action": "rename", "path": str(fake_home / "gone"), "name": "y"})["ok"] is False

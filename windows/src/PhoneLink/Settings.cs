@@ -38,6 +38,13 @@ public sealed class Settings
     public bool ClipboardFromPhone { get; set; } = true;
     /// <summary>On unless turned off. (It was called ClipboardToPhone, and off, up to 1.2.1.)</summary>
     public bool CopyToPhone { get; set; } = true;
+    /// <summary>Null: as for text, which one switch covered up to 1.2.7.</summary>
+    public bool? PicturesFromPhone { get; set; } public bool? PicturesToPhone { get; set; }
+    public bool TakesPictures => PicturesFromPhone ?? ClipboardFromPhone; public bool SendsPictures => PicturesToPhone ?? CopyToPhone;
+    public bool CopyCodes { get; set; } = true;
+    public int ForgetMinutes { get; set; } = 10; public bool HistoryOnPhone { get; set; } = true;
+    /// <summary>Addresses of the phones whose continued pictures and PDFs open by themselves here.</summary>
+    public List<string> OpenOnArrival { get; set; } = [];
     public bool ClipboardFilter { get; set; } = true;
     public bool PauseForCalls { get; set; } = true;
     public bool LockOnDisconnect { get; set; }
@@ -46,6 +53,8 @@ public sealed class Settings
     public bool AwakeWithPhone { get; set; }
     // reaching this computer over the internet, through the user's own Cloudflare Worker
     public bool Internet { get; set; }
+    /// <summary>Phones may connect on the same Wi-Fi while Bluetooth isn't there.</summary>
+    public bool WifiLink { get; set; } = true;
     public bool InternetAwake { get; set; }
     public string RelayUrl { get; set; } = ""; public string RelayToken { get; set; } = "";
     public bool CollabRight { get; set; } = true; public bool CollabEdge { get; set; }
@@ -64,6 +73,8 @@ public sealed class Settings
     public bool Screen { get; set; } = true;
     public bool Media { get; set; } = true;
     public bool Power { get; set; } = true;
+    /// <summary>Null: as Power, which it was part of up to 1.2.7.</summary>
+    public bool? Links { get; set; } public bool OpensLinks => Links ?? Power;
     public bool Commands { get; set; } = true;
     public bool Terminal { get; set; } = true;
     public bool Files { get; set; } = true;
@@ -76,7 +87,7 @@ public sealed class Settings
         Settings s;
         try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); } catch (Exception e) when (e is IOException or JsonException) { s = new(); }
         // Empty in a damaged file: the usual folders, or every page that reads them fails.
-        var usual = new Settings(); if (string.IsNullOrWhiteSpace(s.Folder)) s.Folder = usual.Folder; if (string.IsNullOrWhiteSpace(s.BackupFolder)) s.BackupFolder = usual.BackupFolder;
+        var usual = new Settings(); if (string.IsNullOrWhiteSpace(s.Folder)) s.Folder = usual.Folder; if (string.IsNullOrWhiteSpace(s.BackupFolder)) s.BackupFolder = usual.BackupFolder; s.OpenOnArrival ??= [];
         if (s.Fingerprint.Length != 64) { s.Fingerprint = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)); s.Save(); }
         return s;
     }

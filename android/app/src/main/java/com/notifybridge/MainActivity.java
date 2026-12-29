@@ -180,10 +180,8 @@ public class MainActivity extends Activity {
                 R.id.chevronPhoneControls, "open_phone_controls");
         setupFeatureSection(R.id.rowHistory, R.id.bodyHistory,
                 R.id.chevronHistory, "open_history");
-        setupFeatureSection(R.id.rowLockUnlock, R.id.bodyLockUnlock,
-                R.id.chevronLockUnlock, "open_lock_unlock");
-        findViewById(R.id.rowLoginUnlock).setOnClickListener(
-                v -> startActivity(new Intent(this, LoginUnlockActivity.class)));
+        Prefs.forgetUnlock(this);
+        findViewById(R.id.rowSystem).setOnClickListener(v -> chooseSystem());
         findViewById(R.id.rowGuide).setOnClickListener(
                 v -> startActivity(new Intent(this, GuideActivity.class)));
 
@@ -281,8 +279,11 @@ public class MainActivity extends Activity {
                     menu.getMenu().add("Connect now");
                 }
                 menu.getMenu().add("Disconnect");
+                menu.getMenu().add("Computer runs…");
+                menu.getMenu().add("Rename computer");
                 menu.getMenu().add("Forget computer");
             }
+            menu.getMenu().add("Rename this phone");
             menu.getMenu().add("Error log");
             menu.setOnMenuItemClickListener(item -> {
                 String label = String.valueOf(item.getTitle());
@@ -290,6 +291,9 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(this, ErrorLogActivity.class));
                     return true;
                 }
+                if ("Computer runs…".equals(label)) chooseSystem();
+                if ("Rename computer".equals(label)) renameComputer();
+                if ("Rename this phone".equals(label)) renamePhone();
                 if ("Choose computer".equals(label)) return btnAddDevice.performClick();
                 if ("Connect now".equals(label)) return btnConnect.performClick();
                 if ("Disconnect".equals(label)) return findViewById(R.id.btnDisconnect).performClick();
@@ -335,13 +339,24 @@ public class MainActivity extends Activity {
                 (button, on) -> Prefs.setNotificationLinks(this, on));
         bindFeatureSwitch(R.id.swShareCodes, Prefs.shareVerificationCodes(this),
                 (button, on) -> Prefs.setShareVerificationCodes(this, on));
-        bindFeatureSwitch(R.id.swClipboardText, Prefs.clipboardText(this), (button, on) -> {
-            Prefs.setClipboardText(this, on);
+        bindFeatureSwitch(R.id.swSendText, Prefs.sendText(this), (button, on) -> {
+            Prefs.setSendText(this, on);
             ClipboardWatcher.get(this).start(true);
             refresh();
         });
-        bindFeatureSwitch(R.id.swClipboardImage, Prefs.clipboardImage(this),
-                (button, on) -> Prefs.setClipboardImage(this, on));
+        bindFeatureSwitch(R.id.swSendPictures, Prefs.sendPictures(this), (button, on) -> {
+            Prefs.setSendPictures(this, on);
+            ClipboardWatcher.get(this).start(true);
+            refresh();
+        });
+        bindFeatureSwitch(R.id.swReceiveText, Prefs.receiveText(this),
+                (button, on) -> Prefs.setReceiveText(this, on));
+        bindFeatureSwitch(R.id.swReceivePictures, Prefs.receivePictures(this),
+                (button, on) -> Prefs.setReceivePictures(this, on));
+        findViewById(R.id.rowClipHistory).setOnClickListener(v ->
+                startActivity(new Intent(this, ClipHistoryActivity.class)));
+        bindFeatureSwitch(R.id.swOpenArrivals, Prefs.openArrivals(this),
+                (button, on) -> Prefs.setOpenArrivals(this, on));
         bindFeatureSwitch(R.id.swSendFiles, Prefs.sendFiles(this), (button, on) -> {
             Prefs.setSendFiles(this, on);
             if (!on) FastLink.get(this).cancelOutgoing();
@@ -368,10 +383,6 @@ public class MainActivity extends Activity {
                 (button, on) -> Prefs.setRemoteURL(this, on));
         bindFeatureSwitch(R.id.swRemoteKeepAwake, Prefs.remoteKeepAwake(this),
                 (button, on) -> Prefs.setRemoteKeepAwake(this, on));
-        bindFeatureSwitch(R.id.swUnlockOffer, Prefs.unlockOffer(this), (button, on) -> {
-            Prefs.setUnlockOffer(this, on);
-            if (!on) LoginUnlock.get(this).cancelOffer();
-        });
         bindFeatureSwitch(R.id.swRemoteCommands, Prefs.remoteCommands(this),
                 (button, on) -> Prefs.setRemoteCommands(this, on));
         bindFeatureSwitch(R.id.swLockOnDisconnect, Prefs.lockOnDisconnect(this),
@@ -420,37 +431,64 @@ public class MainActivity extends Activity {
     }
 
     private void sendPhoneClipboard() {
-        if (!Prefs.clipboardText(this)) {
-            toast("Turn on Sync text clipboard first");
-            return;
-        }
         if (Prefs.deviceAddress(this) == null) {
             toast("Choose your computer in PhoneLink first");
             chooseDevice();
             return;
         }
-        try {
-            android.content.ClipboardManager clipboard =
-                    getSystemService(android.content.ClipboardManager.class);
-            if (clipboard == null || !clipboard.hasPrimaryClip()) {
-                toast("Nothing to send from the clipboard");
-                return;
-            }
-            android.content.ClipData clip = clipboard.getPrimaryClip();
-            if (clip == null || clip.getItemCount() == 0) {
-                toast("Nothing to send from the clipboard");
-                return;
-            }
-            CharSequence text = clip.getItemAt(0).coerceToText(this);
-            if (text == null || text.toString().trim().isEmpty()) {
-                toast("Clipboard has no text to send");
-                return;
-            }
-            FastLink.get(this).sendClipboard(text.toString());
-            toast("Clipboard sent to " + Prefs.deviceName(this));
-        } catch (SecurityException e) {
-            toast("Android blocked clipboard access. Copy the text again, then retry.");
+        toast(ClipboardWatcher.get(this).readAndSend(this, true));
+    }
+
+    /** What the computer runs. PhoneLink there says so when it connects; until then, or for older ones, choose. */
+    private void chooseSystem() {
+        if (Prefs.deviceAddress(this) == null) {
+            chooseDevice();
+            return;
         }
+        ComputerSystem[] all = ComputerSystem.values();
+        String[] labels = new String[all.length];
+        int checked = -1;
+        for (int i = 0; i < all.length; i++) {
+            labels[i] = all[i].label;
+            if (all[i] == Prefs.system(this)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("What does " + Prefs.deviceName(this) + " run?")
+                .setSingleChoiceItems(labels, checked, (dialog, which) -> {
+                    Prefs.pickSystem(this, all[which]);
+                    RemoteLink.get(this).connectNow();
+                    dialog.dismiss();
+                    refresh();
+                    toast("Set up for " + all[which].shortName() + ": keys, shortcuts and the setup guide");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void renameComputer() {
+        String address = Prefs.deviceAddress(this);
+        if (address == null) return;
+        Ui.askName(this, "Rename computer", "What it is called on this phone. Its own name is "
+                + Prefs.ownName(this) + "; leave this empty to use that.", Prefs.deviceName(this), name -> {
+            Prefs.setNickname(this, address, name.trim().equals(Prefs.ownName(this)) ? "" : name);
+            FastLink.get(this).restoreConnectedNotification();
+            refresh();
+        });
+    }
+
+    private void renamePhone() {
+        Ui.askName(this, "Rename this phone", "What computers call it. A name you gave it on a computer stays there. "
+                + "Leave this empty for " + Prefs.model() + ".", Prefs.phoneName(this), name -> {
+            Prefs.setPhoneName(this, name);
+            // Connected computers hear it now, the others when they connect.
+            new Thread(() -> {
+                try {
+                    BluetoothSender.get(this).sendLive(BluetoothSender.get(this).hello());
+                } catch (org.json.JSONException ignored) {
+                }
+            }, "say-name").start();
+            toast("This phone is called " + Prefs.phoneName(this));
+        });
     }
 
     @Override
@@ -715,17 +753,20 @@ public class MainActivity extends Activity {
                         : "Off in PhoneLink; turn off PhoneLink in Accessibility too")
                 : (Prefs.controlWanted(this) ? "Turn on PhoneLink in Accessibility" : "Off"));
         ClipboardWatcher clip = ClipboardWatcher.get(this);
-        ((TextView) findViewById(R.id.clipboardAutoSub)).setText(!Prefs.clipboardText(this)
-                ? "Turn on Sync text clipboard"
+        ((TextView) findViewById(R.id.clipboardAutoSub)).setText(!Prefs.clipboardOut(this)
+                ? "Turn on sending text or pictures"
                 : !clip.canHearCopies()
                 ? "Only while PhoneLink is open. For copies in any app, allow log access (see README)"
                 : clip.canReadWithoutTap()
-                ? "On: text copied in any app goes to the computer"
+                ? "On: what you copy in any app goes to the computer"
                 : "On: a notification asks you to tap to send each copy");
         boolean sendFiles = Prefs.sendFiles(this);
         findViewById(R.id.btnSendPhotos).setEnabled(sendFiles);
         findViewById(R.id.btnSendFiles).setEnabled(sendFiles);
         findViewById(R.id.btnTransfers).setEnabled(true);
+        Switch openArrivals = findViewById(R.id.swOpenArrivals);   // each computer has its own
+        openArrivals.setEnabled(addr != null);
+        openArrivals.setChecked(Prefs.openArrivals(this));
         boolean remote = Prefs.remoteControl(this);
         View rowRemote = findViewById(R.id.rowRemote);
         rowRemote.setEnabled(remote);
@@ -744,60 +785,46 @@ public class MainActivity extends Activity {
 
     private long lastLockStatusAsk;
 
-    /**
-     * "Lock laptop" only when the laptop is known to be unlocked (the main link is
-     * up, Power controls are on and its last status said locked: false). Otherwise
-     * "Unlock laptop": it may be locked or at its login screen.
-     */
-    private boolean laptopKnownUnlocked() {
-        RemoteControl rc = RemoteControl.get(this);
-        JSONObject s = rc.status();
-        return rc.connected() && Prefs.remotePower(this) && s != null
-                && s.has("locked") && !s.isNull("locked") && !s.optBoolean("locked");
-    }
-
     private void renderLaptopLock(String addr) {
+        findViewById(R.id.rowSystem).setVisibility(addr != null ? View.VISIBLE : View.GONE);
+        ComputerSystem system = Prefs.system(this);
+        ((TextView) findViewById(R.id.systemName)).setText(system == null ? "Choose" : system.shortName());
         View button = findViewById(R.id.btnLaptopLock);
-        button.setVisibility(addr != null ? View.VISIBLE : View.GONE);
-        if (addr == null) return;
         RemoteControl rc = RemoteControl.get(this);
+        button.setVisibility(addr != null && Prefs.remotePower(this) ? View.VISIBLE : View.GONE);
+        if (addr == null) return;
         long now = System.currentTimeMillis();
         if (rc.connected() && now - lastLockStatusAsk > 10_000) {
             lastLockStatusAsk = now;
             rc.requestStatus();   // the laptop answers with remote_status (locked: true/false)
         }
-        boolean lock = laptopKnownUnlocked();
-        String label = lock ? "Lock laptop" : "Unlock laptop";
+        JSONObject s = rc.status();
+        boolean locked = rc.connected() && s != null && s.optBoolean("locked");
+        button.setEnabled(rc.connected() && !locked);
+        button.setAlpha(rc.connected() && !locked ? 1f : 0.45f);
+        String label = locked ? "Laptop is locked" : "Lock laptop";
         ((TextView) findViewById(R.id.laptopLockLabel)).setText(label);
         button.setContentDescription(label);
     }
 
     private void laptopLockTapped() {
-        if (Prefs.deviceAddress(this) == null) {
-            chooseDevice();
-            return;
-        }
-        if (laptopKnownUnlocked()) {
-            RemoteControl.get(this).command("power", "lock");
-            toast("Locking " + Prefs.deviceName(this) + "…");
-        } else {
-            startActivity(new Intent(this, LoginUnlockActivity.class));
-        }
+        RemoteControl.get(this).command("power", "lock");
+        toast("Locking " + Prefs.deviceName(this) + "…");
     }
 
-    /** "Connect now" fell back to the internet: say how that goes. */
+    /** "Connect now" went on without Bluetooth: say how that goes. */
     private boolean overInternet;
 
-    /** Bluetooth first; if it can't, over the internet (when that's set up). */
+    /** By every route at once: Bluetooth, the same Wi-Fi, the internet (when that's set up). */
     private void connectNow() {
         toast("Connecting to " + Prefs.deviceName(this) + "…");
         overInternet = false;
+        RemoteLink.get(this).connectNow();
         BluetoothSender.get(this).connectNow(error -> {
             if (error == null || !RemoteLink.get(this).configured()) return;   // the status line says why
             handler.post(() -> {
                 if (isDestroyed()) return;
                 overInternet = true;
-                RemoteLink.get(this).connectNow();
                 refresh();
             });
         });
@@ -826,12 +853,12 @@ public class MainActivity extends Activity {
             tone = R.color.idle;
         } else if (internet.active()) {
             title = Prefs.deviceName(this);
-            detail = "Connected over the internet";
+            detail = "Connected over " + internet.route();
             tone = R.color.good;
             showConnect = false;
         } else if (overInternet) {
             title = Prefs.deviceName(this);
-            detail = internet.error() == null ? "Connecting over the internet…" : "Can't reach it · " + internet.error();
+            detail = internet.error() == null ? "Connecting over Wi-Fi or the internet…" : "Can't reach it · " + internet.error();
             tone = internet.error() == null ? R.color.warn : R.color.bad;
         } else {
             switch (sender.state()) {
@@ -848,7 +875,7 @@ public class MainActivity extends Activity {
                     break;
                 case OFFLINE:
                     title = Prefs.deviceName(this);
-                    detail = "Can't reach it · " + friendly(sender.lastError());
+                    detail = "Can't reach it · " + friendly(sender.lastError(), Prefs.systemOrGuess(this));
                     tone = R.color.bad;
                     break;
                 default:
@@ -867,14 +894,14 @@ public class MainActivity extends Activity {
         btnConnect.setVisibility(showConnect ? View.VISIBLE : View.GONE);
     }
 
-    private static String friendly(String error) {
-        if (error == null) return "Is the receiver running on your computer?";
+    private static String friendly(String error, ComputerSystem system) {
+        if (error == null) return system.checkHint();
         String e = error.toLowerCase();
         if (e.contains("bluetooth is off")) return "Bluetooth is off on this phone.";
         if (e.contains("permission")) return "Bluetooth permission is missing.";
         if (e.contains("read failed") || e.contains("timeout") || e.contains("refused")
                 || e.contains("closed") || e.contains("disconnected")) {
-            return "Make sure the receiver is running and the computer's Bluetooth is on.";
+            return system.checkHint();
         }
         return error + ".";
     }
@@ -1059,6 +1086,7 @@ public class MainActivity extends Activity {
 
         // The computers used before, then the others that are paired in Bluetooth settings.
         java.util.Map<String, String> known = Prefs.computers(this);
+        java.util.Map<String, String> own = Prefs.ownNames(this);   // stored; "known" has the names given here
         List<String> addresses = new ArrayList<>(known.keySet());
         List<String> names = new ArrayList<>(known.values());
         java.util.Set<String> bonded = new java.util.HashSet<>();
@@ -1094,13 +1122,15 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Select a computer")
                 .setSingleChoiceItems(labels, checked, (dlg, which) -> {
-                    Prefs.setDevice(this, addresses.get(which), labels[which]);
+                    Prefs.setDevice(this, addresses.get(which),
+                            own.containsKey(addresses.get(which)) ? own.get(addresses.get(which)) : labels[which]);
                     BluetoothSender.get(this).reset();
                     dlg.dismiss();
                     // no longer paired in Bluetooth settings: that asks to pair again
                     if (bonded.contains(addresses.get(which))) BluetoothSender.get(this).connectNow();
                     else connectToSavedComputer();
                     refresh();
+                    if (Prefs.system(this) == null) chooseSystem();
                 })
                 .setNeutralButton("Add by QR code", (dlg, which) -> showQrAddOptions())
                 .setPositiveButton("Delete…", (dlg, which) -> new AlertDialog.Builder(this)
@@ -1474,7 +1504,7 @@ public class MainActivity extends Activity {
                     .setMessage("PhoneLink is connected to your computer.");
         } else {
             result.setTitle("Couldn't connect to " + name)
-                    .setMessage(friendly(error) + "\n\nConnection detail: " + error
+                    .setMessage(friendly(error, Prefs.systemOrGuess(this)) + "\n\nConnection detail: " + error
                             + "\n\nMake sure the computer is paired in Bluetooth settings and PhoneLink "
                             + "is running on it.")
                     .setNegativeButton("Error log",

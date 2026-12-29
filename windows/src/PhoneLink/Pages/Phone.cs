@@ -118,23 +118,28 @@ public sealed class NotificationsPage : Page
 public sealed partial class ClipboardPage : Page
 {
     [GeneratedRegex(@"\b\d{5,8}\b")] private static partial Regex Codes();
+    static readonly int[] Forget = [1, 10, 60, 1440, 0];
     readonly TextBox _add; readonly StackPanel _list = new(); string _shown = "?";
     public ClipboardPage(MainWindow w) : base(w)
     {
         var s = Set; _add = Ui.Field("Add text to the history", "", Add);
-        var bar = new Round { Max = 24, Padding = new Thickness(8, 6, 8, 6), Child = Ui.Columns(8, ("*", _add), ("auto", Ui.Button("Add", null, "primary", Add)), ("auto", Ui.Button("Send clipboard to phone", "phone", "flat", Hub.SendClipboard)), ("auto", Ui.Dim("Hide sensitive")), ("auto", Ui.Switch(s.HideCodes, v => { s.HideCodes = v; s.Save(); _shown = "?"; Tick(); }, "Hide sensitive").Tip("Mask codes and long numbers in the list")), ("auto", Ui.Button(null, "user-trash", "flat", () => { if (Win.Confirm("Clear clipboard history?", "Every saved entry is deleted from this computer.", "Clear")) Hub.History.ClearClipboard(); }, "Clear all history"))) }.Fill("surface");
-        var sync = Ui.Panel("Sync", null, Ui.Group("", "", true, Ui.SwitchRow("Paste here what I copy on the phone", "Text and pictures. Clipboard sync must be on in the phone app", s.ClipboardFromPhone, v => { s.ClipboardFromPhone = v; s.Save(); }), Ui.SwitchRow("Send what I copy on this computer to the phone", "Text and pictures, each time you copy", s.CopyToPhone, v => { s.CopyToPhone = v; s.Save(); }),
+        var bar = new Round { Max = 24, Padding = new Thickness(8, 6, 8, 6), Child = Ui.Columns(8, ("*", _add), ("auto", Ui.Button("Add", null, "primary", Add)), ("auto", Ui.Button("Send clipboard to phone", "phone", "flat", Hub.SendClipboard)), ("auto", Ui.Dim("Hide sensitive")), ("auto", Ui.Switch(s.HideCodes, v => { s.HideCodes = v; s.Save(); _shown = "?"; Tick(); }, "Hide sensitive").Tip("Mask codes and long numbers in the list")), ("auto", Ui.Button(null, "user-trash", "flat", () => { if (Win.Confirm("Clear clipboard history?", "Every entry that isn't pinned is deleted from this computer.", "Clear")) Hub.History.ClearClipboard(); }, "Clear all history"))) }.Fill("surface");
+        var sync = Ui.Panel("Sync", null, Ui.Group("", "", true, Ui.SwitchRow("Accept text copied on the phone", "Sending it is switched on in the phone app", s.ClipboardFromPhone, v => { s.PicturesFromPhone ??= s.ClipboardFromPhone; s.ClipboardFromPhone = v; s.Save(); }), Ui.SwitchRow("Accept pictures copied on the phone", "PNG, JPEG and WebP up to 1 MB", s.TakesPictures, v => { s.PicturesFromPhone = v; s.Save(); }),
+            Ui.SwitchRow("Send the text I copy here to the phone", "Each time you copy", s.CopyToPhone, v => { s.PicturesToPhone ??= s.CopyToPhone; s.CopyToPhone = v; s.Save(); }), Ui.SwitchRow("Send the pictures I copy here to the phone", "Up to 1 MB", s.SendsPictures, v => { s.PicturesToPhone = v; s.Save(); }),
+            Ui.SwitchRow("Copy sign-in codes from the phone's notifications", "The code can be pasted here for a minute, then it is cleared unless you copied something else", s.CopyCodes, v => { s.CopyCodes = v; s.Save(); }), Ui.SwitchRow("Show this history on the phone", "Without anything that looks like a secret", s.HistoryOnPhone, v => { s.HistoryOnPhone = v; s.Save(); }),
+            Ui.SettingRow("Forget codes and private text", "Pinned entries stay", Ui.Choice(["After 1 minute", "After 10 minutes", "After 1 hour", "After 1 day", "Never"], Math.Max(0, Array.IndexOf(Forget, s.ForgetMinutes)), i => { s.ForgetMinutes = Forget[i]; s.Save(); }, 170)),
             Ui.SwitchRow("Never sync anything that looks like a secret", "Card numbers, private keys, API tokens and generated passwords stay on this computer", s.ClipboardFilter, v => { s.ClipboardFilter = v; s.Save(); })).At(12, 0, 12, 12));
-        Put(Ui.Col(14, Header("clipboard", "Copy on one device, paste on the other, with a local history."), bar, sync, _list));
+        Put(Ui.Col(14, Header("clipboard", "Copy on one device, paste on the other. The history is encrypted for your Windows account."), bar, sync, _list));
     }
     void Add() { var t = _add.Text.Trim(); if (t.Length == 0) { Win.Toast("Type something to add"); return; } Win.Toast(Hub.History.Copied(t, "PC") ? "Added to the clipboard history" : "That looks like a password or key, so it isn't kept"); _add.Clear(); }
     public override void Tick()
     {
-        var all = Hub.History.Clipboard; var now = $"{all.Count}/{(all.Count > 0 ? all[0].At.Ticks : 0)}/{DateTime.Now:HHmm}"; if (now == _shown) return; _shown = now; _list.Children.Clear();
+        var all = Hub.History.Clipboard; var now = $"{all.Count}/{(all.Count > 0 ? all.Max(k => k.Id) : 0)}/{string.Join(",", all.Where(k => k.Pinned).Select(k => k.Id))}/{Hub.History.Problem}/{DateTime.Now:HHmm}"; if (now == _shown) return; _shown = now; _list.Children.Clear();
         if (all.Count == 0) { _list.Children.Add(Ui.Empty("edit-paste", "No clipboard history", "Copy something on the phone, or add an entry above.")); return; }
+        if (Hub.History.Problem.Length > 0) _list.Add(Ui.Alert(Hub.History.Problem, "warn"), 8);
         foreach (var k in all)
         {
-            var text = Set.HideCodes ? Codes().Replace(k.Text, "••••••") : k.Text; var foot = Ui.Columns(4, ("*", Ui.Dim($"{k.From} · {Ui.When(k.At)}")), ("auto", Ui.Button("Copy", "edit-copy", "flat", () => Hub.CopyHere(k.Text, "Copied"))), ("auto", Ui.Button("Send to phone", "phone", "flat", () => Hub.SendText(k.Text, "Sent to the phone's clipboard"))), ("auto", Ui.Button(null, "user-trash", "flat", () => Hub.History.Remove(k), "Delete entry")));
+            var text = Set.HideCodes ? Codes().Replace(k.Text, "••••••") : k.Text; var link = WebLink.First(k.Text); var foot = Ui.Columns(4, ("*", Ui.Dim($"{k.From} · {Ui.When(k.At)}{(k.Pinned ? " · pinned" : "")}")), ("auto", link == null ? new StackPanel() : Ui.Row(4, Ui.Button("Open", null, "flat", () => AppHost.Open(link), link), Ui.Button("Open on phone", "insert-link", "flat", () => Hub.OpenOnPhone(link)))), ("auto", Ui.Button(k.Pinned ? "Unpin" : "Pin", null, "flat", () => Hub.History.Pin(k.Id, !k.Pinned), "Pinned entries stay on top and are never cleared")), ("auto", Ui.Button("Copy", "edit-copy", "flat", () => Hub.CopyHere(k.Text, "Copied"))), ("auto", Ui.Button("Send to phone", "phone", "flat", () => Hub.SendText(k.Text, "Sent to the phone's clipboard"))), ("auto", Ui.Button(null, "user-trash", "flat", () => Hub.History.Remove(k), "Delete entry")));
             _list.Add(Ui.Card(Ui.Col(8, new TextBlock { Text = text.Length > 400 ? Island.Cut(text, 400) + "…" : text, TextWrapping = TextWrapping.Wrap }, foot), 18), 8);
         }
     }
@@ -142,19 +147,27 @@ public sealed partial class ClipboardPage : Page
 
 public sealed class HandoffPage : Page
 {
-    readonly TextBox _what; readonly StackPanel _list = new() { Margin = new Thickness(6, 0, 6, 8) }; bool _link = true; string _shown = "?";
+    readonly TextBox _what; readonly StackPanel _list = new() { Margin = new Thickness(6, 0, 6, 8) }, _arrival = new(); bool _link = true; string _shown = "?", _who = "?";
     public HandoffPage(MainWindow w) : base(w)
     {
         _what = Ui.Field("https://example.com", "", () => Send());
         var row = Ui.Columns(8, ("110", Ui.Choice(["Link", "Text"], 0, i => { _link = i == 0; Ui.SetHint(_what, _link ? "https://example.com" : "Text for the phone's clipboard"); })), ("*", _what), ("auto", Ui.Button("Paste", "edit-paste", "flat", () => { try { if (Clipboard.ContainsText()) _what.Text = Island.Cut(Clipboard.GetText().Trim(), 2000); } catch (System.Runtime.InteropServices.ExternalException) { } })), ("auto", Ui.Button("Send", "mail-send", "primary", () => Send())));
-        Put(Ui.Col(14, Header("handoff", "Continue a link or a piece of text on the phone."), Ui.Card(Ui.Col(10, Ui.Section("Send to phone"), row, Ui.Dim("Links open in the phone's browser. Text is copied into the phone's clipboard when clipboard sync is enabled in the phone app.", true))),
+        Put(Ui.Col(14, Header("handoff", "Continue a link, text, a picture or a file on the phone."), Ui.Card(Ui.Col(10, Ui.Section("Continue on the phone"), row, Ui.Row(8, Ui.Button("What I copied", "edit-copy", "", Hub.ContinueCopied, "A link, text, a picture or files, whatever is on the clipboard"), Ui.Button("File…", "document-send", "", PickFile)),
+                Ui.Dim("Links open in the phone's browser and text goes on its clipboard. A file is sent, and opens by itself only if you turned that on in the phone app." + (Hub.Collab.ContinueKey ? " Win+Alt+C continues what you copied, from any program." : ""), true))), _arrival,
             Ui.Panel("Recent handoffs", Ui.Button(null, "user-trash", "flat", () => { if (Win.Confirm("Clear handoff history?", "The records are deleted from this computer.", "Clear")) Hub.History.ClearHandoffs(); }, "Clear history"), _list)));
     }
     void Send() { var t = _what.Text.Trim(); if (t.Length == 0) { Win.Toast("Enter something to hand off"); return; } if (!Pass(_link ? "url" : "text", t)) return; Hub.History.HandedOff(_link ? "url" : "text", t); _what.Clear(); }
+    void PickFile() { var d = new Microsoft.Win32.OpenFileDialog { Title = "Continue a file on the phone" }; if (d.ShowDialog(Win) == true) Hub.SendFiles([d.FileName], null, true); }
+    /// <summary>One switch for each connected phone: may its pictures and PDFs open by themselves.</summary>
+    void Arrivals()
+    {
+        var all = Hub.Phones; var now = string.Join("/", all.Select(p => p.Address + p.Name)); if (now == _who) return; _who = now; _arrival.Children.Clear(); if (all.Count == 0) return;
+        _arrival.Children.Add(Ui.Panel("From the phone", null, Ui.Group("", "", true, [.. all.Select(p => Ui.SwitchRow($"Open what {p.Name} continues here", "A picture or PDF sent with Continue on computer opens when it arrives. Other files never do", Set.OpenOnArrival.Contains(p.Address), v => { Set.OpenOnArrival.Remove(p.Address); if (v) Set.OpenOnArrival.Add(p.Address); Set.Save(); }))]).At(12, 0, 12, 12)));
+    }
     bool Pass(string kind, string t) => kind == "url" ? Hub.OpenOnPhone(t) : Hub.SendText(t, "Handed off to the phone");
     public override void Tick()
     {
-        var all = Hub.History.Handoffs; var now = $"{all.Count}/{(all.Count > 0 ? all[0].At.Ticks : 0)}/{DateTime.Now:HHmm}"; if (now == _shown) return; _shown = now; _list.Children.Clear(); if (all.Count == 0) _list.Children.Add(Ui.Empty("mail-send", "Nothing handed off yet", "Links and text you send appear here."));
+        Arrivals(); var all = Hub.History.Handoffs; var now = $"{all.Count}/{(all.Count > 0 ? all[0].At.Ticks : 0)}/{DateTime.Now:HHmm}"; if (now == _shown) return; _shown = now; _list.Children.Clear(); if (all.Count == 0) _list.Children.Add(Ui.Empty("mail-send", "Nothing handed off yet", "Links and text you send appear here."));
         foreach (var k in all.Take(40)) _list.Children.Add(Ui.ListRow(k.Text.ReplaceLineEndings(" "), $"{(k.Kind == "url" ? "Link" : "Text")} · {Ui.When(k.At)}", k.Kind == "url" ? "insert-link" : "edit-paste", suffix: Ui.Row(2, Ui.Button(null, "mail-send", "flat", () => Pass(k.Kind, k.Text), "Send again"), Ui.Button(null, "user-trash", "flat", () => Hub.History.Remove(k), "Remove"))));
     }
 }

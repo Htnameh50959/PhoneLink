@@ -1293,6 +1293,17 @@ def scroll(child, vexpand=True):
     return window
 
 
+def fit_screen(width, height):
+    """A window size that leaves room for a top bar and a dock on the smallest screen here.
+    Wayland tells a program the size of the screen, not how much of it is free."""
+    display = Gdk.Display.get_default()
+    monitors = display.get_monitors() if display else []
+    for monitor in monitors:
+        screen = monitor.get_geometry()
+        width, height = min(width, screen.width - 40), min(height, screen.height - 170)
+    return max(width, 320), max(height, 480)
+
+
 def clamp(child, size=980):
     return Adw.Clamp(maximum_size=size, tightening_threshold=size - 80, child=child)
 

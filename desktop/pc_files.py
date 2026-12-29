@@ -172,6 +172,14 @@ class PcFiles:
             raise PermissionError("Changes are allowed only inside your home folder")
         return path
 
+    def _home_item(self, path):
+        """Something to rename or move away: the folder it is in must be inside home too.
+        A link elsewhere that points into home isn't ours to change."""
+        path = self._home_dir(path)
+        if os.path.realpath(path) != home() and not inside_home(os.path.dirname(path)):
+            raise PermissionError("Changes are allowed only inside your home folder")
+        return path
+
     def _do_upload(self, msg, phone):
         folder = self._home_dir(msg.get("dir"))
         if not os.path.isdir(folder):
@@ -191,12 +199,14 @@ class PcFiles:
         return {"path": parent}
 
     def _do_rename(self, msg, _phone):
-        path = self._home_dir(msg.get("path"))
+        path = self._home_item(msg.get("path"))
         name = valid_name(msg.get("name"))
         if not name:
             raise ValueError("That isn't a valid name")
         if os.path.realpath(path) == home():
             raise PermissionError("Your home folder can't be renamed")
+        if not os.path.lexists(path):
+            raise FileNotFoundError(path)
         target = os.path.join(os.path.dirname(path), name)
         if os.path.lexists(target):
             raise FileExistsError(target)
@@ -204,7 +214,7 @@ class PcFiles:
         return {"path": os.path.dirname(path)}
 
     def _do_trash(self, msg, _phone):
-        paths = [self._home_dir(p) for p in (msg.get("paths") or [])[:MAX_GET]]
+        paths = [self._home_item(p) for p in (msg.get("paths") or [])[:MAX_GET]]
         if any(os.path.realpath(p) == home() for p in paths):
             raise PermissionError("Your home folder can't be moved to Trash")
         if not paths:

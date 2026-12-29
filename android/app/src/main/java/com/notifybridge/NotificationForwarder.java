@@ -26,15 +26,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /** Android calls this for every notification once "Notification access" is granted. */
 public class NotificationForwarder extends NotificationListenerService {
-    private static final Pattern CODE_LABEL = Pattern.compile(
-            "(?i)(?:code|otp|verification|2fa|two-factor|authentication)[^0-9]{0,20}([0-9]{4,8})"
-                    + "|([0-9]{4,8})[^A-Za-z0-9]{0,20}(?:is your|verification|security|authentication|one[- ]time)");
-    private static final Pattern WEB_LINK = Pattern.compile("https?://[^\\s<>\"']+", Pattern.CASE_INSENSITIVE);
     private static volatile NotificationForwarder active;
 
     private static final class RemoteActions {
@@ -115,10 +109,10 @@ public class NotificationForwarder extends NotificationListenerService {
             j.put("canOpen", Prefs.notificationOpen(this) && n.contentIntent != null);
             j.put("canDismiss", Prefs.notificationDismiss(this));
             j.put("canReply", Prefs.notificationReply(this) && reply != null);
-            String otp = Prefs.shareVerificationCodes(this) ? verificationCode(title + " " + text) : null;
+            String otp = Prefs.shareVerificationCodes(this) ? Rules.code(title + " " + text) : null;
             if (otp != null) j.put("otp", otp);
-            String url = Prefs.notificationLinks(this) ? webLink(text) : null;
-            if (url != null) j.put("url", url);
+            String url = Prefs.notificationLinks(this) ? Rules.firstLink(text) : null;
+            if (url != null && url.length() <= 2048) j.put("url", url);
             // The app's icon (small PNG) so the computer can show it next to the name.
             String icon = appIcon(sbn.getPackageName());
             if (icon != null) j.put("icon", icon);
@@ -360,19 +354,6 @@ public class NotificationForwarder extends NotificationListenerService {
             }
         }
         return null;
-    }
-
-    private static String verificationCode(String text) {
-        Matcher matcher = CODE_LABEL.matcher(text);
-        if (!matcher.find()) return null;
-        return matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
-    }
-
-    private static String webLink(String text) {
-        Matcher matcher = WEB_LINK.matcher(text);
-        if (!matcher.find()) return null;
-        String url = matcher.group().replaceAll("[).,!?;:]+$", "");
-        return url.length() <= 2048 ? url : null;
     }
 
     private String appLabel(StatusBarNotification sbn, Bundle ex) {

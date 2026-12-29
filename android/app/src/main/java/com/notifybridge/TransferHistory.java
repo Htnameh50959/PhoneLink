@@ -94,6 +94,31 @@ final class TransferHistory {
         return list;
     }
 
+    /** The received files of a batch that are still known: {name, content address}. */
+    static synchronized List<String[]> received(Context c, long batchId) {
+        JSONArray all = load(c);
+        List<String[]> out = new ArrayList<>();
+        for (int i = 0; i < all.length(); i++) {
+            JSONObject j = all.optJSONObject(i);
+            if (j == null || j.optLong("batch") != batchId || j.optBoolean("out") || j.optString("uri").isEmpty()) continue;
+            out.add(new String[]{j.optString("name"), j.optString("uri")});
+        }
+        return out;
+    }
+
+    static synchronized void renamed(Context c, String uri, String name) {
+        JSONArray all = load(c);
+        try {
+            for (int i = 0; i < all.length(); i++) {
+                JSONObject j = all.optJSONObject(i);
+                if (j != null && uri.equals(j.optString("uri"))) j.put("name", name);
+            }
+        } catch (JSONException e) {
+            return;
+        }
+        save(c, all);
+    }
+
     static synchronized void clear(Context c) {
         //noinspection ResultOfMethodCallIgnored
         new File(c.getFilesDir(), FILE).delete();

@@ -344,7 +344,7 @@ class DeviceWindow(Adw.ApplicationWindow):
         self.mini_button.set_tooltip_text("Full window" if mini else "Compact window")
         width, height = MINI_SIZE if mini else self._saved_size()
         if not self.is_maximized():
-            self.set_default_size(width, height)
+            self.set_default_size(*theme.fit_screen(width, height))
 
     def toast(self, text):
         if text:
@@ -651,7 +651,7 @@ class DeviceWindow(Adw.ApplicationWindow):
         return max(640, width), max(480, height)
 
     def _restore_size(self):
-        self.set_default_size(*self._saved_size())
+        self.set_default_size(*theme.fit_screen(*self._saved_size()))
 
     def _closing(self, *_args):
         if not self.mini:

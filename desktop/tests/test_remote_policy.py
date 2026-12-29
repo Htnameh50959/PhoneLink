@@ -75,10 +75,13 @@ def test_terminal_permission_defaults_on():
     assert remote_policy({"remote": {"terminal": False}})["terminal"] is False
 
 
-def test_unlock_from_phone_is_allowed_by_default_and_can_be_turned_off():
-    from remote import remote_policy
-    assert remote_policy({})["unlock"] is True
-    assert remote_policy({"remote": {"unlock": False}})["unlock"] is False
+def test_older_phone_apps_are_told_that_unlocking_is_gone():
+    from types import SimpleNamespace
+
+    import pytest
+    from remote import Remote
+    with pytest.raises(RuntimeError, match="no longer unlocks"):
+        Remote._power(SimpleNamespace(log=lambda _m: None), "unlock")
 
 
 def _session_open(viewers=0):

@@ -7,10 +7,11 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
 import discovery  # noqa: E402
 import hub  # noqa: E402
+import plain_session  # noqa: E402
 import theme  # noqa: E402
 from device_window import duration_text, mirror_line  # noqa: E402
 from workspaces import (  # noqa: E402
@@ -364,7 +365,7 @@ class DevicesPage(Page):
         for name, status, implemented, detail in methods:
             row = Gtk.Box(spacing=10, css_classes=["pl-row"])
             row.append(Gtk.Image(
-                icon_name="emblem-ok-symbolic" if implemented else "window-new-symbolic",
+                icon_name="object-select-symbolic" if implemented else "window-new-symbolic",
                 css_classes=["success"] if implemented else ["dim-label"],
             ))
             text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1, hexpand=True)
@@ -430,7 +431,7 @@ class DevicesPage(Page):
             shown = str(value) if reported else "Not reported"
             self.report_rows.append(list_row(
                 name, shown,
-                "emblem-ok-symbolic" if reported else "help-about-symbolic",
+                "object-select-symbolic" if reported else "help-about-symbolic",
                 "good" if reported else "warn",
                 theme.pill("Live" if reported else "Unknown",
                            "good" if reported else "off")))
@@ -491,7 +492,7 @@ class DevicesPage(Page):
     def _row_detail(row):
         if row["online"]:
             phone = row["phone"] or {}
-            parts = ["Internet" if phone.get("route") == "internet" else "Bluetooth"]
+            parts = [hub.route_name(phone)]
             report = phone.get("status") or {}
             if report.get("battery") not in (None, ""):
                 parts.append(hub.battery_text(report).split(" ·")[0])
@@ -792,7 +793,7 @@ class MirrorPage(Page):
         body.append(adaptive_row)
         body.append(theme.label("Lowers the bitrate live when the link can't keep up, and "
                                 "raises it again when it can.", "pl-dim", wrap=True))
-        body.append(theme.button("Apply", "emblem-ok-symbolic", css="suggested-action",
+        body.append(theme.button("Apply", "object-select-symbolic", css="suggested-action",
                                  on_click=lambda _b: self._apply_quality()))
         panel.append(body)
         self.preset_buttons.get(saved.get("preset"), self.preset_buttons["balanced"]).set_active(True)
@@ -896,6 +897,14 @@ def _session_type():
     return "x11" if os.environ.get("DISPLAY") else ""
 
 
+def _screen_sharing():
+    if "GNOME" in _desktop():
+        return True, "GNOME"
+    if plain_session.can_screen(Gio.bus_get_sync(Gio.BusType.SESSION)):
+        return True, "The desktop asks once whether PhoneLink may show the screen"
+    return False, "This desktop doesn't share its screen with apps"
+
+
 def _desktop():
     return (os.environ.get("XDG_CURRENT_DESKTOP") or "").upper()
 
@@ -995,7 +1004,7 @@ class ExtensionPage(Page):
              "pipewiresrc carries the monitor's picture"),
         )
         for name, ok, detail in checks:
-            rows.append(list_row(name, detail, "emblem-ok-symbolic" if ok else "dialog-warning-symbolic",
+            rows.append(list_row(name, detail, "object-select-symbolic" if ok else "dialog-warning-symbolic",
                                  "good" if ok else "warn", theme.pill("Yes" if ok else "No",
                                                                       "good" if ok else "warn")))
         support.append(rows)
@@ -1221,6 +1230,8 @@ class RemotePage(Page):
                     "audio-volume-high-symbolic"),
                    ("power", "Power", "Lock, sleep, restart, shut down, sign out",
                     "system-shutdown-symbolic"),
+                   ("links", "Open links", "Web pages the phone continues here open in the browser",
+                    "web-browser-symbolic"),
                    ("commands", "Your commands", "Commands from ~/.config/phone-notify/commands.json",
                     "system-run-symbolic"),
                    ("terminal", "Terminal", "A shell on this computer, typed from the phone",
@@ -1241,6 +1252,7 @@ class RemotePage(Page):
                        "privacy": False,
                        "timeout_s": 180,
                        "confirm_power": False, **(load_settings().get("remote") or {})}
+        self.policy.setdefault("links", self.policy["power"])     # was part of Power until 1.2.7
         self._signature = None
         columns = Gtk.Box(spacing=16, vexpand=True)
 
@@ -1309,9 +1321,12 @@ class RemotePage(Page):
         right.append(privacy)
         right.append(capability_group(
             "This session", "What remote control relies on",
-            (("Display server", lambda: (_session_type() == "wayland" and "GNOME" in _desktop(),
-                                         f"{_session_type() or 'none'} · {_desktop() or 'unknown'}"
-                                         " (input and capture use Mutter's remote-desktop API)")),
+            (("Pointer and keyboard", lambda: (
+                "GNOME" in _desktop() or plain_session.can_input(),
+                f"{_session_type() or 'none'} · {_desktop() or 'unknown'}"
+                + ("" if "GNOME" in _desktop() or plain_session.can_input()
+                   else ": install PhoneLink's .deb package and restart the computer"))),
+             ("Screen on the phone", _screen_sharing),
              ("Power control", lambda: _probe("systemctl")),
              ("Confirmation dialogs", lambda: _probe("zenity")),
              ("Volume control", lambda: _probe("pactl") if tool_path("pactl") else _probe("wpctl")))))
@@ -1325,10 +1340,8 @@ class RemotePage(Page):
         self.policy["confirm_power"] = self.confirm_row.get_active()
         self.policy["timeout_s"] = self.TIMEOUTS[self.timeout_row.get_selected()][0]
         from notification_policy import load_settings
-        # Only this page's keys: "unlock" is set on the Settings page and must not be
-        # overwritten with the value this page read when it opened.
         saved = dict(load_settings().get("remote") or {})
-        saved.update({key: value for key, value in self.policy.items() if key != "unlock"})
+        saved.update(self.policy)
         self.policy.update(saved)
         try:
             _save_setting("remote", saved)

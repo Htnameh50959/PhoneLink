@@ -21,12 +21,12 @@ install -D -m 644 -t "$LIB/desktop" "$SRC"/desktop/*.py
 install -D -m 644 -t "$LIB/desktop/modules" "$SRC"/desktop/modules/*.py
 install -D -m 644 -t "$LIB/desktop/data" "$SRC/desktop/data/$ICON.svg"
 install -m 755 "$SRC"/desktop/install-{webcam,wifi-direct,dualboot,update}.sh "$LIB/desktop/"
-install -D -m 644 -t "$LIB/desktop/login" "$SRC"/desktop/login/*.py
-install -m 755 "$SRC"/desktop/login/{install,uninstall}.sh "$LIB/desktop/login/"
+# Only to take away the login-screen unlock that versions up to 1.3 could set up.
+install -D -m 755 -t "$LIB/desktop/login" "$SRC/desktop/login/uninstall.sh"
 install -D -m 644 -t "$LIB/cloudflare/relay-worker" "$SRC"/cloudflare/relay-worker/{worker.js,wrangler.toml}
 install -m 755 "$SRC/cloudflare/deploy.sh" "$LIB/cloudflare/"
 install -m 755 "$SRC/setup.sh" "$HERE/receiver-on.sh" "$HERE/extension-on.py" "$LIB/"
-install -m 644 "$SRC/NotifyBridge.apk" "$LIB/"
+install -m 644 "$SRC/NotifyBridge.apk" "$HERE/60-phonelink-uinput.rules" "$LIB/"
 echo "$VERSION" >"$LIB/VERSION"
 install -D -m 644 "$SRC/desktop/data/$ICON.svg" "$ROOT/usr/share/icons/hicolor/scalable/apps/$ICON.svg"
 install -D -m 644 -t "$ROOT/usr/share/doc/phonelink" "$SRC/README.md"
@@ -58,15 +58,12 @@ change(lib / "desktop/setup_guide.py",
         "On the computer PhoneLink is installed already: it's in the "),
        ("app menu and starts the receiver at every login (no sudo).", "app menu, and its receiver starts at every login."),
        ("sudo desktop/install-wifi-direct.sh", f"sudo {AT}/install-wifi-direct.sh"),
-       ("sudo bash desktop/login/", f"sudo bash {AT}/login/"),
        ("./setup.sh remote", "phonelink-setup remote"))
 change(lib / "desktop/remote_access.py", ("./setup.sh remote", "phonelink-setup remote"))
 change(lib / "desktop/fastlink.py", ("sudo desktop/install-wifi-direct.sh", f"sudo {AT}/install-wifi-direct.sh"))
 change(lib / "desktop/modules/system.py", ("./setup.sh remote in the PhoneLink folder", "phonelink-setup remote in a terminal"))
-change(lib / "desktop/login/phonelink_login.py", ("installed by install.sh into", "installed by login/install.sh into"))
 change(lib / "setup.sh",
        ("./setup.sh", "phonelink-setup"),
-       ("sudo bash desktop/login/", f"sudo bash {AT}/login/"),
        # The package did these two; "app" would make a copy in the home folder that hides the package's.
        ("STEPS=(deps app phone", "STEPS=(phone"),
        ("deps|app|phone|", "phone|"),
@@ -74,9 +71,9 @@ change(lib / "setup.sh",
        ("#   deps       the packages PhoneLink needs, only the missing ones (sudo; apt: Ubuntu, Mint, Debian)\n", ""),
        ("#   app        the computer side: receiver, PhoneLink in the app menu, top-bar menu (no sudo)\n", ""),
        ("All but deps are also buttons", "They are also buttons"),
-       ("sed -n '2,21p'", "sed -n '2,19p'"),
-       ("PhoneLink setup: eight steps", "PhoneLink setup: six steps"),
-       *((f'bold "{n}. ', f'bold "{n - 2}. ') for n in range(3, 9)))
+       ("sed -n '2,20p'", "sed -n '2,18p'"),
+       ("PhoneLink setup: seven steps", "PhoneLink setup: five steps"),
+       *((f'bold "{n}. ', f'bold "{n - 2}. ') for n in range(3, 8)))
 # wrangler writes next to its project, which only root can do here
 change(lib / "cloudflare/deploy.sh",
        ('cd "$DIR/relay-worker"\n',
@@ -120,8 +117,8 @@ Installed-Size: $(du -sk --exclude=DEBIAN "$ROOT" | cut -f1)
 Section: utils
 Priority: optional
 Homepage: https://github.com/Htnameh50959/PhoneLink
-Depends: python3, python3-gi, python3-gi-cairo, python3-dbus, python3-qrcode, python3-cryptography, python3-websockets, bluez, libnotify-bin, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-ayatanaappindicator3-0.1, libglib2.0-bin, xdg-utils
-Recommends: gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-tools, gstreamer1.0-libav, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-pipewire, adb, network-manager, avahi-daemon, avahi-utils, dnsmasq-base, iw, iproute2, wl-clipboard, xclip, playerctl, pulseaudio-utils, zenity, pkexec
+Depends: python3, python3-gi, python3-gi-cairo, python3-dbus, python3-qrcode, python3-cryptography, python3-websockets, bluez, libnotify-bin, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-ayatanaappindicator3-0.1, gir1.2-secret-1, libglib2.0-bin, xdg-utils, wl-clipboard | xclip, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-pipewire, python3-evdev, libxkbcommon0
+Recommends: gstreamer1.0-tools, gstreamer1.0-plugins-ugly, adb, network-manager, avahi-daemon, avahi-utils, dnsmasq-base, iw, iproute2, wl-clipboard, xclip, playerctl, pulseaudio-utils, zenity, pkexec, gnome-keyring | kwalletmanager
 Suggests: gnome-shell, v4l2loopback-dkms, python3-hivex
 Description: Android phone's notifications, files and clipboard on this computer
  Connects an Android phone over Bluetooth and Wi-Fi: notifications, calls,
@@ -135,6 +132,21 @@ cat >"$ROOT/DEBIAN/postinst" <<'EOF'
 set -e
 [ "$1" = configure ] || exit 0
 py3compile -p phonelink /usr/share/phonelink || true
+# Touchpad and keyboard from the phone go through /dev/uinput where GNOME's own way is missing.
+# A computer with only GNOME doesn't need that access, so it doesn't get it.
+RULE=/etc/udev/rules.d/60-phonelink-uinput.rules
+if ! command -v gnome-shell >/dev/null 2>&1 || command -v cutefish-compositor >/dev/null 2>&1; then
+    mkdir -p /etc/udev/rules.d /etc/modules-load.d
+    cp /usr/share/phonelink/60-phonelink-uinput.rules "$RULE"
+    echo uinput >/etc/modules-load.d/phonelink-uinput.conf
+    modprobe uinput 2>/dev/null || true
+    if [ -d /run/udev ]; then
+        udevadm control --reload 2>/dev/null || true
+        udevadm trigger --settle --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+    fi
+else
+    rm -f "$RULE" /etc/modules-load.d/phonelink-uinput.conf
+fi
 # An update: receivers that are running take the new version
 if [ -n "$2" ] && [ -d /run/systemd/system ]; then
     for uid in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $1}'); do
@@ -169,6 +181,11 @@ if [ "$1" = remove ]; then
         systemctl daemon-reload 2>/dev/null || true
     fi
     rm -f /etc/modprobe.d/phonelink-webcam.conf /etc/modules-load.d/phonelink-webcam.conf
+    if [ -e /etc/udev/rules.d/60-phonelink-uinput.rules ]; then
+        rm -f /etc/udev/rules.d/60-phonelink-uinput.rules /etc/modules-load.d/phonelink-uinput.conf
+        udevadm control --reload 2>/dev/null || true
+        udevadm trigger --subsystem-match=misc --sysname-match=uinput 2>/dev/null || true
+    fi
 fi
 py3clean -p phonelink 2>/dev/null || true
 find /usr/share/phonelink /usr/share/gnome-shell/extensions/phone-link@hemanth -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true

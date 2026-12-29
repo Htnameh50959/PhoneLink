@@ -35,10 +35,10 @@ import java.nio.charset.StandardCharsets;
  */
 public class GuideActivity extends Activity {
 
-    /** Icons for the sections, in setup_guide.py's order (extra sections get the last one). */
+    /** Icons for the sections; every system's guide starts with these, in this order. */
     private static final int[] ICONS = {R.drawable.ic_laptop, R.drawable.ic_bell, R.drawable.ic_clipboard,
             R.drawable.ic_folder, R.drawable.ic_mouse, R.drawable.ic_desktop, R.drawable.ic_lock,
-            R.drawable.ic_lock, R.drawable.ic_refresh};
+            R.drawable.ic_link, R.drawable.ic_refresh};
     private static final Ui.Hue[] HUES = {Ui.Hue.BLUE, Ui.Hue.RED, Ui.Hue.ORANGE, Ui.Hue.GREEN,
             Ui.Hue.INDIGO, Ui.Hue.CYAN, Ui.Hue.ORANGE, Ui.Hue.PURPLE, Ui.Hue.GREY};
 
@@ -71,7 +71,7 @@ public class GuideActivity extends Activity {
         list.addView(title);
         TextView sub = Ui.text(this, 14, R.color.text2, false);
         sub.setText("How to set up and use every feature on the phone and on " + Prefs.deviceName(this)
-                + ". Tap a command to copy it.");
+                + " (" + Prefs.systemOrGuess(this).shortName() + "). Tap a command to copy it.");
         sub.setLineSpacing(dp(2), 1f);
         sub.setPadding(dp(2), dp(4), 0, dp(20));
         list.addView(sub);
@@ -205,12 +205,6 @@ public class GuideActivity extends Activity {
                     if (!Prefs.remoteControl(this)) toast("Turn on Computer controls in Features first");
                     else startActivity(new Intent(this, RemoteActivity.class));
                     break;
-                case "login_unlock":
-                    startActivity(new Intent(this, LoginUnlockActivity.class));
-                    break;
-                case "add_tile":
-                    addTile();
-                    break;
                 default:
                     toast("Not available on this phone");
             }
@@ -224,22 +218,6 @@ public class GuideActivity extends Activity {
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
     }
 
-    /** Offer the "Unlock laptop" Quick Settings tile (Android 13+ asks in one tap). */
-    private void addTile() {
-        if (Build.VERSION.SDK_INT >= 33) {
-            StatusBarManager sbm = getSystemService(StatusBarManager.class);
-            if (sbm != null) {
-                sbm.requestAddTileService(new ComponentName(this, LoginTileService.class), "Unlock laptop",
-                        Icon.createWithResource(this, R.drawable.ic_lock), getMainExecutor(),
-                        result -> toast(result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED
-                                || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED
-                                ? "Unlock laptop is in Quick Settings" : "Not added"));
-                return;
-            }
-        }
-        toast("Pull down Quick Settings › edit (pencil) › drag in Unlock laptop");
-    }
-
     private void toast(String s) {
         Toast.makeText(this, s, Toast.LENGTH_LONG).show();
     }
@@ -250,7 +228,9 @@ public class GuideActivity extends Activity {
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return new JSONArray(out.toString(StandardCharsets.UTF_8.name()));
+            JSONArray guide = new JSONObject(out.toString(StandardCharsets.UTF_8.name()))
+                    .optJSONArray(Prefs.systemOrGuess(this).guide);
+            return guide == null ? new JSONArray() : guide;
         } catch (Exception e) {
             return new JSONArray();
         }

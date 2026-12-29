@@ -142,7 +142,7 @@ public sealed class MainWindow : Window
     void Refresh()
     {
         if (!IsLoaded && _at.Length == 0) return;
-        bool on = Hub.Phone != null; _state.SetPill(on ? Hub.Phone!.Internet ? "Internet" : "Bluetooth" : Hub.BluetoothProblem.Length > 0 ? "Bluetooth off" : "Waiting for phone", on ? "good" : Hub.BluetoothProblem.Length > 0 ? "off" : "warn"); _dot.SetDot(on ? "good" : "warn"); _dot.ToolTip = Hub.Phone?.Name ?? (Hub.BluetoothProblem.Length > 0 ? Hub.BluetoothProblem : "Running · no phone");
+        bool on = Hub.Phone != null; _state.SetPill(on ? Hub.Phone!.Lan ? "Wi-Fi" : Hub.Phone.Internet ? "Internet" : "Bluetooth" : Hub.BluetoothProblem.Length > 0 ? "Bluetooth off" : "Waiting for phone", on ? "good" : Hub.BluetoothProblem.Length > 0 ? "off" : "warn"); _dot.SetDot(on ? "good" : "warn"); _dot.ToolTip = Hub.Phone?.Name ?? (Hub.BluetoothProblem.Length > 0 ? Hub.BluetoothProblem : "Running · no phone");
         var now = string.Join("|", Hub.Phones.Select(p => p.Address + p.Name)) + "/" + Hub.Phone?.Address;
         if (now != _phonesShown) { _phonesShown = now; _filling = true; _phones.ItemsSource = on ? Hub.Phones.Select(p => p.Name).ToList() : ["No phone"]; _phones.SelectedIndex = on ? Math.Max(0, Hub.Phones.ToList().IndexOf(Hub.Phone!)) : 0; _phones.IsEnabled = on; _filling = false; }
         int unread = Hub.Notes.Count(n => n.At > Hub.Settings.NotesSeen); _bell.Ink(unread > 0 ? "accent_ink" : "text"); _bell.ToolTip = unread > 0 ? $"{unread} new notification{(unread == 1 ? "" : "s")}" : "Notifications";

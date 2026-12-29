@@ -1,6 +1,6 @@
 # PhoneLink
 
-Your Android phone's notifications on your Linux PC, over Bluetooth. No internet, Wi-Fi or account needed.
+Your Android phone's notifications on your Linux or Windows PC, over Bluetooth. No internet, Wi-Fi or account needed.
 
 - **`android/`**: the **PhoneLink** phone app. It reads your notifications and sends them to the PC.
 - **`desktop/`**: the **PhoneLink** receiver for the PC. It shows each notification as a desktop pop-up, and has a small window showing the connection and recent notifications.
@@ -13,32 +13,34 @@ Your Android phone's notifications on your Linux PC, over Bluetooth. No internet
 - On the PC: BlueZ, Python 3 with `dbus` and GObject, and `notify-send`. On Ubuntu:
 
   ```sh
-  sudo apt install bluez python3-dbus python3-gi python3-qrcode gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 libnotify-bin
+  sudo apt install bluez python3-dbus python3-gi python3-qrcode gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 gir1.2-secret-1 libnotify-bin
   ```
 
   The PhoneLink window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer. Some sidebar pages use optional tools: `sudo apt install playerctl` for **Media**, `sudo apt install wl-clipboard` for clipboard history on Wayland (`xclip` on X11), `sudo apt install avahi-utils` so the receiver can advertise `_phonelink._tcp` for **Find computers on this network**, and `sudo apt install android-tools-adb` to list USB-attached phones (detection only).
 
 ## Install
 
-**Quickest:** pair the phone and the PC in Bluetooth settings, plug the phone in over USB (USB debugging on), then run:
+**One file for Windows and Linux:** [Install-PhoneLink.cmd](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.3.1/Install-PhoneLink.cmd) finds the newest version for the computer it runs on, checks it and installs it. In Windows double-click it. In Linux (Ubuntu, Mint, Debian, GleamOS) run `bash Install-PhoneLink.cmd` in its folder.
+
+From this folder, **quickest:** pair the phone and the PC in Bluetooth settings, plug the phone in over USB (USB debugging on), then run:
 
 ```sh
 ./setup.sh            # every step below, asking before each
-./setup.sh --help     # or only some: deps app phone clipboard wifi webcam login remote
+./setup.sh --help     # or only some: deps app phone clipboard wifi webcam remote
 ```
 
-It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the missing ones), the PC side, the phone app, the phone's one-time permissions, the Wi-Fi Direct helper, the webcam device, login-screen unlock and internet access. Each step can be run again. All but the packages are also buttons in **PhoneLink › Setup guide** on the phone and **Settings › Setup guide** on the PC. The manual steps follow.
+It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the missing ones), the PC side, the phone app, the phone's one-time permissions, the Wi-Fi Direct helper, the webcam device and internet access. Each step can be run again. All but the packages are also buttons in **PhoneLink › Setup guide** on the phone and **Settings › Setup guide** on the PC. The manual steps follow.
 
 ### As a .deb package (Ubuntu 24.04, Mint 22, Debian 13 and newer)
 
-**[⬇ Download phonelink_1.2.7_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.2.7/phonelink_1.2.7_all.deb)**, then `sudo apt install ./phonelink_1.2.7_all.deb` in the folder it's in. Or build it yourself:
+**[⬇ Download phonelink_1.3.1_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.3.1/phonelink_1.3.1_all.deb)**, then `sudo apt install ./phonelink_1.3.1_all.deb` in the folder it's in. Or build it yourself:
 
 ```sh
 packaging/build-deb.sh          # makes dist/phonelink_VERSION_all.deb
 sudo apt install ./dist/phonelink_VERSION_all.deb
 ```
 
-Then open **PhoneLink** from the app menu, and log out and back in for GNOME's top-bar menu. `phonelink-setup` takes the place of `./setup.sh`: the phone app over USB, Wi-Fi Direct, webcam, login-screen unlock and internet access. Remove it with `sudo apt remove phonelink`.
+Then open **PhoneLink** from the app menu, and log out and back in for GNOME's top-bar menu. `phonelink-setup` takes the place of `./setup.sh`: the phone app over USB, Wi-Fi Direct, webcam and internet access. Remove it with `sudo apt remove phonelink`.
 
 Installed from this folder before? Run `desktop/uninstall.sh` first: those copies in your home folder would be used instead of the package's.
 
@@ -120,11 +122,15 @@ The phone app's **Features** section gives each capability its own on/off switch
 | Notifications & calls | Dismiss notifications | Lets the computer dismiss a notification on both devices. |
 | Notifications & calls | Reply to notifications | Enables inline replies when the phone app supports them. |
 | Notifications & calls | Open notification links | Sends web links from notifications for opening on the computer. |
-| Notifications & calls | Share verification codes | Includes detected OTP codes in forwarded notifications. |
-| Clipboard sync | Sync text clipboard | Copies text between the phone and computer. |
-| Clipboard sync | Sync image clipboard | Copies supported PNG, JPEG and WebP images up to 1 MB. |
+| Notifications & calls | Share verification codes | A one-time code found in a notification goes to the computer's clipboard for a minute, with the sender shown. |
+| Clipboard sync | Send copied text | What you copy on the phone, to paste on the computer. |
+| Clipboard sync | Send copied pictures | The same for pictures. The phone makes those over 1 MB smaller first. |
+| Clipboard sync | Receive copied text | What you copy on the computer, to paste on the phone. |
+| Clipboard sync | Receive copied pictures | PNG, JPEG and WebP up to 1 MB. |
+| Clipboard sync | Clipboard history | The computer's history on the phone: copy, open links, pin. |
 | File transfer | Send files and photos | Enables sending files from the phone to the computer. |
 | File transfer | Receive files and photos | Enables receiving files sent from the computer. |
+| File transfer | Open what is continued here | A picture or PDF the chosen computer sends with **Continue on phone** opens by itself. Off unless you turn it on, for each computer apart. |
 | Computer controls | Computer touchpad | Moves/clicks the computer pointer and scrolls. |
 | Computer controls | Computer keyboard | Types and sends keyboard shortcuts to the computer. |
 | Computer controls | View computer screen | Streams the computer screen to the phone for viewing and touch control. |
@@ -150,7 +156,7 @@ Keep the phone and computer paired and connected before testing. In the phone ap
 | Category | How to use and safely test |
 |---|---|
 | **Notifications & calls** | Turn on **Forward notifications**, then tap **Send test** on the app's main screen; the test notification should appear on the computer. To test real notification forwarding, create a harmless notification on the phone. For **Ongoing notifications**, start a music playback or download and confirm its ongoing notification appears. Test **Open**, **Dismiss**, **Reply**, and **Open notification links** with a non-sensitive notification that offers the relevant action; replies only work for apps that expose Android inline replies, and link opening needs a web link in the notification. For **Calls on computer**, grant the requested phone/call permissions and test only with a consenting caller or a test call; the computer should show the call and available controls. **Share verification codes** can expose sensitive codes to the paired computer, so leave it off unless you need it and do not test it with a real login code. |
-| **Clipboard sync** | Enable **Sync text clipboard** or **Sync image clipboard**, then copy harmless sample text or an image on one device and paste on the other. Phone → computer is automatic after the one-time USB setup under "Sending files and the clipboard". Image sync supports PNG, JPEG, and WebP up to 1 MB. |
+| **Clipboard sync** | Turn on the directions you want, then copy harmless sample text or an image on one device and paste on the other. Phone → computer is automatic after the one-time USB setup under "Sending files and the clipboard". Pictures are PNG, JPEG or WebP up to 1 MB on the way; the phone shrinks larger ones. |
 | **File transfer** | Enable the direction you need. To send from the phone, use Android Share and choose **PhoneLink**; to receive, send a small, non-private test file from the computer. Check the destination in `~/Downloads/Phone` on the computer or **Download/PhoneLink** on the phone. Computer-to-phone transfers also need the PC Wi-Fi Direct helper installed. The phone's **Transfers** screen can show or cancel active transfers. |
 | **Computer controls** | Open **Remote control** on the phone. **Touchpad**, **Keyboard**, **Screen**, **Media**, and **Slides** use their matching tabs; first test pointer and typing in a harmless text editor, screen viewing with no private content visible, media with a disposable audio/video track, and slides with a test presentation. **Open URL on computer** sends a safe `https://` link to the computer browser. **Power** controls and **Custom commands** can cause significant changes on the computer: do not use restart, shut down, sign out, or an unfamiliar command as a test. Custom commands only work when configured on the computer in `~/.config/phone-notify/commands.json`. Remote desktop controls require a supported GNOME session. |
 | **Phone controls** | **Share phone screen**: start a screen-sharing request from the computer and approve Android's screen-capture prompt on the phone. **Control phone from computer**: enable PhoneLink under Android Accessibility settings, then test touch or typing only on a harmless screen; without the `WRITE_SECURE_SETTINGS` grant the Android service stays enabled in system settings (PhoneLink blocks its own controls when the switch is off); with it, PhoneLink turns the service on only during a control session. **Ring phone remotely**: start ringing from the computer and use its stop control. **Control phone media**: play a test track and use the computer's media controls. **Open links on phone**: send a safe `https://` link from the computer and confirm Android opens it. **Share phone status**: check the computer's Phone section for battery, charging, and signal. |
@@ -166,7 +172,8 @@ The Android debug build and installation succeeded. In the connected test setup,
 |---|---|
 | Phone → PC | Share any files or photos to **PhoneLink** ("Send to computer"). They arrive in `~/Downloads/Phone`. |
 | PC → phone | **Send files** in the PhoneLink window, right-click → **Scripts → Send to phone** in Files, or `desktop/phone_send.py FILE...`. They arrive in **Download/PhoneLink** on the phone. |
-| Clipboard | Copy on one device and paste on the other. Phone → computer is automatic after the one-time setup below; without it, it works only while PhoneLink is open (or with **Send clipboard to computer** / the share sheet). Switch it off in the phone app. |
+| Continue | See "Continue on another device" below. |
+| Clipboard | Copy text or a picture on one device and paste on the other. Phone → computer is automatic after the one-time setup below; without it, it works only while PhoneLink is open (or with **Send clipboard to computer** / the share sheet). Switch it off in the phone app. |
 
 **One-time phone setup over USB** (Android 10+ hides copies from apps in the background):
 
@@ -174,13 +181,60 @@ The Android debug build and installation succeeded. In the connected test setup,
 adb shell pm grant com.notifybridge android.permission.READ_LOGS              # notice copies in any app
 adb shell appops set com.notifybridge SYSTEM_ALERT_WINDOW allow               # read them without a tap
 adb shell pm grant com.notifybridge android.permission.WRITE_SECURE_SETTINGS  # Accessibility only during control
+adb shell cmd appops set com.notifybridge RECEIVE_SENSITIVE_NOTIFICATIONS allow   # one-time codes, Android 15 and newer
 ```
 
 Open PhoneLink once afterwards; Android 13+ asks to allow log access (answer **Allow**; it asks again after a reboot or when the app is restarted). Android 12+ shows a short "PhoneLink pasted from your clipboard" note on each copy it sends.
 
+Android 15 and newer hide notifications with one-time codes from apps, which then see "Sensitive notification content hidden" instead. The last command allows PhoneLink to see them; older versions don't have it and need nothing.
+
+**Clipboard history.** The computer keeps the last 100 copied texts, encrypted, with the key in the desktop's own key store (GNOME Keyring, KWallet or KeePassXC on Linux; Windows' data protection on Windows). Without a key store nothing is kept. Passwords, keys and card numbers are never kept; codes and text that an app marked as private leave after 10 minutes. Pinned entries stay. The phone shows the same list and keeps an encrypted copy of it for when the computer is away; turn that off on the computer's **Super Clipboard** page.
+
 **Payment apps ("risky app" warning).** UPI and banking apps warn about any app whose Accessibility service is on. With `WRITE_SECURE_SETTINGS` granted, PhoneLink turns its Accessibility service on only while the computer controls the phone (mirror with control, shared mouse) and turns it off 10 s after. Payment apps will still warn during a mirror or control session, and that warning is correct. Without that grant, the service stays on as long as you leave it on in Settings › Accessibility, so turn it off there when you aren't using control.
 
 Like LocalSend, every file travels on a connection of its own, three at a time, so several files share the link's full speed and notifications never wait behind a big file.
+
+## Continue on another device
+
+- **From the phone:** Share, or select text, and choose **Continue on computer**. A link opens in the computer's browser, text goes to its clipboard, and a single picture or PDF opens when it arrives, if you turned that on for the phone on the computer's **Task Handoff** page.
+- **From the computer:** copy a link, text, a picture or files, then press `Super+Alt+C` (GNOME) or `Win+Alt+C` (Windows), or use **Continue on phone** in the menus. On other desktops, give `desktop/phone_send.py --continue` a shortcut in the keyboard settings. Links open on the phone; a picture or PDF does too, if **Open what is continued here** is on in the phone app.
+
+Only `http` and `https` links are opened, and the receiving side checks them again. Files open by themselves only one at a time and only if they really are a picture or a PDF. When Android doesn't let PhoneLink open a screen from the background, a notification offers it: tap to open.
+
+## When Bluetooth isn't connected
+
+The phone goes on by itself, at once: over the same Wi-Fi if the computer is there, else over the internet if you set that up. Bluetooth takes over again when it's back.
+
+- **Once first over Bluetooth:** the phone gets its key for this computer that way. That happens by itself, once PhoneLink is 1.3.1 or newer on the computer and 1.7 or newer on the phone.
+- Nothing to set up for Wi-Fi. A guest Wi-Fi often keeps devices apart; the phone's hotspot works. With a firewall on the computer, allow TCP ports 53318 and 53321.
+- The Wi-Fi link is encrypted with that key, and whoever doesn't have it gets no answer. To turn it off: `"wifi_link": false` in `~/.config/phone-notify/settings.json`.
+- **Lock PC on disconnect** still goes by Bluetooth: that tells whether you walked away.
+
+## What the computer runs
+
+The phone app fits itself to the computer: names of keys (⌘ Cmd and Option on GleamOS, ⊞ Win on Windows), a row of that system's own shortcuts, help and the setup guide. The computer says what it runs when it connects; you can also choose it under **Computer runs** on the app's home screen. With two systems on one computer, each keeps its own keys.
+
+## GleamOS and other desktops without GNOME
+
+PhoneLink runs on GleamOS (the Cutefish desktop) too. Notifications, codes, calls, files, clipboard, history, links, ringing, media, volume, locking the screen, and **touchpad, keyboard and screen from the phone** don't need GNOME.
+
+- **Touchpad and keyboard** use a virtual mouse and keyboard. The .deb package gives the person at the computer access to `/dev/uinput` for that, on computers without GNOME and on GleamOS. Any program that person runs can then do the same. Nothing is typed or clicked while the screen is locked.
+- **Screen:** the first time you open **Screen** on the phone, the computer asks whether PhoneLink may show it. Click **Share**. It remembers that; if you stop the sharing on the computer, it asks again.
+
+What does need GNOME:
+
+- **The second screen.** Other desktops don't let PhoneLink add a monitor.
+- **The touchpad gestures of Laptop Gestures**, made on the phone.
+- **Hearing of each copy.** With automatic computer-to-phone clipboard sync on, PhoneLink looks at the clipboard every two seconds there instead, while a phone is connected and the screen is unlocked. Of several copies within two seconds only the last is sent.
+- **The top-bar menu and its shortcuts.** For "Continue on phone", give this command a shortcut in the keyboard settings: `python3 /usr/share/phonelink/desktop/phone_send.py --continue`.
+
+GleamOS doesn't install a package's recommended packages. For everything optional too: `sudo apt install --install-recommends ./phonelink_*_all.deb`.
+
+## Names
+
+- **⋮ › Rename computer** in the phone app: what the computer is called on the phone.
+- **⋮ › Rename this phone**: what computers call the phone. A name you gave the phone on a computer stays there.
+- **Files:** hold a received file in **Transfers** (or tap it in the history there) to rename it. Computer files are renamed from the phone too: hold one, then **Rename**.
 
 ## Calls on the computer
 
@@ -285,13 +339,15 @@ journalctl --user -u phone-notify.service -f
 
 **Files or notifications don't arrive while the phone app is closed (vivo, Xiaomi, Oppo, Samsung…).** The phone is closing the app to save battery. In PhoneLink's **Setup**, allow **Work with the app closed**. On these phones also allow **Autostart** and background activity for PhoneLink in the phone's own settings. While it waits for the computer, PhoneLink keeps a "Waiting for …" notice: that is what lets it stay ready.
 
-**Notifications while connected over the internet.** They stay off the internet and arrive once Bluetooth is back (the newest 200).
+**Notifications while connected over the internet.** They stay off the internet and arrive once Bluetooth or the same Wi-Fi is back (the newest 200).
 
 **The phone talks to one computer at a time.** Notifications and files go to the computer chosen in the app; use **Switch** to change it.
 
 **Notifications from one app are missing.** Ongoing ones (music, downloads, navigation) are skipped unless you turn them on in the app.
 
 ## Uninstall
+
+Unlocking the computer from the phone was removed in 1.3.1. If you had set it up at the login screen, take it away with `sudo bash desktop/login/uninstall.sh` (.deb: `sudo bash /usr/share/phonelink/desktop/login/uninstall.sh`).
 
 On the PC:
 
@@ -310,7 +366,7 @@ sudo rm -r /etc/systemd/system/notifybridge-p2p.service /usr/local/lib/notifybri
 
 ## Privacy
 
-Notifications, files, the clipboard and remote control go straight between your phone and your PC, over Bluetooth or a private Wi-Fi Direct link. Nothing goes over the internet, and nothing is sent anywhere else. Pointer, keys and commands only come over the paired Bluetooth link. The screen is only sent to a request carrying a one-time token the phone sent over that link first. The Wi-Fi Direct link uses WPA2 with a fresh password each time, and the PC only accepts connections carrying the one-time token it sent over Bluetooth.
+Notifications, files, the clipboard and remote control go straight between your phone and your PC, over Bluetooth, your own Wi-Fi or a private Wi-Fi Direct link. Nothing goes over the internet unless you set up internet access, and then it is encrypted between the two. Pointer, keys and commands only come over the paired Bluetooth link or a link encrypted with the key given over it. The screen is only sent to a request carrying a one-time token the phone sent over that link first. The Wi-Fi Direct link uses WPA2 with a fresh password each time, and the PC only accepts connections carrying the one-time token it sent over Bluetooth.
 
 ## Rebuild the phone app
 

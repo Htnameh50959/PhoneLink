@@ -177,6 +177,6 @@ def test_record_clipboard_masks_secrets_and_skips_repeats(tmp_path):
     assert hub.record_clipboard("hello", "PC", path=path) is None          # same copy twice
     shown = hub.record_clipboard("4111 1111 1111 1111", "Phone · vivo", path=path)
     assert shown.startswith("Hidden: looked like a card number")
-    rows = sqlite3.connect(path).execute(
-        "SELECT content, source FROM clipboard_history ORDER BY id").fetchall()
-    assert rows == [("hello", "PC"), (shown, "Phone · vivo")]
+    rows = hub.clipboard_rows(sqlite3.connect(path))
+    assert sorted((r["content"], r["source"]) for r in rows) == [(shown, "Phone · vivo"), ("hello", "PC")]
+    assert b"hello" not in open(path, "rb").read()
