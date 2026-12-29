@@ -71,19 +71,20 @@ def test_sent_before_the_key(right_key):
         def __init__(self, sock, name): self.sock, self.name = sock, name
         def send(self, message): self.sock.sendall(json.dumps(message).encode() + b"\n")
 
+    computer = "11:22:33:44:55:66"      # signs with the computer's address, is known by its own
     names = dict(os=os, socket=socket, json=json, datetime=datetime, session_layer=session, BtLink=Link, connected={},
                  bridge=MagicMock(), session_ledger=MagicMock(), write_state=lambda: None, log=lambda *_: None,
                  mark_verified=lambda *_: None, deliver=lambda message, *_: got.append(message["title"]))
     exec(compile(ast.Module(body, []), "receiver", "exec"), names)
     ours, phone = socket.socketpair()
-    worker = threading.Thread(target=names["handle_connection"], args=(ours.detach(), "Phone", address, secret), daemon=True)
+    worker = threading.Thread(target=names["handle_connection"], args=(ours.detach(), "Phone", address, [(secret, computer)]), daemon=True)
     worker.start()
     phone.settimeout(5)
     with phone, phone.makefile("rb") as lines:
         nonce = json.loads(lines.readline())["nonce"]
         say = lambda **m: phone.sendall(json.dumps(m).encode() + b"\n")
         say(type="notification", title="early")
-        say(type="auth_response", nonce=nonce, mac=session.response_mac(secret if right_key else "cd" * 32, nonce, address))
+        say(type="auth_response", nonce=nonce, mac=session.response_mac(secret if right_key else "cd" * 32, nonce, computer))
         assert json.loads(lines.readline())["type"] == ("auth_ok" if right_key else "auth_failed")
         if right_key:
             say(type="notification", title="late")

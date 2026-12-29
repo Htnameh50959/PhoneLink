@@ -628,9 +628,7 @@ class SettingsPage(Page):
         for address, info in sorted(trusted.items()):
             info = info if isinstance(info, dict) else {}
             name = info.get("name") or address
-            if info.get("pending"):
-                state = "Pairing pending"
-            elif session_layer.trust_mode(info) == "session":
+            if session_layer.trust_mode(info) == "session":
                 verified = info.get("verified")
                 state = "Session key" + (f", verified {hub.when(verified)}" if verified else "")
             else:
@@ -640,9 +638,8 @@ class SettingsPage(Page):
             row.add_prefix(Gtk.Image(icon_name="phone-symbolic"))
             mode = session_layer.trust_mode(info)
             row.add_suffix(theme.pill(
-                "Key" if mode == "session" and not info.get("pending") else
-                ("Pending" if info.get("pending") else "Address"),
-                "good" if mode == "session" and not info.get("pending") else "warn"))
+                "Key" if mode == "session" else "Address",
+                "good" if mode == "session" else "warn"))
             row.add_suffix(theme.button(
                 "Remove", css="destructive-action",
                 on_click=lambda _b, a=address: self._forget(a)))

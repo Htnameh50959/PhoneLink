@@ -50,7 +50,8 @@ def test_code_without_secret_is_rejected():
 def test_expired_code_is_flagged():
     expired = session.PairingCode(ADDRESS, "PC", ttl=1)
     expired.expires = time.time() - 5
-    assert session.parse_code(expired.payload())["expired"] is True
+    assert session.parse_code(expired.payload() + f"|{int(expired.expires)}")["expired"] is True   # older codes say when
+    assert session.parse_code(expired.payload())["expired"] is False    # new ones don't: the clocks may differ
     entry = expired.entry()
     assert session.entry_problem(entry) == "the pairing code expired"
 

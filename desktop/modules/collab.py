@@ -499,8 +499,6 @@ class DevicesPage(Page):
             if verdict.get("score") is not None:
                 parts.append(f"{verdict['label']} link")
             return " · ".join(parts)
-        if (row.get("trust") or {}).get("pending"):
-            return "Pairing pending"
         summary = hub.session_summary(row["address"]) if row.get("address") else {}
         last = hub.when(summary.get("last_at")) if summary.get("last_at") else ""
         return f"Offline · seen {last}" if last else "Offline"

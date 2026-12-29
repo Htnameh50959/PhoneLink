@@ -72,9 +72,18 @@ final class BluetoothSender {
     private Thread worker;
     private Thread keeper;
 
-    private BluetoothSocket socket;
+    /*
+     * Connecting holds this object's lock for as long as the radio tries (many seconds when the
+     * computer is away). So nothing the screen calls may wait for that lock: Android shows a
+     * black screen while the app can't draw. "threads" guards only the starting of threads.
+     */
+    private final Object threads = new Object();
+    private volatile BluetoothSocket socket;
+    private volatile BluetoothSocket connecting;
     private OutputStream out;
-    private String connectedAddress;
+    private volatile String connectedAddress;
+    /** Close what is open before connecting again: another computer or key was chosen. */
+    private volatile boolean renew;
 
     private volatile State state = State.IDLE;
     private volatile String lastError;
@@ -226,6 +235,20 @@ final class BluetoothSender {
     }
 
     /**
+     * An open connection isn't a yes: the computer may still refuse this phone.
+     * Null once it accepted us, otherwise why not.
+     */
+    private String awaitAnswer() {
+        long end = android.os.SystemClock.elapsedRealtime() + 12_000;
+        while (true) {
+            if (reconnectSuppressed || !linkUp()) return lastError == null ? "The computer hung up" : lastError;
+            if (open()) return null;
+            if (android.os.SystemClock.elapsedRealtime() > end) return "The computer didn't accept the key";
+            pause(200);
+        }
+    }
+
+    /**
      * An empty line: nothing for the computer to do, but it keeps the Bluetooth
      * link out of power saving ("sniff"), where every message waits up to a few
      * hundred ms for the radio to wake. Only while Remote PC is on screen.
@@ -246,9 +269,10 @@ final class BluetoothSender {
     }
 
     /** A socket to the chosen computer is open (write() won't have to connect first). */
-    private synchronized boolean linkUp() {
+    private boolean linkUp() {
         String address = Prefs.deviceAddress(ctx);
-        return !reconnectSuppressed && socket != null && socket.isConnected()
+        BluetoothSocket s = socket;
+        return !reconnectSuppressed && !renew && s != null && s.isConnected()
                 && address != null && address.equals(connectedAddress);
     }
 
@@ -261,9 +285,14 @@ final class BluetoothSender {
      * Stay connected so the computer can reach the phone (to send files and
      * clipboard): reconnect after a drop, backing off while the computer is away.
      */
-    synchronized void keepConnected() {
+    void keepConnected() {
         RemoteLink.get(ctx).start();
-        if (keeper != null && keeper.isAlive()) return;
+        synchronized (threads) {
+            if (keeper == null || !keeper.isAlive()) startKeeper();
+        }
+    }
+
+    private void startKeeper() {
         keeper = new Thread(() -> {
             long backoff = 10_000;
             while (true) {
@@ -345,36 +374,56 @@ final class BluetoothSender {
                     }
                 }
             }
-            if (completion != null) completion.accept(error);
+            if (completion != null) completion.accept(error == null ? awaitAnswer() : error);
         }, "bt-connect").start();
     }
 
     /** Called when the user picks a different computer. */
-    synchronized void reset() {
+    void reset() {
         reconnectSuppressed = false;
+        renew = true;
+        stopConnecting();
         RemoteLink.get(ctx).disconnect();
-        closeSocket();
         state = State.IDLE;
         lastError = null;
         FastLink.get(ctx).clearConnectedNotification();
     }
 
     /** Close the current session without forgetting or changing the saved computer. */
-    synchronized void disconnect() {
+    void disconnect() {
         reconnectSuppressed = true;
+        stopConnecting();
         RemoteLink.get(ctx).disconnect();
-        closeSocket();
         state = State.OFFLINE;
         lastError = "Disconnected";
+        new Thread(() -> {
+            synchronized (this) {
+                if (!reconnectSuppressed) return;   // connecting again already
+                closeSocket();
+                state = State.OFFLINE;
+                lastError = "Disconnected";
+            }
+        }, "bt-hangup").start();
         FastLink.get(ctx).clearConnectedNotification();
     }
 
+    /** Gives up an attempt that is under way, so its lock is free soon. */
+    private void stopConnecting() {
+        BluetoothSocket s = connecting;
+        if (s == null) return;
+        new Thread(() -> {
+            try { s.close(); } catch (IOException ignored) { }
+        }, "bt-stop").start();
+    }
+
     // ------------------------------------------------------------- worker --
-    private synchronized void ensureWorker() {
-        if (worker == null || !worker.isAlive()) {
-            worker = new Thread(this::loop, "bt-sender");
-            worker.setDaemon(true);
-            worker.start();
+    private void ensureWorker() {
+        synchronized (threads) {
+            if (worker == null || !worker.isAlive()) {
+                worker = new Thread(this::loop, "bt-sender");
+                worker.setDaemon(true);
+                worker.start();
+            }
         }
     }
 
@@ -500,6 +549,10 @@ final class BluetoothSender {
         if (reconnectSuppressed) throw new IOException("Disconnected");
         String address = Prefs.deviceAddress(ctx);
         if (address == null) throw new IOException("No computer chosen");
+        if (renew) {
+            renew = false;
+            closeSocket();
+        }
 
         if (socket != null && socket.isConnected() && address.equals(connectedAddress)) {
             state = State.CONNECTED; // heal a flag that fell behind the live socket
@@ -525,6 +578,7 @@ final class BluetoothSender {
         state = State.CONNECTING;
         BluetoothDevice device = adapter.getRemoteDevice(address);
         BluetoothSocket s = device.createRfcommSocketToServiceRecord(SERVICE_UUID);
+        connecting = s;
         try {
             s.connect();
         } catch (IOException | SecurityException e) {
@@ -534,6 +588,8 @@ final class BluetoothSender {
                 e.addSuppressed(closeError);
             }
             throw e;
+        } finally {
+            connecting = null;
         }
         socket = s;
         out = s.getOutputStream();
@@ -600,7 +656,7 @@ final class BluetoothSender {
                 if (socket == s) {
                     closeSocket();
                     state = State.IDLE;
-                    lastError = "Computer disconnected";
+                    if (!reconnectSuppressed) lastError = "Computer disconnected";   // else it said why
                     FastLink.get(ctx).clearConnectedNotification();
                 }
             }
@@ -689,10 +745,10 @@ final class BluetoothSender {
     }
 
     /** The computer asked us to drop the link and come back (a real reconnect test). */
-    synchronized void reconnectNow() {
+    void reconnectNow() {
         sessionAuthenticated = false;
         reconnectSuppressed = false;
-        closeSocket();
+        renew = true;
         state = State.IDLE;
         FastLink.get(ctx).clearConnectedNotification();
         wakeUp();

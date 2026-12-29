@@ -4,6 +4,7 @@ set -uo pipefail
 systemctl --user disable --now phone-notify.service 2>/dev/null
 gnome-extensions disable phone-link@hemanth 2>/dev/null
 rm -f "$HOME/.config/systemd/user/phone-notify.service" \
+      "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/phonelink-receiver.desktop" \
       "$HOME/.local/share/applications/com.notifybridge.PhoneNotify.desktop" \
       "$HOME/.local/share/icons/hicolor/scalable/apps/com.notifybridge.PhoneNotify.svg"
 rm -rf "$HOME/.local/share/gnome-shell/extensions/phone-link@hemanth"

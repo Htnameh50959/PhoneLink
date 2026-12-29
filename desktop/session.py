@@ -6,7 +6,7 @@ inside the stream, and it cannot tell this computer whether the phone knows the
 same pairing secret. This module adds that missing layer:
 
 * a pairing code that carries a 256-bit secret from the computer to the phone
-  (``BTPAIR2|address|name|secret|expires``), so the first pairing provisions a key;
+  (``BTPAIR2|address|name|secret``), so the first pairing provisions a key;
 * an HMAC-SHA256 challenge/response over the existing RFCOMM stream, with a
   fresh nonce per connection, a replay set and a bounded number of attempts;
 * a ledger of connects, drops, rejected devices and failed handshakes so the UI
@@ -23,6 +23,13 @@ Protocol (newline-delimited JSON inside the existing Bluetooth stream):
     pc   -> phone  {"type": "auth_ok", "v": 1,
                     "mac": HMAC(secret, "phonelink-auth-v1-pc|<nonce>")}
     pc   -> phone  {"type": "auth_failed", "reason": "..."}       then close
+
+ADDRESS is the computer's, as the phone read it from the code.
+
+trusted.json holds two kinds of record. One with ``pending`` is a code waiting for
+a phone; it is filed under the *computer's* address, because nobody knows yet which
+phone will scan it. The phone that proves its key gets a record of its own, under the
+*phone's* address, and the code is gone: see :func:`admit` and :func:`proved`.
 
 A phone paired with an older code has no secret stored on either side; that
 session stays on address trust and the UI reports it as such.
@@ -107,8 +114,11 @@ class PairingCode:
         self.expires = self.issued + self.ttl if self.ttl else 0
 
     def payload(self):
-        """``BTPAIR2|<address>|<name>|<secret>|<expiry>`` — the QR contents."""
-        return f"{CODE_V2}|{self.address}|{self.name}|{self.secret}|{int(self.expires)}"
+        """``BTPAIR2|<address>|<name>|<secret>`` — the QR contents.
+
+        No expiry in it: the phone would compare that with its own clock and refuse a
+        new code when the two clocks differ. This computer stops accepting it by itself."""
+        return f"{CODE_V2}|{self.address}|{self.name}|{self.secret}"
 
     def seconds_left(self):
         if not self.expires:
@@ -204,6 +214,65 @@ def entry_problem(entry, now=None):
     return ""
 
 
+# --------------------------------------------------------- who may connect ----
+def is_code(entry):
+    """A code waiting for a phone, not a phone."""
+    return isinstance(entry, dict) and bool(entry.get("pending"))
+
+
+def phones_only(records):
+    return {address: entry for address, entry in records.items() if not is_code(entry)}
+
+
+def _find(records, address):
+    wanted = str(address or "").upper()
+    return next((entry for key, entry in records.items()
+                 if wanted and key.upper() == wanted and not is_code(entry)), None)
+
+
+def admit(records, address):
+    """May the phone at this address connect? (answer, keys, reason)
+
+    ``pin``      nothing is paired here yet: trust this first phone by its address
+    ``address``  known from before keys existed. A waiting code doesn't change that: such
+                 a phone has no key to show, and asking for one would shut it out
+    ``key``      it must prove one of ``keys``: [(secret, computer address), ...]
+    ``no``       refused, because of ``reason``
+    """
+    if not records:
+        return "pin", [], ""
+    known = _find(records, address)
+    if known is not None and not (isinstance(known, dict) and known.get("secret")):
+        return "address", [], ""
+    keys, expired = [], False
+    if known:
+        keys.append((known["secret"], known.get("computer") or address))
+    for computer, entry in records.items():
+        if is_code(entry) and address:
+            if entry_problem(entry):
+                expired = True
+            else:
+                keys.append((entry.get("secret"), computer))
+    keys = [(secret, computer) for secret, computer in keys if _SECRET.match(str(secret or ""))]
+    if keys:
+        return "key", keys, ""
+    if expired:
+        return "no", [], "the pairing code expired: make a new one on the computer and scan it"
+    return "no", [], "this computer doesn't know the phone: scan the QR code in PhoneLink on the computer"
+
+
+def proved(records, address, name, secret, computer):
+    """The phone showed it has this key: file it under its own address. One code, one phone."""
+    address = str(address).upper()
+    before = _find(records, address)
+    entry = dict(before) if isinstance(before, dict) else {"added": iso_now()}
+    entry.update(name=name or address, secret=secret, computer=computer, verified=iso_now())
+    kept = {key: value for key, value in records.items()
+            if key.upper() != address and not (is_code(value) and value.get("secret") == secret)}
+    kept[address] = entry
+    return kept
+
+
 # --------------------------------------------------- challenge / response ----
 def response_mac(secret, nonce, address):
     """What the phone must send back for this challenge."""
@@ -220,10 +289,13 @@ def server_mac(secret, nonce):
 class Authenticator:
     """One phone's handshake for one connection. Not reused across reconnects."""
 
-    def __init__(self, secret, address, max_attempts=MAX_ATTEMPTS):
-        self.secret = secret
-        self.address = str(address or "").strip().upper()
-        _key(secret)
+    def __init__(self, secret, address, max_attempts=MAX_ATTEMPTS, others=()):
+        """``address`` is this computer's, from the code. ``others``: more (secret, address)
+        pairs the phone may prove instead; ``secret`` and ``address`` end up as the proven one."""
+        self.keys = [(key, str(where or "").strip().upper()) for key, where in [(secret, address), *others]]
+        self.secret, self.address = self.keys[0]
+        for key, _where in self.keys:
+            _key(key)
         self.max_attempts = max(1, int(max_attempts))
         self.attempts = 0
         self.verified = False
@@ -234,6 +306,10 @@ class Authenticator:
     def challenge(self):
         self._nonce = new_nonce()
         return {"type": "auth_challenge", "v": 1, "nonce": self._nonce}
+
+    def stale(self, message):
+        """Left over from a connection that dropped; the reply to this one is still to come."""
+        return not self.verified and str(message.get("nonce") or "") != self._nonce
 
     @property
     def exhausted(self):
@@ -254,11 +330,13 @@ class Authenticator:
         if nonce in self._used:
             self.attempts += 1
             return False, "replayed authentication response"
-        expected = response_mac(self.secret, nonce, self.address)
-        supplied = str(message.get("mac") or "").strip().lower()
-        if not hmac.compare_digest(supplied, expected):
+        supplied = str(message.get("mac") or "").strip().lower().encode()
+        match = next((pair for pair in self.keys
+                      if hmac.compare_digest(supplied, response_mac(pair[0], nonce, pair[1]).encode())), None)
+        if match is None:
             self.attempts += 1
             return False, "wrong session key"
+        self.secret, self.address = match
         self._used.add(nonce)
         self._verified_nonce = nonce
         self._nonce = None

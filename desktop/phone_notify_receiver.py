@@ -68,18 +68,28 @@ def write_state(running=True):
         os.replace(tmp, STATE_PATH)
 
 
-def mark_verified(address):
-    """The phone proved the pairing secret: drop the pending flag for this record."""
-    if not address:
-        return
-    phones = load_trusted(TRUST_PATH)
-    entry = phones.get(address.upper())
-    if not isinstance(entry, dict):
-        return
-    entry.pop("pending", None)
-    entry["verified"] = datetime.datetime.now().isoformat(timespec="seconds")
-    phones[address.upper()] = entry
-    save_trusted(TRUST_PATH, phones)
+def mark_verified(address, name, auth):
+    """The phone proved a key: from now on it is known by its own address."""
+    if address:
+        save_trusted(TRUST_PATH, session_layer.proved(
+            load_trusted(TRUST_PATH), address, name, auth.secret, auth.address))
+
+
+def refuse(fd, name, address, reason):
+    """Hang up, but say why first: the phone sees an open connection and would call
+    itself connected."""
+    log(f"Rejected {name} ({address}): {reason}")
+    session_ledger.record(address, name, "rejected", reason)
+    try:
+        os.set_blocking(fd, True)
+        with socket.socket(fileno=fd) as sock:
+            sock.settimeout(3)
+            sock.sendall(json.dumps(session_layer.Authenticator.reject(reason)).encode() + b"\n")
+            end = time.monotonic() + 3
+            while time.monotonic() < end and sock.recv(4096):   # the phone hangs up once it has read it
+                pass
+    except OSError:
+        pass
 
 
 def log(msg):
@@ -303,7 +313,8 @@ def internet_closed(link):
     log(f"Disconnected (internet): {link.name}")
 
 
-def handle_connection(fd, device_name, device_addr=None, secret=None):
+def handle_connection(fd, device_name, device_addr=None, keys=()):
+    """``keys``: (secret, computer address) pairs; the phone must prove one. Empty: trusted by address."""
     phone = device_name
     conn_id = object()
     connected[conn_id] = phone
@@ -317,15 +328,8 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
     reason = ""
     early = []      # sent before the key was proved: acted on only once it is
     early_size = 0
-    auth = None
-    verified = True
-    if secret:
-        try:
-            auth = session_layer.Authenticator(secret, device_addr)
-        except ValueError as problem:
-            log(f"Pairing record for {device_addr or device_name} is unusable: {problem}")
-        else:
-            verified = False  # nothing but hello passes until the phone proves the key
+    auth = session_layer.Authenticator(*keys[0], others=keys[1:]) if keys else None
+    verified = auth is None     # else nothing but hello passes until the phone proves the key
     try:
         os.set_blocking(fd, True)  # BlueZ hands over a non-blocking socket
         sock = socket.socket(fileno=fd)
@@ -357,6 +361,9 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
                     if auth is None:
                         log(f"Ignoring an unsolicited authentication response from {phone}")
                         continue
+                    if auth.stale(msg):
+                        log(f"Ignoring {phone}'s reply to an earlier connection")
+                        continue
                     ok, problem = auth.verify(msg)
                     if not ok:
                         session_ledger.record(device_addr, phone, "auth_failed", problem)
@@ -370,7 +377,7 @@ def handle_connection(fd, device_name, device_addr=None, secret=None):
                     verified = True
                     link.auth_mode = "session"
                     session_ledger.record(device_addr, phone, "auth_ok", "HMAC-SHA256")
-                    mark_verified(device_addr)
+                    mark_verified(device_addr, phone, auth)
                     try:
                         link.send(auth.accept())
                     except OSError:
@@ -445,38 +452,17 @@ class Profile(dbus.service.Object):
         name = self.device_name(device)
         addr = self.device_address(device)
         phones = load_trusted(TRUST_PATH)
-        secret = None
-        if phones:
-            entry = next((value for key, value in phones.items()
-                          if addr and key.upper() == addr.upper()), None)
-            if not addr or entry is None:
-                log(f"Rejected untrusted device {name} ({addr}); pair it with a code from the desktop app")
-                session_ledger.record(addr, name, "rejected", "not a trusted phone")
-                self._drop(fd)
-                return
-            entry = entry if isinstance(entry, dict) else {}
-            problem = session_layer.entry_problem(entry)
-            if problem:
-                log(f"Rejected {name} ({addr}): {problem}")
-                session_ledger.record(addr, name, "rejected", problem)
-                self._drop(fd)
-                return
-            secret = entry.get("secret")
-        else:
+        answer, keys, reason = session_layer.admit(phones, addr)
+        if answer == "no":
+            threading.Thread(target=refuse, args=(fd.take(), name, addr, reason), daemon=True).start()
+            return
+        if answer == "pin" and addr:
             # First trusted device: pin it automatically so future unknown devices are rejected.
-            if addr:
-                phones[addr.upper()] = {"added": datetime.datetime.now().isoformat(), "name": name}
-                save_trusted(TRUST_PATH, phones)
-                log(f"Trusted first device {name} ({addr}) — future unknown devices will be rejected")
-        threading.Thread(target=handle_connection, args=(fd.take(), name, addr, secret),
+            phones[addr.upper()] = {"added": datetime.datetime.now().isoformat(), "name": name}
+            save_trusted(TRUST_PATH, phones)
+            log(f"Trusted first device {name} ({addr}) — future unknown devices will be rejected")
+        threading.Thread(target=handle_connection, args=(fd.take(), name, addr, keys),
                          daemon=True).start()
-
-    @staticmethod
-    def _drop(fd):
-        try:
-            os.close(fd.take())
-        except Exception:
-            pass
 
     @dbus.service.method("org.bluez.Profile1", in_signature="o", out_signature="")
     def RequestDisconnection(self, device):
@@ -546,7 +532,7 @@ def main():
                 mode = session_layer.trust_mode(info)
                 state = "session key" if mode == "session" else "address only"
                 if info.get("pending"):
-                    state = "pairing pending"
+                    state = "this computer's pairing code, " + (session_layer.entry_problem(info) or "not used yet")
                 print(f"  {addr}  {name}  ({state}, added {info.get('added', '?')})")
         return
     if args.qr_scan:

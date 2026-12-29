@@ -733,17 +733,10 @@ class Window(Adw.ApplicationWindow):
         else:
             self.home_devices.append(_pc_row())
         trusted = hub.trusted()
-        verified = [address for address, entry in trusted.items()
-                    if isinstance(entry, dict) and not entry.get("pending")]
-        pending = len(trusted) - len(verified)
         if not trusted:
             text = "No trusted phone yet — pair once to enable reconnection"
-        elif not verified:
-            text = "Pairing in progress — finish it on the phone"
         else:
-            text = f"{len(verified)} trusted phone(s) reconnect automatically"
-            if pending:
-                text += f" · {pending} pairing pending"
+            text = f"{len(trusted)} trusted phone(s) reconnect automatically"
         self.home_trusted.set_label(text)
 
     def refresh_activity(self):
@@ -879,7 +872,7 @@ def _activity_row(title, detail, suffix):
 class PairingDialog(Adw.Window):
     """One-time pairing: shows a code that installs a session key, and its live state.
 
-    The dialog polls trusted.json (through hub.pairing_state) once a second, so
+    The dialog polls trusted.json (through hub.code_state) once a second, so
     "waiting" turns into "paired" only when the receiver has actually verified a
     response from the phone. Nothing here reports success on its own.
     """
@@ -893,6 +886,7 @@ class PairingDialog(Adw.Window):
         self.window = window
         self.address = _bluetooth_address()
         self.code = None
+        self.paired = None      # address of the phone that used this code
         self.timer = None
 
         view = Adw.ToolbarView()
@@ -962,20 +956,8 @@ class PairingDialog(Adw.Window):
                                   "then reopen this dialog.")
             self._show_code(False)
         else:
-            state = hub.pairing_state(self.address)["state"]
-            if state == "verified":
-                self._status("info", "This computer already holds a session key with "
-                                     "this phone. Press New code only if the phone lost it.")
-                self._show_code(False)
-            elif state == "address":
-                self._status("info", "This phone is trusted by address only, from an "
-                                     "older pairing. Press New code to add a session key; "
-                                     "the app on the phone must support it.")
-                self._show_code(False)
-            else:
-                self._generate()
+            self._generate()
 
-        self.timer = GLib.timeout_add(1000, self._tick)
         self.connect("close-request", self._on_close)
 
     # ------------------------------------------------------------------ code
@@ -989,10 +971,19 @@ class PairingDialog(Adw.Window):
             self._status("error", f"Could not create a pairing code: {error}")
             return
         hub.save_trusted_entry(self.address, self.code.entry())
+        self.paired = None
         self.code_label.set_label(self.code.payload())
         self._show_code(True)
-        self._status("info", "Waiting for the phone to scan this code.")
+        text = "Waiting for the phone to scan this code."
+        older = [entry.get("name") or address for address, entry in hub.trusted().items()
+                 if isinstance(entry, dict) and not entry.get("secret")]
+        if older:
+            text += (f" {', '.join(older)} already works here without a key. To give it one, "
+                     "remove it under Devices first, then scan.")
+        self._status("info", text)
         self._render_qr()
+        if self.timer is None:
+            self.timer = GLib.timeout_add(1000, self._tick)
 
     def _render_qr(self):
         try:
@@ -1025,8 +1016,7 @@ class PairingDialog(Adw.Window):
                        self.copy_button):
             widget.set_visible(visible)
         self.regenerate_button.set_visible(self.address is not None)
-        self.revoke_button.set_visible(self.address is not None
-                                       and bool(hub.trusted_entry(self.address)))
+        self.revoke_button.set_visible(self.paired is not None)
 
     def _status(self, tone, text):
         while (child := self.status_holder.get_first_child()) is not None:
@@ -1049,11 +1039,12 @@ class PairingDialog(Adw.Window):
         self.window.toast("New pairing code created")
 
     def _revoke(self, _button):
-        if self.address is None:
+        if self.paired is None:
             return
 
         def remove():
-            hub.remove_trusted(self.address)
+            hub.remove_trusted(self.paired)
+            self.paired = None
             self._show_code(False)
             self._status("warn", "Pairing removed. The phone will be rejected until it "
                                  "pairs again.")
@@ -1064,11 +1055,9 @@ class PairingDialog(Adw.Window):
 
     # ------------------------------------------------------------------ tick
     def _tick(self):
-        if self.address is None:
-            self.timer = None
-            return False
-        state = hub.pairing_state(self.address)
+        state = hub.code_state(self.code)
         if state["state"] == "verified":
+            self.paired = state["address"]
             self._status("info", "Paired. The phone proved the session key, so this "
                                  "connection is authenticated and reconnects are trusted.")
             self._show_code(False)
@@ -1076,8 +1065,8 @@ class PairingDialog(Adw.Window):
             self.timer = None
             return False
         if state["state"] == "none":
-            self._status("warn", "This pairing record was removed. Create a new code to "
-                                 "pair the phone again.")
+            self._status("warn", "This code was replaced or removed. Create a new one to "
+                                 "pair a phone.")
             self._show_code(False)
             self.timer = None
             return False
@@ -1087,13 +1076,7 @@ class PairingDialog(Adw.Window):
             self._show_code(False)
             self.timer = None
             return False
-        if state["state"] == "address":
-            self._status("info", "This phone is trusted by address only (paired with an "
-                                 "older code). Create a new code to add a session key.")
-            self._show_code(False)
-            self.timer = None
-            return False
-        left = self.code.seconds_left() if self.code else None
+        left = self.code.seconds_left()
         if left is None:
             self.countdown.set_label("Waiting for the phone…")
         else:

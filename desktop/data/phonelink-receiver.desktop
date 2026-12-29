@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=PhoneLink receiver
+Comment=Starts the service on desktops that don't start it at login themselves
+Exec=sh -c "systemctl --user is-enabled -q phone-notify.service && systemctl --user import-environment DISPLAY XAUTHORITY WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE; systemctl --user is-enabled -q phone-notify.service && systemctl --user start phone-notify.service"
+NotShowIn=GNOME;
+NoDisplay=true

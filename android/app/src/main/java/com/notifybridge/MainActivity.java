@@ -1329,7 +1329,7 @@ public class MainActivity extends Activity {
                 requestBluetoothPermission(REQUEST_QR_BLUETOOTH_PERMISSION);
                 return;
             }
-            toast("Paired with " + name + " and its session key");
+            toast("Connecting to " + name + "…");
             connectToSavedComputer();
             refresh();
         } else if (parts.length >= 2 && parts[0].equals("BTPAIR")) {

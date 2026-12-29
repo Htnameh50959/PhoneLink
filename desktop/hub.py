@@ -203,6 +203,11 @@ def battery_text(report):
 
 def trusted():
     """Known phone addresses -> {name, added}; written by the receiver."""
+    return sessions.phones_only(_records())
+
+
+def _records():
+    """The phones, and the code waiting for one (under this computer's address)."""
     data = read_json(TRUST_PATH, {})
     entries = data.get("phones") if isinstance(data, dict) else None
     return entries if isinstance(entries, dict) else {}
@@ -218,12 +223,12 @@ def save_trusted(entries):
 
 def trusted_entry(address):
     """One phone's pairing record ({} when it was never paired here)."""
-    entry = trusted().get(str(address or "").upper()) or {}
+    entry = _records().get(str(address or "").upper()) or {}
     return entry if isinstance(entry, dict) else {}
 
 
 def save_trusted_entry(address, entry):
-    entries = trusted()
+    entries = _records()
     entries[str(address).upper()] = entry
     save_trusted(entries)
     return entry
@@ -232,7 +237,7 @@ def save_trusted_entry(address, entry):
 def remove_trusted(address):
     import remote_access
     remote_access.Store().forget(address=address)   # its internet key too
-    entries = trusted()
+    entries = _records()
     removed = entries.pop(str(address or "").upper(), None)
     save_trusted(entries)
     return removed
@@ -250,6 +255,18 @@ def pairing_state(address):
     if entry.get("secret"):
         return {"state": "verified", "entry": entry, "problem": ""}
     return {"state": "address", "entry": entry, "problem": ""}
+
+
+def code_state(code):
+    """What became of a code shown here (session.PairingCode): like pairing_state, and
+    ``address`` in it is the phone's once one used the code."""
+    for address, entry in trusted().items():
+        if isinstance(entry, dict) and entry.get("secret") == code.secret:
+            return {"state": "verified", "entry": entry, "problem": "", "address": address}
+    entry = trusted_entry(code.address)
+    if not entry.get("pending") or entry.get("secret") != code.secret:
+        return {"state": "none", "entry": {}}
+    return pairing_state(code.address)
 
 
 def session_history(limit=100, address=None):

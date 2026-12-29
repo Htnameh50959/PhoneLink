@@ -324,7 +324,7 @@ final class RemoteLink {
                 retryAt = Math.min(retryAt, lostAt + 1000);
             }
         }
-        c.close();
+        new Thread(c::close, "relay-close").start();   // says goodbye over the network: not on the screen's thread
         if (mine) {
             if (!bluetooth()) FastLink.get(ctx).clearConnectedNotification();
             wakeKeeper();
