@@ -20,6 +20,8 @@ public class Card : Window
     readonly DispatcherTimer _life = new();
     /// <summary>Waits for the person: neither time nor newer cards take it away.</summary>
     protected bool Stay;
+    /// <summary>A question: in the corner, below everything else, so newer cards can't push it off the screen.</summary>
+    protected bool Asks;
 
     protected Card()
     {
@@ -40,7 +42,7 @@ public class Card : Window
         Open.Add(this); Opacity = 0; Show(); Arrange(); BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(180)));
         if (seconds > 0) { _life.Interval = TimeSpan.FromSeconds(seconds); _life.Start(); }
     }
-    static void Arrange() { var a = SystemParameters.WorkArea; double y = a.Bottom - 6; foreach (var c in Open.AsEnumerable().Reverse()) { y -= c.ActualHeight; c.Left = a.Right - c.Width - 4; c.Top = y; } }
+    static void Arrange() { var a = SystemParameters.WorkArea; double y = a.Bottom - 6; foreach (var c in Open.AsEnumerable().Reverse().OrderByDescending(c => c.Asks)) { y -= c.ActualHeight; c.Left = a.Right - c.Width - 4; c.Top = y; } }
     /// <summary>Lets the person type into it.</summary>
     protected void TakeKeyboard() { Stay = true; var h = new WindowInteropHelper(this).Handle; SetWindowLongPtr(h, -20, GetWindowLongPtr(h, -20) & ~(nint)0x08000000); Activate(); }
 
@@ -124,7 +126,7 @@ public sealed class CallCard : Card
 
 sealed class PlainCard : Card
 {
-    public PlainCard(string title, string text, bool stay = false) { Stay = stay; Body.Children.Add(Text(title, 14.5, true)); if (text.Length > 0) { var t = Text(text, 13, false, "text_dim"); t.Margin = new Thickness(0, 4, 0, 0); t.MaxHeight = 130; Body.Children.Add(t); } }
+    public PlainCard(string title, string text, bool stay = false) { Stay = Asks = stay; Body.Children.Add(Text(title, 14.5, true)); if (text.Length > 0) { var t = Text(text, 13, false, "text_dim"); t.Margin = new Thickness(0, 4, 0, 0); t.MaxHeight = 130; Body.Children.Add(t); } }
 }
 
 public static class Cards

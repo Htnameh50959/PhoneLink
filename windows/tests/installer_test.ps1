@@ -58,6 +58,8 @@ $env:PHONELINK_TEST_PORT = '54401'; Start-Process $exe '--tray --test-cards'; St
 $app = Get-Process PhoneLink -ErrorAction SilentlyContinue | Select-Object -First 1
 $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"; Shot 'question'
 Check ($text -match 'wants to send you a file' -and $text -match 'Accept') 'the question about a file stays under a burst of notifications'
+$accept = Windows $app.Id | ForEach-Object { $_.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), 'Accept')) } | Select-Object -First 1
+$at = $accept.Current.BoundingRectangle; Check ($at.Top -gt 100 -and $at.Bottom -lt [System.Windows.Forms.SystemInformation]::VirtualScreen.Height) "in full view (Accept at $($at.Top) to $($at.Bottom))"
 Check ((Get-Content "$data\log.txt" -Raw) -notmatch 'test question: ') 'and nobody answered it but the person'
 Check ($text -match 'Not sent') 'a failed transfer is shown with the window closed'
 Wall 'off' | Out-Null; Check ((Wall 'check') -ne 0) 'the firewall rule can be taken out again'
