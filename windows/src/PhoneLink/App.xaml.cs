@@ -14,6 +14,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         if (e.Args is ["--camera", var how]) { Shutdown(VirtualCamera.Install(how == "on")); return; }        // started by the app itself, as administrator
+        if (e.Args is ["--firewall", var rule]) { Shutdown(Firewall.Run(rule)); return; }
         bool first = AppHost.Start("PhoneLink", Open);
         if (Array.IndexOf(e.Args, "--send") is >= 0 and var s) AppHost.Try("send to the phone", () => { var f = Path.Combine(AppHost.DataDir, $"send-{Guid.NewGuid():N}"); File.WriteAllLines(f + ".tmp", e.Args[(s + 1)..].Select(Path.GetFullPath)); File.Move(f + ".tmp", f + ".list"); if (!first) using (var wake = EventWaitHandle.OpenExisting(@"Local\PhoneLink-show")) wake.Set(); });
         if (!first) { Shutdown(); return; }
@@ -22,6 +23,7 @@ public partial class App : Application
         _hub.Changed += () => _tray.Tip = _hub.Phone is { } p ? $"PhoneLink: {p.Name}" : "PhoneLink: no phone connected";
         _hub.Start();
         if (!e.Args.Contains("--tray")) Open(); _hub.Changed += SendWaiting;
+        if (e.Args.Contains("--test-cards") && Bluetooth.TestPort > 0) _hub.TestCards();
         if (Array.IndexOf(e.Args, "--page") is >= 0 and var i && i + 1 < e.Args.Length) _window?.Go(e.Args[i + 1]);
     }
 

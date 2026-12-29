@@ -250,7 +250,11 @@ Every notification is also saved on the PC in `~/.local/share/phone-notify/notif
 journalctl --user -u phone-notify.service -f
 ```
 
-**It stops after a while (vivo, Xiaomi, Oppo, Samsung…).** The phone is closing the app to save battery. Go to **Settings → Battery → PhoneLink** and allow background activity, with no restrictions.
+**Files or notifications don't arrive while the phone app is closed (vivo, Xiaomi, Oppo, Samsung…).** The phone is closing the app to save battery. In PhoneLink's **Setup**, allow **Work with the app closed**. On these phones also allow **Autostart** and background activity for PhoneLink in the phone's own settings. While it waits for the computer, PhoneLink keeps a "Waiting for …" notice: that is what lets it stay ready.
+
+**Notifications while connected over the internet.** They stay off the internet and arrive once Bluetooth is back (the newest 200).
+
+**The phone talks to one computer at a time.** Notifications and files go to the computer chosen in the app; use **Switch** to change it.
 
 **Notifications from one app are missing.** Ongoing ones (music, downloads, navigation) are skipped unless you turn them on in the app.
 

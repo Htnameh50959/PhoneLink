@@ -1305,6 +1305,12 @@ class Bridge:
             threading.Thread(target=self._control_client, args=(conn,), daemon=True).start()
 
     def _control_client(self, conn):
+        try:
+            self._control_session(conn)
+        except OSError:
+            pass   # the app closed its end before reading our answer
+
+    def _control_session(self, conn):
         with conn:
             f = conn.makefile("rwb")
             for raw in f:

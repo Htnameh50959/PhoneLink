@@ -346,7 +346,7 @@ final class FileTransfer {
         if (!FastLink.get(ctx).askToReceive(from, offered)) {
             if (session == s) session = null;
             for (In file : s.files.values()) file.partial.delete();
-            reply(out, 403, msg("Declined"));
+            reply(out, 403, msg(FastLink.get(ctx).refusal()));
             return;
         }
         FastLink.get(ctx).incomingStarted();

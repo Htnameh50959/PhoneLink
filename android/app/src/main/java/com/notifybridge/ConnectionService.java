@@ -13,8 +13,8 @@ import android.os.IBinder;
  * while the app isn't open, so the phone doesn't stop being reachable when
  * Android closes the app in the background.
  *
- * Started once the computer confirms the connection (and when the app is
- * open), stopped when the link ends.
+ * It stays while the computer is away too, or Android may stop the app and the
+ * phone would miss it coming back. It ends with "Disconnect" and "Forget".
  */
 public final class ConnectionService extends Service {
 
@@ -22,7 +22,7 @@ public final class ConnectionService extends Service {
 
     /** Start it where the app is allowed to (foreground, or after a reconnect). */
     static void start(Context c) {
-        if (Prefs.deviceAddress(c) == null) return;
+        if (running || !BluetoothSender.get(c).stayAlive()) return;
         try {
             c.startForegroundService(new Intent(c, ConnectionService.class));
         } catch (RuntimeException e) { // background start not allowed, or no permission
@@ -43,10 +43,16 @@ public final class ConnectionService extends Service {
         super.onCreate();
         running = true;
         Notification notice = FastLink.get(this).buildConnectionNotification();
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(FastLink.CONNECTION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(FastLink.CONNECTION_ID, notice);
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(FastLink.CONNECTION_ID, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(FastLink.CONNECTION_ID, notice);
+            }
+        } catch (RuntimeException e) { // restarted by Android while that isn't allowed
+            android.util.Log.w("PhoneLink", "Couldn't keep the connection in the background", e);
+            stopSelf();
+            return;
         }
         // Make sure the phone reconnects even if this service is the only thing left.
         BluetoothSender.get(this).keepConnected();

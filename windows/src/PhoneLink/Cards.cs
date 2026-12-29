@@ -18,6 +18,7 @@ public class Card : Window
     protected readonly StackPanel Body = new();
     protected readonly WrapPanel Buttons = new() { Margin = new Thickness(0, 10, 0, 0), Visibility = Visibility.Collapsed };
     readonly DispatcherTimer _life = new();
+    /// <summary>Waits for the person: neither time nor newer cards take it away.</summary>
     protected bool Stay;
 
     protected Card()
@@ -123,7 +124,7 @@ public sealed class CallCard : Card
 
 sealed class PlainCard : Card
 {
-    public PlainCard(string title, string text) { Body.Children.Add(Text(title, 14.5, true)); if (text.Length > 0) { var t = Text(text, 13, false, "text_dim"); t.Margin = new Thickness(0, 4, 0, 0); t.MaxHeight = 130; Body.Children.Add(t); } }
+    public PlainCard(string title, string text, bool stay = false) { Stay = stay; Body.Children.Add(Text(title, 14.5, true)); if (text.Length > 0) { var t = Text(text, 13, false, "text_dim"); t.Margin = new Thickness(0, 4, 0, 0); t.MaxHeight = 130; Body.Children.Add(t); } }
 }
 
 public static class Cards
@@ -137,7 +138,7 @@ public static class Cards
         var t = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Application.Current.Dispatcher.BeginInvoke(() =>
         {
-            var c = new PlainCard(title, text); c.Add(yes, () => t.TrySetResult(true), "primary", false); c.Add(no, () => t.TrySetResult(false), "", false);
+            var c = new PlainCard(title, text, true); c.Add(yes, () => t.TrySetResult(true), "primary", false); c.Add(no, () => t.TrySetResult(false), "", false);
             t.Task.ContinueWith(_ => c.Dispatcher.BeginInvoke(c.Close)); c.Closed += (_, _) => t.TrySetResult(false);
             c.Pop(0); Task.Delay(seconds * 1000).ContinueWith(_ => t.TrySetResult(false)); System.Media.SystemSounds.Asterisk.Play();
         });

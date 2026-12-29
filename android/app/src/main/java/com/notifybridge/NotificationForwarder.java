@@ -67,11 +67,12 @@ public class NotificationForwarder extends NotificationListenerService {
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         Notification n = sbn.getNotification();
+        // Ours are about the computer ("… is locked", "Sending to …"): no use on it.
+        if (getPackageName().equals(sbn.getPackageName())) return;
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         // Calls get their own message (Answer / Decline on the computer), never a plain notification.
         if (CallRelay.isCall(n)) {
-            // Our own "wants to send you files" prompt uses the call category to ring; it isn't a call.
-            if (Prefs.calls(this) && !getPackageName().equals(sbn.getPackageName())) {
+            if (Prefs.calls(this)) {
                 CallRelay.posted(this, sbn, appLabel(sbn, n.extras));
             }
             return;
@@ -156,6 +157,28 @@ public class NotificationForwarder extends NotificationListenerService {
         BluetoothSender.get(this).keepConnected();
         FileTransfer.get(this).start(); // the computer can send us files
         ClipboardWatcher.get(this).start(false); // copied on the phone → computer
+        ConnectionService.start(this);
+        catchUp();
+    }
+
+    /** Send what arrived while PhoneLink wasn't running and is still on the phone. */
+    private void catchUp() {
+        long last = Prefs.lastDelivered(this);
+        if (last == 0) {   // never sent any: start from now, not with everything on the phone
+            Prefs.setLastDelivered(this, System.currentTimeMillis());
+            return;
+        }
+        StatusBarNotification[] now;
+        try {
+            now = getActiveNotifications();
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (now == null) return;
+        java.util.Arrays.sort(now, (a, b) -> Long.compare(a.getPostTime(), b.getPostTime()));
+        for (StatusBarNotification sbn : now) {
+            if (Delivery.missed(sbn.getPostTime(), last) && !CallRelay.isCall(sbn.getNotification())) onNotificationPosted(sbn);
+        }
     }
 
     private final android.os.Handler guard = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -188,6 +211,7 @@ public class NotificationForwarder extends NotificationListenerService {
 
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
+        if (getPackageName().equals(sbn.getPackageName())) return;
         CallRelay.removed(this, sbn);
         synchronized (lastSent) {
             lastSent.remove(sbn.getKey());

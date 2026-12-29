@@ -56,6 +56,7 @@ public final class BluetoothWatcher extends BroadcastReceiver {
             String ours = Prefs.deviceAddress(app);
             if (d != null && ours != null && ours.equalsIgnoreCase(d.getAddress())) {
                 register(app);
+                ConnectionService.start(app);
                 MAIN.postDelayed(() -> BluetoothSender.get(app).autoConnect(), 1500);
             }
         }

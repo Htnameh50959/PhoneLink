@@ -65,6 +65,8 @@ final class BluetoothSender {
 
     private final Context ctx;
     private final LinkedBlockingDeque<JSONObject> queue = new LinkedBlockingDeque<>();
+    /** Notifications waiting for Bluetooth while the internet link is in use. */
+    private final ArrayDeque<JSONObject> held = new ArrayDeque<>();
     private final ArrayDeque<Sent> recent = new ArrayDeque<>();
     private final Object wake = new Object();
     private Thread worker;
@@ -96,7 +98,15 @@ final class BluetoothSender {
     void routeUp() { wakeUp(); }
     String lastError() { return lastError; }
     int sentCount() { return sentCount; }
-    int waiting() { return queue.size(); }
+    int waiting() {
+        synchronized (held) {
+            return queue.size() + held.size();
+        }
+    }
+    /** The background service belongs up: there is a computer, and the person didn't disconnect. */
+    boolean stayAlive() {
+        return Delivery.stayAlive(Prefs.deviceAddress(ctx) != null, Prefs.backgroundConnection(ctx), reconnectSuppressed);
+    }
     int changeCounter() { return changeCounter; }
 
     List<Sent> recent() {
@@ -115,8 +125,39 @@ final class BluetoothSender {
     // ------------------------------------------------------------ actions --
     void send(JSONObject message) {
         if (!deliveryEnabled(message)) return;
+        if ("notification_removed".equals(message.optString("type"))) forgetHeld(message.optString("key"));
+        if (hold(message)) return;
         while (queue.size() >= MAX_QUEUE) queue.pollFirst(); // drop oldest
         queue.offerLast(message);
+        ensureWorker();
+        wakeUp();
+    }
+
+    /** Puts a notification aside while only the internet link is up. False: send it now. */
+    private boolean hold(JSONObject message) {
+        if (!Delivery.waitsForBluetooth("notification".equals(message.optString("type")), message.optBoolean("test"),
+                RemoteLink.get(ctx).active(), bluetoothUp())) return false;
+        synchronized (held) {
+            while (held.size() >= MAX_QUEUE) held.pollFirst();
+            held.offerLast(message);
+        }
+        if (bluetoothUp()) releaseHeld();   // came up just now
+        return true;
+    }
+
+    /** Dismissed on the phone before it could be sent. */
+    private void forgetHeld(String key) {
+        synchronized (held) {
+            held.removeIf(m -> key.equals(m.optString("key")));
+        }
+    }
+
+    private void releaseHeld() {
+        synchronized (held) {
+            if (held.isEmpty()) return;
+            queue.addAll(held);
+            held.clear();
+        }
         ensureWorker();
         wakeUp();
     }
@@ -337,9 +378,13 @@ final class BluetoothSender {
                     sent = true;
                     break;
                 }
+                if (hold(msg)) {
+                    msg = null;
+                    break;
+                }
                 try {
                     RemoteLink internet = RemoteLink.get(ctx);
-                    if (!internet.active()) write(msg);
+                    if (!internet.active() || ("notification".equals(msg.optString("type")) && !msg.optBoolean("test"))) write(msg);
                     else if (!internet.send(msg)) throw new IOException("The internet link dropped");
                     sent = true;
                 } catch (IOException | SecurityException e) {
@@ -348,7 +393,9 @@ final class BluetoothSender {
                     pause(1500L * attempt);
                 }
             }
+            if (msg == null) continue;
             if (sent) {
+                noteDelivered(msg);
                 remember(msg);
             } else {
                 // Computer is probably off or the receiver isn't running. Keep the message and wait.
@@ -368,6 +415,11 @@ final class BluetoothSender {
         }
     }
 
+    private void noteDelivered(JSONObject msg) {
+        long at = "notification".equals(msg.optString("type")) ? msg.optLong("time") : 0;
+        if (at > Prefs.lastDelivered(ctx)) Prefs.setLastDelivered(ctx, at);
+    }
+
     private void remember(JSONObject msg) {
         if (!deliveryEnabled(msg) || !Prefs.recentHistory(ctx)
                 || !"notification".equals(msg.optString("type"))) return;
@@ -383,8 +435,7 @@ final class BluetoothSender {
     private boolean deliveryEnabled(JSONObject message) {
         switch (message.optString("type")) {
             case "notification":
-                // Not over the internet: only the "Send test" one.
-                return Prefs.enabled(ctx) && (message.optBoolean("test") || !RemoteLink.get(ctx).active());
+                return Prefs.enabled(ctx);   // over the internet they wait: see hold()
             case "clipboard":
                 return Prefs.clipboardText(ctx);
             case "clipboard_image":
@@ -463,6 +514,7 @@ final class BluetoothSender {
             out.write((hello() + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (JSONException ignored) {
         }
+        releaseHeld();
     }
 
     /** Who this phone is and what it can do. */
@@ -595,6 +647,7 @@ final class BluetoothSender {
         lastError = why;
         state = State.OFFLINE;
         FastLink.get(ctx).sessionFailed(why);
+        FastLink.get(ctx).clearConnectedNotification();
     }
 
     /** The computer asked us to drop the link and come back (a real reconnect test). */

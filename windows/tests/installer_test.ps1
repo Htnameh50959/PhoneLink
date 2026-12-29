@@ -23,6 +23,12 @@ $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PhoneLink'; $r
 $p = Start-Process $Setup '/S' -PassThru -Wait
 Check ($p.ExitCode -eq 0 -and (Test-Path $exe)) 'installs without questions'
 Check ((Test-Path $start) -and (Test-Path $desk)) 'is in the Start menu and on the desktop'
+Check ((Get-ItemProperty $run -ErrorAction SilentlyContinue).PhoneLink -eq "`"$exe`" --tray") 'starts with Windows, so files arrive with the window closed'
+function Wall($how) { (Start-Process $exe "--firewall $how" -PassThru -Wait).ExitCode }
+Check ((Wall 'check') -ne 0) 'has no firewall rule by itself'
+netsh advfirewall firewall add rule name="old block" dir=in action=block program="$exe" | Out-Null
+Check ((Wall 'on') -eq 0 -and (Wall 'check') -eq 0) 'can be let through the firewall'
+netsh advfirewall firewall show rule name="old block" | Out-Null; Check ($LASTEXITCODE -ne 0) 'and a rule that blocked it is gone'
 $r = Get-ItemProperty $reg -ErrorAction SilentlyContinue
 Check ($r.DisplayName -eq 'PhoneLink' -and (Get-Item $exe).VersionInfo.ProductVersion.StartsWith($r.DisplayVersion)) "is listed under installed apps ($($r.DisplayVersion))"
 
@@ -43,6 +49,19 @@ Check ($p.ExitCode -eq 0 -and $app.HasExited) 'an update closes the running app'
 Check (Test-Path "$data\keep.txt") 'and keeps the settings'
 Check ((Get-ItemProperty $run).PhoneLink -eq "`"$exe`" --tray") 'starting with Windows leads to the installed app'
 Check (-not (Test-Path $desk)) 'a removed desktop shortcut stays away'
+Remove-ItemProperty $run PhoneLink; Start-Process $Setup '/S' -Wait
+Check ($null -eq (Get-ItemProperty $run).PhoneLink) 'an update leaves starting with Windows off once it was turned off'
+Remove-ItemProperty $reg StartupAsked; Start-Process $Setup '/S' -Wait
+Check ((Get-ItemProperty $run).PhoneLink -eq "`"$exe`" --tray") 'an update from before it was offered turns it on'
+# A question must outlast newer cards, and be there with the window closed.
+$env:PHONELINK_TEST_PORT = '54401'; Start-Process $exe '--tray --test-cards'; Start-Sleep 8
+$app = Get-Process PhoneLink -ErrorAction SilentlyContinue | Select-Object -First 1
+$text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"; Shot 'question'
+Check ($text -match 'wants to send you a file' -and $text -match 'Accept') 'the question about a file stays under a burst of notifications'
+Check ((Get-Content "$data\log.txt" -Raw) -notmatch 'test question: ') 'and nobody answered it but the person'
+Check ($text -match 'Not sent') 'a failed transfer is shown with the window closed'
+Wall 'off' | Out-Null; Check ((Wall 'check') -ne 0) 'the firewall rule can be taken out again'
+$app | Stop-Process -Force; Start-Sleep 1
 
 Start-Process "$env:LOCALAPPDATA\Programs\PhoneLink\Uninstall.exe" '/S' -Wait
 for ($i = 0; $i -lt 20 -and (Test-Path (Split-Path $exe)); $i++) { Start-Sleep 1 }       # it goes on as a copy of itself

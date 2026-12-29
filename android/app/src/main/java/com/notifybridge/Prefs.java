@@ -232,6 +232,10 @@ final class Prefs {
 
     static void setRecentHistory(Context c, boolean on) { sp(c).edit().putBoolean("recent_history", on).apply(); }
 
+    /** When the newest notification that reached the computer was posted. */
+    static long lastDelivered(Context c) { return sp(c).getLong("last_delivered", 0); }
+    static void setLastDelivered(Context c, long at) { sp(c).edit().putLong("last_delivered", at).apply(); }
+
     static boolean backgroundConnection(Context c) {
         return enabled(c) || calls(c) || clipboardSync(c) || sendFiles(c) || receiveFiles(c)
                 || screenSharing(c) || controlWanted(c) || phoneRing(c) || phoneMedia(c)

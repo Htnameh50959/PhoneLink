@@ -84,7 +84,9 @@ SectionEnd
 
 Section "Shortcut on the desktop" Desktop
 SectionEnd
-Section /o "Start with Windows, so the phone can always connect" Startup
+Section "Start with Windows, so files and notifications always arrive" Startup
+SectionEnd
+Section "Let the phone through Windows Firewall (asks for an administrator)" Wall
 SectionEnd
 
 Section "-options"
@@ -98,6 +100,14 @@ Section "-options"
   ${Else}
     DeleteRegValue HKCU "${RUN}" "PhoneLink"
   ${EndIf}
+  WriteRegDWORD HKCU "${UNINSTALL}" "StartupAsked" 1
+  ${If} ${SectionIsSelected} ${Wall}
+  ${AndIfNot} ${Silent}
+    ExecWait '"$INSTDIR\PhoneLink.exe" --firewall check' $0
+    ${If} $0 != 0
+      ExecShellWait "runas" "$INSTDIR\PhoneLink.exe" "--firewall on"
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Function .onInit
@@ -107,9 +117,12 @@ Function .onInit
     Abort
   ${EndIf}
   ; an update keeps what was chosen before
+  ; (up to 1.2.1 starting with Windows was off without being asked about, so it is offered once more)
   ReadRegStr $0 HKCU "${RUN}" "PhoneLink"
-  ${If} $0 != ""
-    !insertmacro SelectSection ${Startup}
+  ReadRegDWORD $1 HKCU "${UNINSTALL}" "StartupAsked"
+  ${If} $0 == ""
+  ${AndIf} $1 = 1
+    !insertmacro UnselectSection ${Startup}
   ${EndIf}
   ReadRegStr $0 HKCU "${UNINSTALL}" "InstallLocation"
   ${If} $0 != ""
@@ -128,6 +141,12 @@ Section "Uninstall"
     ExecShellWait "runas" "$INSTDIR\PhoneLink.exe" "--camera off"
   ${EndIf}
   SetRegView lastused
+  ${IfNot} ${Silent}
+    ExecWait '"$INSTDIR\PhoneLink.exe" --firewall check' $0
+    ${If} $0 = 0
+      ExecShellWait "runas" "$INSTDIR\PhoneLink.exe" "--firewall off"
+    ${EndIf}
+  ${EndIf}
   Delete "$INSTDIR\PhoneLink.exe"
   Delete "$INSTDIR\ffmpeg-LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"

@@ -70,6 +70,8 @@ public sealed partial class Hub : IDisposable
     public event Action? CallsChanged;
     public event Action<string>? Said;
     public void Say(string text) => Said?.Invoke(text);
+    /// <summary>How something went that must not go unseen: in the window, or as a card while that is closed or minimized.</summary>
+    void Report(string text) { if (Application.Current.Windows.OfType<MainWindow>().Any(w => w.IsVisible && w.WindowState != WindowState.Minimized)) Said?.Invoke(text); else Cards.Tell("PhoneLink", text); }
     (string Key, int Port, List<string> Ips)? _api;
     TaskCompletionSource<bool>? _apiWait;
 
@@ -134,7 +136,7 @@ public sealed partial class Hub : IDisposable
 
     public bool Send(JsonObject m) => Phone?.Send(m) == true;
     /// <param name="to">A phone's address; without one, the selected phone.</param>
-    public bool Tell(JsonObject m, string done = "", string? to = null) { bool ok = (to == null ? Phone : LinkTo(to))?.Send(m) == true; Said?.Invoke(ok ? done : "The phone isn't connected. Open PhoneLink on the phone."); return ok; }
+    public bool Tell(JsonObject m, string done = "", string? to = null) { bool ok = (to == null ? Phone : LinkTo(to))?.Send(m) == true; if (ok) Said?.Invoke(done); else Report("The phone isn't connected. Open PhoneLink on the phone."); return ok; }
 
     // ------------------------------------------------------------ the link --
     void SayHello(PhoneConnection p) => p.Send(new() { ["type"] = "pc_hello", ["protocol"] = 2, ["auth"] = "hmac-sha256", ["fingerprint"] = Settings.Fingerprint, ["port"] = Files.Port, ["alias"] = Environment.MachineName, ["ips"] = new JsonArray([.. Transfer.LocalIps().Select(i => (JsonNode)i)]) });
@@ -339,6 +341,13 @@ public sealed partial class Hub : IDisposable
     }
 
     // ------------------------------------------------------------ files --
+    /// <summary>For installer_test.ps1: a question about a file, then more notifications than there is room for.</summary>
+    public async void TestCards()
+    {
+        _ = AskFiles(new("Phone", ["photo.jpg"], 1 << 20)).ContinueWith(t => AppHost.Log($"test question: {t.Result}")); await Task.Delay(500);
+        for (int i = 0; i < 8; i++) OnNote(new() { ["type"] = "notification", ["key"] = $"test{i}", ["app"] = "Chat", ["title"] = $"Message {i}", ["text"] = "Hello" });
+        await Task.Delay(500); Report("Not sent: test");
+    }
     Task<bool> AskFiles(Offer o)
     {
         static string Size(long n) => n < 1 << 20 ? $"{Math.Max(1, n >> 10)} KB" : n < 1 << 30 ? $"{n / 1048576.0:0.0} MB" : $"{n / 1073741824.0:0.0} GB";
@@ -359,11 +368,11 @@ public sealed partial class Hub : IDisposable
 
     async Task<Peer?> Where(PhoneConnection? of = null)
     {
-        if ((of ?? Phone) is not { Fingerprint.Length: > 0 } p) { Said?.Invoke("The phone isn't connected. Open PhoneLink on the phone."); return null; }
-        if (p.Internet) { if (Relay.PhonePort(p.Fingerprint) is { } port) return new Peer("127.0.0.1", port, p.Fingerprint, p.Name); Said?.Invoke("The phone's internet link closed. Try again."); return null; }
+        if ((of ?? Phone) is not { Fingerprint.Length: > 0 } p) { Report("The phone isn't connected. Open PhoneLink on the phone."); return null; }
+        if (p.Internet) { if (Relay.PhonePort(p.Fingerprint) is { } port) return new Peer("127.0.0.1", port, p.Fingerprint, p.Name); Report("The phone's internet link closed. Try again."); return null; }
         var to = await Files.Find(p.Fingerprint, p.Name, p.Ips, p.Port);
         if (to == null && p.Can.Contains("p2p_host")) { Said?.Invoke("No shared network: joining the phone's own Wi-Fi…"); to = await Direct(p, true); }
-        if (to == null) Said?.Invoke("Can't reach the phone over the network. Connect both to the same Wi-Fi (the phone's hotspot works too)."); else _directUsed = DateTime.UtcNow;
+        if (to == null) Report("Can't reach the phone over the network. Connect both to the same Wi-Fi (the phone's hotspot works too)."); else _directUsed = DateTime.UtcNow;
         return to;
     }
 
@@ -372,12 +381,12 @@ public sealed partial class Hub : IDisposable
         var files = paths.SelectMany(p => Directory.Exists(p) ? Directory.EnumerateFiles(p) : File.Exists(p) ? [p] : []).ToList();
         if (files.Count == 0) { Said?.Invoke("No files to send"); return; }
         Said?.Invoke("Looking for the phone…");
-        var link = phone == null ? null : LinkTo(phone); if (phone != null && link == null) { Said?.Invoke("That phone isn't connected any more"); return; }
+        var link = phone == null ? null : LinkTo(phone); if (phone != null && link == null) { Report("That phone isn't connected any more"); return; }
         if (await Where(link) is not { } to) return;
         var b = new Batch { Sending = true, Peer = to.Name, Files = files.Count, Total = files.Sum(f => new FileInfo(f).Length) };
         Said?.Invoke("Accept the files on the phone if it asks."); Files.Paused = false; OnProgress(b);
         await Task.Run(() => Files.Send(to, files, b));
-        Said?.Invoke(b.Failed ? $"Not sent: {b.Error}" : files.Count == 1 ? "Sent" : $"{files.Count} files sent");
+        Report(b.Failed ? $"Not sent: {b.Error}" : files.Count == 1 ? "Sent" : $"{files.Count} files sent");
     }
     public void ClearJobs() { Jobs.RemoveAll(j => j.Finished); if (Batch?.Finished == true) Batch = null; Changed?.Invoke(); }
     public void Pause(bool on) { Files.Paused = on; Send(new() { ["type"] = "transfer_pause", ["paused"] = on }); Changed?.Invoke(); }

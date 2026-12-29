@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     private Button btnConnect, btnAddDevice;
     private LinearLayout steps, recentList;
     private View restrictedHelp, setupSection;
-    private Step stepAccess, stepBluetooth, stepComputer, stepWifi;
+    private Step stepAccess, stepBluetooth, stepComputer, stepWifi, stepBackground;
     private int shownRecentVersion = -1;
     private static final int REQUEST_QR_CAMERA_PERMISSION = 4;
     private static final int REQUEST_QR_BLUETOOTH_PERMISSION = 5;
@@ -190,6 +190,7 @@ public class MainActivity extends Activity {
         stepBluetooth = new Step(2, "Bluetooth permission", v -> requestBluetoothPermission());
         stepComputer = new Step(3, "Your computer", v -> chooseDevice());
         stepWifi = new Step(4, "Fast transfers", v -> requestWifiPermission());
+        stepBackground = new Step(5, "Work with the app closed", v -> allowBackground());
         FileTransfer.get(this).start();
         BluetoothWatcher.register(this);
 
@@ -573,9 +574,7 @@ public class MainActivity extends Activity {
         ClipboardWatcher.get(this).start(true);
         // The app is visible now (allowed to start a foreground service): keep the
         // link, and the "Connected" notice, alive after the app is closed again.
-        if (BluetoothSender.get(this).state() == BluetoothSender.State.CONNECTED) {
-            ConnectionService.start(this);
-        }
+        ConnectionService.start(this);
         handler.post(refresher);
         handler.post(transferTick);
     }
@@ -693,7 +692,14 @@ public class MainActivity extends Activity {
                 null, "Allow");
         restrictedHelp.setVisibility(access ? View.GONE : View.VISIBLE);
         // Setup steps only while something's missing.
-        setupSection.setVisibility(access && bt && addr != null && wifi ? View.GONE : View.VISIBLE);
+        boolean notices = getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+        boolean background = getSystemService(android.os.PowerManager.class).isIgnoringBatteryOptimizations(getPackageName());
+        stepBackground.set(notices && background,
+                !notices ? "Allow PhoneLink's own notifications, so it can ask you about files"
+                        : background ? "Files and notifications arrive while PhoneLink is closed"
+                        : "Leave PhoneLink out of battery saving, or files and notifications stop when it's closed",
+                null, "Allow");
+        setupSection.setVisibility(access && bt && addr != null && wifi && notices && background ? View.GONE : View.VISIBLE);
         boolean hasDevice = addr != null;
         btnAddDevice.setText(hasDevice ? "Switch" : "Add device");
         btnAddDevice.setBackgroundResource(hasDevice ? R.drawable.btn_tonal : R.drawable.btn_primary);
@@ -1014,6 +1020,23 @@ public class MainActivity extends Activity {
         }
         FastLink.get(this).sendFiles(files);
         startActivity(new Intent(this, TransferActivity.class));
+    }
+
+    /** Our notifications first, then the battery exemption: both are needed with the app closed. */
+    private void allowBackground() {
+        if (!getSystemService(android.app.NotificationManager.class).areNotificationsEnabled()) {
+            startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+            return;
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (android.content.ActivityNotFoundException e) {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+            toast("Battery › No restrictions (or Allow background activity)");
+        }
     }
 
     /** Nearby devices (Wi-Fi Direct) and notifications (transfer progress). */

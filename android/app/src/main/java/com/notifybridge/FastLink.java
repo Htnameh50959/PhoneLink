@@ -65,6 +65,7 @@ final class FastLink {
 
     private static final String CHANNEL = "transfers";
     private static final String REQUESTS = "requests";
+    private static final String RECEIVED = "received";
     private static final String CONNECTION_CHANNEL = "connection";
     private static final int REQUEST_ID = 3999;
     static final int CONNECTION_ID = 4300;
@@ -224,6 +225,9 @@ final class FastLink {
     private volatile long lastFromComputerAt;
     private volatile String lastConnectedName = "";
     private volatile boolean connectedNotificationShown;
+    /** What the connection notice says now, so waiting for the computer doesn't post it again and again. */
+    private volatile boolean noticeSaysConnected;
+    private volatile String refusal = "Declined";
     private int notifId = 4100;
 
     private volatile android.app.Activity resumed;
@@ -710,8 +714,32 @@ final class FastLink {
 
     boolean askToReceive(String from, List<Transfer> files) {
         if (takePulls(files)) return true;
+        refusal = "Declined";
+        if (!canAsk()) {
+            refusal = "PhoneLink can't ask on the phone: allow its notifications there, or open the app";
+            for (Transfer t : files) {
+                t.state = Transfer.State.CANCELED;
+                t.error = "Notifications are off for PhoneLink";
+                t.endedAt = SystemClock.elapsedRealtime();
+            }
+            return false;
+        }
         Request r = new Request(from, files);
-        return awaitAnswer(r, ANSWER_WAIT_S);
+        boolean ok = awaitAnswer(r, ANSWER_WAIT_S);
+        if (!ok && r.answered.getCount() > 0) refusal = "Nobody accepted on the phone in time";
+        return ok;
+    }
+
+    /** Why askToReceive said no, for the computer to show. */
+    String refusal() { return refusal; }
+
+    /** Can the Accept question be seen at all? */
+    private boolean canAsk() {
+        if (resumed != null || PhoneControlService.canOpenScreens(ctx)) return true;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null || !nm.areNotificationsEnabled()) return false;
+        NotificationChannel ch = nm.getNotificationChannel(REQUESTS);
+        return ch == null || ch.getImportance() != NotificationManager.IMPORTANCE_NONE;
     }
 
     /** Ask the phone owner before the computer downloads a file from the phone. */
@@ -1597,7 +1625,7 @@ final class FastLink {
     }
 
     private void postConnectionNotification() {
-        if (BluetoothSender.get(ctx).state() != BluetoothSender.State.CONNECTED) return;
+        if (BluetoothSender.get(ctx).state() != BluetoothSender.State.CONNECTED && !ConnectionService.running()) return;
         NotificationManager nm = ctx.getSystemService(NotificationManager.class);
         if (nm == null) return;
         try {
@@ -1629,11 +1657,13 @@ final class FastLink {
                 .putExtra(MainActivity.EXTRA_PICK_FILES, true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
                         | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        boolean up = BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED;
+        noticeSaysConnected = up;
         return new Notification.Builder(ctx, CONNECTION_CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-                .setContentTitle((BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED
-                        ? "Connected to " : "Reconnecting to ") + name)
-                .setContentText("PhoneLink is connected to your computer.")
+                .setContentTitle((up ? "Connected to " : "Waiting for ") + name)
+                .setContentText(up ? "PhoneLink is connected to your computer."
+                        : "PhoneLink connects by itself when the computer is near.")
                 .setCategory(Notification.CATEGORY_STATUS)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -1662,8 +1692,10 @@ final class FastLink {
 
     /** The Bluetooth link to the computer is gone: stop showing the connection notification. */
     void clearConnectedNotification() {
-        if (RemoteLink.get(ctx).holding()) {   // the other route is up, or being tried
-            if (ConnectionService.running()) postConnectionNotification();
+        if (RemoteLink.get(ctx).active() || BluetoothSender.get(ctx).stayAlive()) {
+            // Another route is up, or we wait for the computer: the service stays.
+            if (ConnectionService.running() && noticeSaysConnected
+                    != (BluetoothSender.get(ctx).state() == BluetoothSender.State.CONNECTED)) postConnectionNotification();
             return;
         }
         ConnectionService.stop(ctx);
@@ -1705,6 +1737,18 @@ final class FastLink {
     }
 
     private void done(String title, String text, boolean ok) {
+        // Files that came in are news: that notice pops up, the progress one stays quiet.
+        boolean arrived = false;
+        for (Transfer x : list) arrived |= !x.outgoing;
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (arrived && nm != null && resumed == null) {
+            nm.createNotificationChannel(new NotificationChannel(RECEIVED, "Files received",
+                    NotificationManager.IMPORTANCE_HIGH));
+            cancelNotification();
+            post(PROGRESS_ID + 1, builder(ok ? android.R.drawable.stat_sys_download_done : android.R.drawable.stat_notify_error,
+                    title, text).setChannelId(RECEIVED).setOnlyAlertOnce(false).setAutoCancel(true));
+            return;
+        }
         post(PROGRESS_ID, builder(ok ? android.R.drawable.stat_sys_upload_done : android.R.drawable.stat_notify_error,
                 title, text).setOngoing(false).setAutoCancel(true));
     }
