@@ -42,6 +42,7 @@ public final class ConnectionService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
+        ErrorLog.install(this);
         Notification notice = FastLink.get(this).buildConnectionNotification();
         try {
             if (Build.VERSION.SDK_INT >= 34) {

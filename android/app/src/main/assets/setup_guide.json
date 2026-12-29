@@ -182,10 +182,15 @@
       "Check the receiver: systemctl --user status phone-notify.service (or turn it on in the computer's Notifications page).",
       "Bluetooth on and paired on both? In the phone app, choose the computer again.",
       "Nothing arrives while the phone app is closed? On its main screen, allow “Work with the app closed”. On vivo, Xiaomi, Oppo and similar phones also allow Autostart and background activity for PhoneLink in the phone's settings.",
+      "Error log below shows what went wrong on this device. Copy it when you ask for help: your notifications' text is never in it.",
       "Watch the receiver: journalctl --user -u phone-notify.service -f",
       "Settings › Run connection diagnostics checks Bluetooth, the receiver and Wi-Fi Direct."
     ],
     "actions": [
+      {
+        "label": "Error log",
+        "action": "error_log"
+      },
       {
         "label": "App settings",
         "action": "app_settings"

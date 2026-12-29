@@ -42,10 +42,21 @@ public static class AppHost
 
     public static void Log(string text)
     {
-        var line = $"{DateTime.Now:HH:mm:ss} {text}";
+        var line = $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}";
         lock (Gate) { try { File.AppendAllText(LogPath, line + Environment.NewLine); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
         Logged?.Invoke(line);
     }
+
+    /// <summary>The end of the log, for people to copy: no web links (a sign-in could be in one), and only the end of Bluetooth addresses.</summary>
+    public static string LogTail(int lines = 500)
+    {
+        string text;
+        lock (Gate) { try { text = string.Join(Environment.NewLine, File.ReadLines(LogPath).TakeLast(lines)); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return ""; } }
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(?:https?|wss?)://\S+|[\w.-]+\.workers\.dev|(?<=[Hh]ost \()[\w.-]+(?=:\d+\))|(?<=\()[\w-]+(?:\.[\w-]+)+(?=:443\))", "(link)");
+        return System.Text.RegularExpressions.Regex.Replace(text, @"(?:[0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})", "…$1");
+    }
+
+    public static void ClearLog() { lock (Gate) Try("clear log", () => { File.Delete(LogPath); File.Delete(LogPath + ".old"); }); }
 
     /// <summary>Runs something optional; a failure is logged and reported as false.</summary>
     public static bool Try(string what, Action run)

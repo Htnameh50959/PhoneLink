@@ -403,6 +403,10 @@ class SettingsPage(Page):
             subtitle="Python " + ".".join(str(part) for part in _python_version())
                      + " · GTK " + _gtk_version() + " · libadwaita " + _adw_version())
         about.add(runtime)
+        errors = Adw.ActionRow(title="Error log", activatable=True,
+                               subtitle="Connection problems and crashes, to read or copy")
+        errors.connect("activated", lambda _r: self.window.show_error_log(VERSION))
+        about.add(errors)
         logs = Adw.ActionRow(title="Receiver log", activatable=True,
                              subtitle="journalctl --user -u phone-notify.service")
         logs.connect("activated", lambda _r: _open_journal())
@@ -539,6 +543,8 @@ class SettingsPage(Page):
             self.internet_row.grab_focus()
         elif action == "diagnostics":
             self._diagnose(None)
+        elif action == "error_log":
+            self.window.show_error_log(VERSION)
         elif action == "log":
             _open_journal()
         elif action == "adb_clipboard":

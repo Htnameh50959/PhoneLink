@@ -238,6 +238,7 @@
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
         <!-- What the computer may access -->
+        <activity android:name=".ErrorLogActivity" android:exported="false" android:label="Error log" />
         <activity android:name=".AccessActivity" android:exported="false" android:label="Computer access" />
         <activity android:name=".PcFilesActivity" android:exported="false" android:label="Computer files" />
 

@@ -180,6 +180,9 @@ public class GuideActivity extends Activity {
                 case "send_test":
                     home("GUIDE_TEST");
                     break;
+                case "error_log":
+                    startActivity(new Intent(this, ErrorLogActivity.class));
+                    break;
                 case "app_settings":
                     startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                             Uri.parse("package:" + getPackageName())));

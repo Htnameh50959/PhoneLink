@@ -127,6 +127,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        ErrorLog.install(this);
         setContentView(R.layout.activity_main);
         IntentFilter bondFilter = new IntentFilter(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
         if (Build.VERSION.SDK_INT >= 33) {
@@ -282,8 +283,13 @@ public class MainActivity extends Activity {
                 menu.getMenu().add("Disconnect");
                 menu.getMenu().add("Forget computer");
             }
+            menu.getMenu().add("Error log");
             menu.setOnMenuItemClickListener(item -> {
                 String label = String.valueOf(item.getTitle());
+                if ("Error log".equals(label)) {
+                    startActivity(new Intent(this, ErrorLogActivity.class));
+                    return true;
+                }
                 if ("Choose computer".equals(label)) return btnAddDevice.performClick();
                 if ("Connect now".equals(label)) return btnConnect.performClick();
                 if ("Disconnect".equals(label)) return findViewById(R.id.btnDisconnect).performClick();
@@ -559,6 +565,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        ErrorLog.watchScreen(this);
         PhoneControlService.repair(this);
         // Visible: Android may ask once to allow reading the log (copies in other apps).
         ClipboardWatcher.get(this).start(true);
@@ -572,6 +579,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        ErrorLog.stopWatching();
         handler.removeCallbacks(refresher);
         handler.removeCallbacks(transferTick);
     }
@@ -1469,6 +1477,8 @@ public class MainActivity extends Activity {
                     .setMessage(friendly(error) + "\n\nConnection detail: " + error
                             + "\n\nMake sure the computer is paired in Bluetooth settings and PhoneLink "
                             + "is running on it.")
+                    .setNegativeButton("Error log",
+                            (dialog, which) -> startActivity(new Intent(this, ErrorLogActivity.class)))
                     .setNeutralButton("Bluetooth settings",
                             (dialog, which) -> startActivity(
                                     new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));

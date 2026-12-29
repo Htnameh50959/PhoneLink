@@ -42,13 +42,13 @@ static class Guide
             [("Devices", "devices")]),
         ("If something isn't working", "help-browser",
             ["Bluetooth on and paired on both? In the phone app, choose the computer again.", "If files don't go through, allow PhoneLink on private networks in Windows Security › Firewall.", "Run the connection diagnostics above."],
-            [("Run diagnostics", "diagnose"), ("Open the log", "log")]),
+            [("Run diagnostics", "diagnose"), ("Error log", "log")]),
     ];
 
     public static StackPanel Build(MainWindow win, Action diagnose) => Ui.Group("Setup guide", "How to set up and use each feature", false, [.. All.Select(g =>
     {
         var steps = new TextBox { Text = string.Join("\n", g.Steps.Select(x => x.StartsWith("adb ") ? "    " + x : "•  " + x)), IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Background = System.Windows.Media.Brushes.Transparent, Padding = new Thickness(0) }.Ink("text_dim"); steps.SetResourceReference(FrameworkElement.StyleProperty, "plainText");
-        var act = new WrapPanel(); foreach (var (label, go) in g.Buttons) { var b = Ui.Button(label, null, act.Children.Count == 0 ? "soft" : "", () => { switch (go) { case "pair": win.Pair(); break; case "diagnose": diagnose(); break; case "log": AppHost.Open(AppHost.LogPath); break; default: if (go.Contains(':')) AppHost.Open(go); else win.Go(go); break; } }); b.Margin = new Thickness(0, 0, 8, 0); act.Children.Add(b); }
+        var act = new WrapPanel(); foreach (var (label, go) in g.Buttons) { var b = Ui.Button(label, null, act.Children.Count == 0 ? "soft" : "", () => { switch (go) { case "pair": win.Pair(); break; case "diagnose": diagnose(); break; case "log": win.ShowErrorLog(); break; default: if (go.Contains(':')) AppHost.Open(go); else win.Go(go); break; } }); b.Margin = new Thickness(0, 0, 8, 0); act.Children.Add(b); }
         var more = Ui.Col(12, steps, g.Buttons.Length > 0 ? act : null).At(50, 2, 18, 16); more.Show(false); var arrow = new Icon("pan-down", 14);
         return (UIElement)new StackPanel { Children = { Ui.SettingRow(g.Title, "", arrow, new Icon(g.Icon, 18) { Margin = new Thickness(4, 0, 14, 0) }, () => { bool on = more.Visibility != Visibility.Visible; more.Show(on); arrow.RenderTransformOrigin = new Point(.5, .5); arrow.RenderTransform = new System.Windows.Media.RotateTransform(on ? 180 : 0); }), more } };
     })]);

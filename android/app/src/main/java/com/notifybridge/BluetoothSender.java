@@ -475,6 +475,7 @@ final class BluetoothSender {
                     sent = true;
                 } catch (IOException | SecurityException e) {
                     synchronized (this) { closeSocket(); }
+                    note(e);
                     lastError = e.getMessage();
                     pause(1500L * attempt);
                 }
@@ -536,10 +537,30 @@ final class BluetoothSender {
     }
 
     private void fail(Exception e) {
+        note(e);
         state = State.OFFLINE;
         lastError = e.getMessage();
         RemoteLink.get(ctx).start();
         FastLink.get(ctx).clearConnectedNotification();
+    }
+
+    private void note(Exception e) {
+        if (reconnectSuppressed || renew) return;     // disconnected on purpose, or another computer was chosen
+        String text = "Couldn't reach " + Prefs.deviceName(ctx) + " over Bluetooth: " + e.getMessage() + paired();
+        String why = LogText.explain(e.getMessage());
+        ErrorLog.add(ctx, why.isEmpty() ? text : text + "\n    " + why);
+    }
+
+    /** Whether Android still has the pairing: the first thing to know when connecting fails. */
+    private String paired() {
+        try {
+            String address = Prefs.deviceAddress(ctx);
+            if (address == null) return "";
+            int bond = ctx.getSystemService(BluetoothManager.class).getAdapter().getRemoteDevice(address).getBondState();
+            return bond == BluetoothDevice.BOND_BONDED ? " [paired in Bluetooth settings]" : " [NOT paired in Bluetooth settings]";
+        } catch (RuntimeException e) {
+            return "";
+        }
     }
 
     private synchronized void write(JSONObject msg) throws IOException {
@@ -602,6 +623,7 @@ final class BluetoothSender {
         sessionAuthenticated = challenged = greeted = false;
         connectedAt = android.os.SystemClock.elapsedRealtime();
         changingKey = false;
+        ErrorLog.add(ctx, "Bluetooth connection to " + Prefs.deviceName(ctx) + " opened");
         watchForDisconnect(s);
 
         // Introduce ourselves so the computer can show which phone connected.
@@ -661,6 +683,7 @@ final class BluetoothSender {
                     closeSocket();
                     state = State.IDLE;
                     if (!reconnectSuppressed) lastError = "Computer disconnected";   // else it said why
+                    ErrorLog.add(ctx, "Bluetooth connection to " + Prefs.deviceName(ctx) + " ended");
                     FastLink.get(ctx).clearConnectedNotification();
                 }
             }
@@ -742,6 +765,7 @@ final class BluetoothSender {
 
     /** The computer said no. It may be running its other system, which has a key of its own. */
     void refused(String why) {
+        ErrorLog.add(ctx, Prefs.deviceName(ctx) + " refused this phone: " + why);
         String key = Prefs.pairingSecret(ctx);
         if (key != null && why.startsWith("wrong session key")) {
             triedKeys.add(key);

@@ -196,7 +196,7 @@ final class RemoteLink {
                     continue;
                 } catch (IOException e) {
                     error = e.getMessage();
-                    Log.i(TAG, "No internet link: " + e);
+                    ErrorLog.add(ctx, "Internet: couldn't reach the computer: " + e.getMessage());
                     backoff = Math.min(backoff, use ? MAX_BACKOFF_MS : BACKGROUND_BACKOFF_MS);
                     retryAt = SystemClock.elapsedRealtime() + backoff;
                     backoff *= 2;
@@ -218,7 +218,7 @@ final class RemoteLink {
                         send(c, new JSONObject().put("type", "relay_ping"));
                     }
                 } catch (IOException | JSONException e) {
-                    Log.i(TAG, "Internet link lost: " + e);
+                    ErrorLog.add(ctx, "Internet: connection lost: " + e.getMessage());
                     askedAt = 0;
                     drop(c);
                 }

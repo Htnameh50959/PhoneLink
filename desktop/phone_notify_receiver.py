@@ -28,6 +28,7 @@ import dbus.service
 from gi.repository import GLib
 
 import discovery
+import errorlog
 from fastlink import Bridge, BtLink
 from notification_policy import load_settings, should_forward
 from notification_popups import NotificationPopups
@@ -92,8 +93,11 @@ def refuse(fd, name, address, reason):
         pass
 
 
-def log(msg):
+def log(msg, private=False):
+    """``private``: has something of the person's in it, so it stays out of the error log."""
     print(f"[{datetime.datetime.now():%H:%M:%S}] {msg}", flush=True)
+    if not private:
+        errorlog.note(msg)
 
 
 def app_icon(note):
@@ -133,7 +137,7 @@ def show(note, phone):
     otp = str(note.get("otp") or "")
     safe_title = title.replace(otp, "[code]") if otp else title
     safe_text = text.replace(otp, "[code]") if otp else text
-    log(f"{note.get('device') or phone} | {app} | {safe_title}: {safe_text}")
+    log(f"{note.get('device') or phone} | {app} | {safe_title}: {safe_text}", private=True)
     if otp:
         copy_otp_for_one_minute(otp)
 
@@ -353,7 +357,7 @@ def handle_connection(fd, device_name, device_addr=None, keys=()):
                 try:
                     msg = json.loads(raw.decode("utf-8", "replace"))
                 except json.JSONDecodeError:
-                    log(f"Ignoring bad line: {raw[:80]!r}")
+                    log(f"Ignoring bad line: {raw[:80]!r}", private=True)
                     continue
                 t = msg.get("type")
                 bridge.note_rx(link)
@@ -572,6 +576,7 @@ def main():
                     pass
         return
 
+    errorlog.catch_crashes("Receiver")
     dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
     global bridge, advertiser
     bridge = Bridge(show_note=show, set_clipboard=set_desktop_clipboard, log=log,
@@ -627,6 +632,7 @@ def main():
             "AutoConnect": dbus.Boolean(False),
         })
     except dbus.DBusException as e:
+        errorlog.add(f"Could not register Bluetooth service with BlueZ: {e.get_dbus_message()}")
         sys.exit(f"Could not register Bluetooth service with BlueZ: {e.get_dbus_message()}")
 
     write_state()

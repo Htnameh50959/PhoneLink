@@ -75,6 +75,10 @@ sudo desktop/install-wifi-direct.sh
 It only switches Wi-Fi Direct on while files are moving, and closes it after two idle minutes.
 
 
+### Error log
+
+Both apps keep one: **⋮ › Error log** on the phone, **Settings › Error log** on the computer. It has connection problems and crashes, never your notifications' text. Copy it when you ask for help.
+
 ### Linux and Windows on the same computer
 
 Both systems use the same Bluetooth chip, so the phone sees one computer and keeps only the newest pairing: pairing in one system breaks the other. Let both use the same key:

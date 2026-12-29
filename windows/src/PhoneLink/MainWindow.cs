@@ -161,6 +161,7 @@ public sealed class MainWindow : Window
     public string? Prompt(string title, string text, string yes, string value = "", string hint = "") { var f = Ui.Field(hint, value); return new Dialog(this, title, text, yes, "primary", f).ShowDialog() == true && f.Text.Trim() is { Length: > 0 } t ? t : null; }
     public void PickFiles() { var d = new OpenFileDialog { Multiselect = true, Title = "Send to the phone" }; if (d.ShowDialog(this) == true) Hub.SendFiles(d.FileNames); }
     public void Pair() => new PairingDialog(this).ShowDialog();
+    public void ShowErrorLog() => new ErrorLogDialog(this).ShowDialog();
     /// <summary>With no phone paired yet, start with the pairing code.</summary>
     public void FirstRun() { if (Hub.Trust.Phones.Count == 0) Dispatcher.BeginInvoke(Pair, DispatcherPriority.ApplicationIdle); }
 }
@@ -179,5 +180,26 @@ public class Dialog : Window
     {
         Body.Add(Ui.Text(title, 19, true).Wrap(true)); if (text.Length > 0) Body.Add(Ui.Dim(text, true).Wrap(true), 8); if (field != null) { Body.Add(field, 14); Loaded += (_, _) => { field.Focus(); field.SelectAll(); }; }
         var ok = Ui.Button(yes, null, style, () => DialogResult = true); ok.IsDefault = field != null; var no = Ui.Button("Cancel", null, "", Close); no.IsCancel = true; Body.Add(Ui.Columns(10, ("*", no), ("*", ok)), 20); if (field == null) Loaded += (_, _) => no.Focus();
+    }
+}
+
+/// <summary>The log, to read, copy or clear.</summary>
+public sealed class ErrorLogDialog : Dialog
+{
+    readonly TextBox _text = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap, BorderThickness = new Thickness(0), Background = Brushes.Transparent, FontFamily = Ui.Mono, FontSize = 12, Height = 340, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    public ErrorLogDialog(MainWindow win) : base(win, 760)
+    {
+        _text.Ink("text"); _text.SetResourceReference(FrameworkElement.StyleProperty, "plainText");
+        var note = Ui.Dim("", true);
+        Body.Add(Ui.Text("Error log", 19, true)); Body.Add(Ui.Dim("Connections, problems and crashes. Your notifications' text is never in it, but device and file names can be.", true), 6); Body.Add(_text, 14); Body.Add(note, 6);
+        var close = Ui.Button("Close", null, "", Close); close.IsCancel = true;
+        Body.Add(Ui.Columns(10, ("*", close), ("*", Ui.Button("Clear", null, "danger", () => { AppHost.ClearLog(); Fill(win); note.Text = "Cleared"; })), ("*", Ui.Button("Open folder", null, "", () => AppHost.Open(AppHost.DataDir))),
+            ("*", Ui.Button("Copy", null, "primary", () => { try { Clipboard.SetDataObject(_text.Text, true); note.Text = "Copied"; } catch (System.Runtime.InteropServices.ExternalException e) { note.Text = "Couldn't copy: " + e.Message; } }))), 14);
+        Fill(win); Loaded += (_, _) => _text.ScrollToEnd();
+    }
+    void Fill(MainWindow win)
+    {
+        var bt = win.Hub.BluetoothProblem; var log = AppHost.LogTail();
+        _text.Text = $"PhoneLink {typeof(App).Assembly.GetName().Version?.ToString(3)} on Windows {Environment.OSVersion.Version}\nBluetooth: {(bt.Length == 0 ? "waiting for phones" : bt)} · phone: {win.Hub.Phone?.Name ?? "not connected"}\n\n{(log.Length == 0 ? "Nothing recorded." : log)}";
     }
 }

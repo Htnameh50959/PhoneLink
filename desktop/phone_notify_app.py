@@ -20,6 +20,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
+import errorlog  # noqa: E402
 import hub  # noqa: E402
 import session as session_layer  # noqa: E402
 from device_window import DeviceWindow, send_files_dialog  # noqa: E402
@@ -590,6 +591,9 @@ class Window(Adw.ApplicationWindow):
             return
         self.toasts.add_toast(Adw.Toast(title=str(message), timeout=4))
 
+    def show_error_log(self, version=""):
+        ErrorLogDialog(self, version).present()
+
     # -------------------------------------------------------------- dual boot
     def _look_for_windows(self):
         """Windows on this computer too: offer once to share the Bluetooth pairing with it."""
@@ -910,6 +914,51 @@ def _activity_row(title, detail, suffix):
 DUALBOOT_ASKED = os.path.join(hub.DATA_DIR, "dualboot-asked")
 
 
+class ErrorLogDialog(Adw.Window):
+    """What went wrong, to read, copy or clear."""
+
+    def __init__(self, window, version=""):
+        super().__init__(transient_for=window, modal=True, title="Error log",
+                         default_width=760, default_height=560)
+        self.add_css_class("pl-root")
+        self.window, self.version = window, version
+        view = Adw.ToolbarView()
+        header = Gtk.HeaderBar(css_classes=["pl-headerbar"])
+        view.add_top_bar(header)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=4, margin_bottom=18,
+                      margin_start=18, margin_end=18)
+        box.append(theme.label("Connection problems and crashes. ⚠ marks a problem. Your notifications' "
+                               "text is never in it, but device and file names can be.", "pl-dim", wrap=True))
+        self.text = Gtk.TextView(editable=False, cursor_visible=False, monospace=True,
+                                 wrap_mode=Gtk.WrapMode.WORD_CHAR, top_margin=10, bottom_margin=10,
+                                 left_margin=12, right_margin=12)
+        self.scroller = Gtk.ScrolledWindow(vexpand=True, css_classes=["pl-card"])
+        self.scroller.set_child(self.text)
+        box.append(self.scroller)
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.END)
+        buttons.append(theme.button("Clear", css="destructive-action", on_click=self._clear))
+        buttons.append(theme.button("Refresh", css="pl-soft", on_click=lambda _b: self.fill()))
+        buttons.append(theme.button("Copy", css="suggested-action", on_click=self._copy))
+        box.append(buttons)
+        view.set_content(box)
+        self.set_content(view)
+        self.fill()
+
+    def fill(self):
+        self.report = errorlog.report(self.version)
+        buffer = self.text.get_buffer()
+        buffer.set_text(self.report)
+        GLib.idle_add(lambda: self.text.scroll_to_iter(buffer.get_end_iter(), 0, False, 0, 0) and False)
+
+    def _copy(self, _button):
+        ok, error = hub.clip_write(self.report)
+        self.window.toast("Error log copied" if ok else error)
+
+    def _clear(self, _button):
+        errorlog.clear()
+        self.fill()
+
+
 class PairingDialog(Adw.Window):
     """One-time pairing: shows a code that installs a session key, and its live state.
 
@@ -1197,4 +1246,5 @@ class App(Adw.Application):
 
 
 if __name__ == "__main__":
+    errorlog.catch_crashes("PhoneLink window")
     sys.exit(App().run(sys.argv))
