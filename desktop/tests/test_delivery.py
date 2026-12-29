@@ -53,3 +53,40 @@ def test_app_that_hangs_up():
         def __iter__(self): raise ConnectionResetError(104, "Connection reset by peer")
 
     Bridge._control_client(object.__new__(Bridge), Reset())
+
+
+@pytest.mark.parametrize("right_key", [True, False])
+def test_sent_before_the_key(right_key):
+    """What the phone sends before its key was checked arrives after it, or never."""
+    import ast, datetime, json, os, socket, threading
+    from unittest.mock import MagicMock
+    import session
+    address, secret = "AA:BB:CC:DD:EE:FF", "ab" * 32
+    # Only this function: importing the receiver would start its bridge.
+    tree = ast.parse((HERE.parent / "phone_notify_receiver.py").read_text())
+    body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "handle_connection"]
+    got = []
+
+    class Link:
+        def __init__(self, sock, name): self.sock, self.name = sock, name
+        def send(self, message): self.sock.sendall(json.dumps(message).encode() + b"\n")
+
+    names = dict(os=os, socket=socket, json=json, datetime=datetime, session_layer=session, BtLink=Link, connected={},
+                 bridge=MagicMock(), session_ledger=MagicMock(), write_state=lambda: None, log=lambda *_: None,
+                 mark_verified=lambda *_: None, deliver=lambda message, *_: got.append(message["title"]))
+    exec(compile(ast.Module(body, []), "receiver", "exec"), names)
+    ours, phone = socket.socketpair()
+    worker = threading.Thread(target=names["handle_connection"], args=(ours.detach(), "Phone", address, secret), daemon=True)
+    worker.start()
+    phone.settimeout(5)
+    with phone, phone.makefile("rb") as lines:
+        nonce = json.loads(lines.readline())["nonce"]
+        say = lambda **m: phone.sendall(json.dumps(m).encode() + b"\n")
+        say(type="notification", title="early")
+        say(type="auth_response", nonce=nonce, mac=session.response_mac(secret if right_key else "cd" * 32, nonce, address))
+        assert json.loads(lines.readline())["type"] == ("auth_ok" if right_key else "auth_failed")
+        if right_key:
+            say(type="notification", title="late")
+    worker.join(5)
+    assert not worker.is_alive()
+    assert got == (["early", "late"] if right_key else [])
