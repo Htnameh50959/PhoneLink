@@ -2,7 +2,7 @@
 
 Phone notifications, calls, clipboard, files, photos, calendar, both screens, the phone as a webcam or second screen, and one mouse and keyboard for both. It looks and works like the Linux version, with the same phone app.
 
-**Download `PhoneLink-Setup.exe` from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases)** and open it. It installs PhoneLink for your Windows account, without administrator rights, and puts it in the Start menu; remove it under **Settings → Apps**. To use PhoneLink without installing it, start `PhoneLink.exe` from the same page instead. Windows 10 (2004) or 11, 64-bit.
+**Download `PhoneLink-Setup.exe` from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases)** and open it. It installs PhoneLink for your Windows account, without administrator rights, and puts it in the Start menu; remove it under **Settings → Apps**. Windows 10 (2004) or 11, 64-bit.
 
 This is a test version: its pairing and file transfer are tested with a simulated phone, the app itself not yet on a Windows PC.
 

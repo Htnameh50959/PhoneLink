@@ -317,7 +317,7 @@ public static class Ui
             }
             if (h >= 240) { var dock = Row(9, [.. Enumerable.Range(0, 4).Select(_ => new Border { Width = 26, Height = 26, CornerRadius = new(8), Background = Brush("#4DFFFFFF") })]).Centre(); dock.Margin = new(0, 12, 0, Math.Max(12, h / 20)); Put(dock, Dock.Bottom); }
             _caption = T(caption, 11, FontWeights.SemiBold, null).Wrap(true).At(8, 0, 8, h >= 240 ? 0 : Math.Max(8, h / 14)); _caption.VerticalAlignment = VerticalAlignment.Bottom; Put(_caption, Dock.Bottom); d.LastChildFill = false;
-            _wall = new Border { CornerRadius = new(30), Margin = new(6), Background = Off, Child = d }; TextElement.SetForeground(_wall, Brushes.White); Children.Add(_wall);
+            _wall = new Border { CornerRadius = new(30), Margin = new(6), Background = On, Child = d }; TextElement.SetForeground(_wall, Brushes.White); Children.Add(_wall);
         }
         public string Caption { set => _caption.Text = value; }
         public bool Online { set => _wall.Background = value ? On : Off; }

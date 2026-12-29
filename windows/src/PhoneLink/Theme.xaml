@@ -26,7 +26,7 @@
     </ControlTemplate></Setter.Value></Setter>
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource accent_soft}"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/><Setter Property="Opacity" Value=".5"/></Trigger>
     </Style.Triggers>
   </Style>
   <Style TargetType="Button" BasedOn="{StaticResource ButtonBase}"/>
@@ -34,21 +34,21 @@
     <Setter Property="Background" Value="{DynamicResource accent}"/><Setter Property="Foreground" Value="{DynamicResource accent_text}"/><Setter Property="Padding" Value="20,9"/>
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource accent_hover}"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/><Setter Property="Opacity" Value=".5"/></Trigger>
     </Style.Triggers>
   </Style>
   <Style x:Key="soft" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
     <Setter Property="Background" Value="{DynamicResource accent_soft}"/><Setter Property="Padding" Value="18,9"/>
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource accent_soft_hover}"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/><Setter Property="Opacity" Value=".5"/></Trigger>
     </Style.Triggers>
   </Style>
   <Style x:Key="danger" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">
     <Setter Property="Background" Value="{DynamicResource error_soft}"/><Setter Property="Foreground" Value="{DynamicResource error}"/>
     <Style.Triggers>
       <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource error}"/><Setter Property="Foreground" Value="White"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter Property="Background" Value="{DynamicResource surface_sunken}"/><Setter Property="Foreground" Value="{DynamicResource text_dim}"/><Setter Property="Opacity" Value=".5"/></Trigger>
     </Style.Triggers>
   </Style>
   <Style x:Key="flat" TargetType="ButtonBase" BasedOn="{StaticResource ButtonBase}">

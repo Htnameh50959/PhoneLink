@@ -2,11 +2,13 @@ name: windows
 
 on:
   push:
+    branches: ["**"]
+    tags: ["windows-v*"]        # also puts the tested installer on that release, which must exist (a draft will do)
     paths: ["windows/**", ".github/workflows/windows.yml"]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   installer:
@@ -41,3 +43,9 @@ jobs:
           name: PhoneLink-Windows
           path: windows/dist/*.exe
           compression-level: 0
+      - name: Add to the release
+        if: success() && startsWith(github.ref, 'refs/tags/windows-v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" windows/dist/PhoneLink-Setup.exe --clobber
