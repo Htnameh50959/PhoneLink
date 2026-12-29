@@ -37,7 +37,7 @@ Check ($null -ne $app) 'starts from the Start menu'
 Check ($text -match 'BTPAIR2\|AA:BB:CC:DD:EE:FF\|[^|]+\|[0-9a-f]{64}(\r|\n|$)') 'shows a pairing code, without an expiry'
 Check ($text -match 'Waiting for the phone') 'and waits for the phone'
 
-Set-Content "$data\keep.txt" 'x'; Set-ItemProperty $run PhoneLink '"C:\old\PhoneLink.exe" --tray'; Remove-Item $desk
+Set-Content "$data\keep.txt" 'x'; if (-not (Test-Path $run)) { New-Item $run | Out-Null }; Set-ItemProperty $run PhoneLink '"C:\old\PhoneLink.exe" --tray'; Remove-Item $desk
 $p = Start-Process $Setup '/S' -PassThru -Wait
 Check ($p.ExitCode -eq 0 -and $app.HasExited) 'an update closes the running app'
 Check (Test-Path "$data\keep.txt") 'and keeps the settings'
