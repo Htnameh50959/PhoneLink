@@ -56,7 +56,27 @@ if ($text -match 'BTPAIR2\|([^|]+)\|[^|]+\|([0-9a-f]{64})') {
   $proof = -join ($mac.ComputeHash([Text.Encoding]::UTF8.GetBytes("phonelink-auth-v1|$nonce|$pc")) | ForEach-Object { $_.ToString('x2') })
   $out.Write('{"type":"auth_response","v":1,"nonce":"' + $nonce + '","mac":"' + $proof + '"}' + "`n")
   Check ($null -ne (Hear 'auth_ok')) 'a phone pairs with the code'; Start-Sleep 3
-  Check (((Windows $app.Id | ForEach-Object { Text $_ }) -join "`n") -match 'Sent on reconnecting') 'what it sent before its key was checked is shown'; Shot 'connected'
+  # Without the island: a normal Windows notification.
+  [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+  function Toasts { ([Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory('PhoneLink') | ForEach-Object { $_.Content.GetXml() }) -join "`n" }
+  Shot 'connected'; Check ((Toasts) -match 'Sent on reconnecting') 'what it sent before its key was checked is shown, as a Windows notification'
+  $out.Write('{"type":"notification_removed","key":"early"}' + "`n"); Start-Sleep 2; Check ((Toasts) -notmatch 'Sent on reconnecting') 'and goes away when it does on the phone'
+  $out.Write('{"type":"notification","key":"full","app":"Chat","title":"Asha <3 & co","text":"Lunch?","canReply":true,"canOpen":true}' + "`n"); Start-Sleep 2; Shot 'notification'
+  Check ((Toasts) -match 'Asha &lt;3 &amp; co' -and (Toasts) -match 'hint-inputId="reply"' -and (Toasts) -match 'Open on phone') 'with a reply box and buttons'
+  # With an island (a pretend one) it goes there instead.
+  $isle = New-Object System.IO.Pipes.NamedPipeServerStream 'staad.Island.notes', 'InOut', 1, 'Byte', 'Asynchronous'; $came = $isle.WaitForConnectionAsync()
+  $out.Write('{"type":"notification","key":"isle","app":"Chat","title":"For the island","text":"Hi","canReply":true}' + "`n")
+  if ($came.Wait(5000)) {
+    $ir = New-Object System.IO.StreamReader $isle; $iw = New-Object System.IO.StreamWriter $isle; $iw.AutoFlush = $true
+    $note = $ir.ReadLine() | ConvertFrom-Json; $iw.Write("shown`n"); Start-Sleep 1
+    Check ($note.title -eq 'For the island' -and $note.reply -and (Toasts) -notmatch 'For the island') 'with an island running it goes there, and only there'
+    $iw.Write("dismiss`n"); $did = Hear 'notification_action'; Check ($did.action -eq 'dismiss' -and $did.key -eq 'isle') 'and its buttons reach the phone'
+  } else { Check $false 'with an island running it goes there, and only there' }
+  $isle.Dispose()
+  $isle = New-Object System.IO.Pipes.NamedPipeServerStream 'staad.Island.notes', 'InOut', 1, 'Byte', 'Asynchronous'; $came = $isle.WaitForConnectionAsync()
+  $out.Write('{"type":"notification","key":"refused","app":"Chat","title":"Not on the island","text":"Hi"}' + "`n")
+  if ($came.Wait(5000)) { $ir = New-Object System.IO.StreamReader $isle; $ir.ReadLine() | Out-Null; $b = [Text.Encoding]::UTF8.GetBytes("no`n"); $isle.Write($b, 0, $b.Length); $isle.Flush() }
+  Start-Sleep 2; $isle.Dispose(); Check ((Toasts) -match 'Not on the island') 'an island that shows none leaves it to Windows'
   Set-Clipboard 'Copied on the laptop'; Check ((Hear 'clipboard').text -eq 'Copied on the laptop') 'text copied on this computer goes to the phone'
   $pic = New-Object System.Drawing.Bitmap 60, 40; [System.Windows.Forms.Clipboard]::SetImage($pic); Check ((Hear 'clipboard_image').mime -eq 'image/png') 'so do pictures'
   Set-Clipboard 'Tr0ub4dor&3x'; Set-Clipboard 'After it'; Check ((Hear 'clipboard').text -eq 'After it') 'but nothing that looks like a password'

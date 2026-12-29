@@ -85,6 +85,7 @@ public sealed class NoteCard : Card
         if (note.Length > 0) { var n = Text(note, 12, true, "success"); n.Margin = new Thickness(0, 6, 0, 0); Body.Children.Add(n); }
     }
     public void AddReply(IEnumerable<string> ready, Action<string> send) => Add("Reply", () => ReplyBox(ready, send), "primary", false);
+    public void Reply(IEnumerable<string> ready, Action<string> send) => ReplyBox(ready, send);
 }
 
 /// <summary>Who is calling, and the buttons: the same in the pop-up and on the Calls page.</summary>

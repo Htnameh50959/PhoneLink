@@ -156,6 +156,7 @@ Section "Uninstall"
   Delete "$SENDTO\Phone (PhoneLink).lnk"
   DeleteRegValue HKCU "${RUN}" "PhoneLink"
   DeleteRegKey HKCU "${UNINSTALL}"
+  DeleteRegKey HKCU "Software\Classes\AppUserModelId\PhoneLink"      ; its name and icon in Windows notifications
   MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "Also delete PhoneLink's settings, history and linked phones?$\r$\n$\r$\nFiles you received are kept either way." /SD IDNO IDNO keep
     RMDir /r "$LOCALAPPDATA\PhoneLink"
   keep:

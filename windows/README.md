@@ -44,3 +44,5 @@ From the [Adwaita icon theme](https://gitlab.gnome.org/GNOME/adwaita-icon-theme)
 ## FFmpeg
 
 `PhoneLink.exe` contains the unmodified FFmpeg 9.1 "essentials" build from [gyan.dev](https://github.com/GyanD/codexffmpeg/releases/tag/9.1) as a separate program, under the GPL v3 ([licence](third_party/ffmpeg-LICENSE.txt)). Its source: <https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz>, and the libraries in it are listed on the build's page. If you pass the program on, include the licence and these links.
+
+Notifications from the phone appear on the [island](https://github.com/Htnameh50959/CustomIsland-for-laptop) when it is running (1.1.1 or newer). Without it they are normal Windows notifications, with a reply box and buttons, and stay in the notification centre. To silence them, use *Settings > System > Notifications > PhoneLink*.

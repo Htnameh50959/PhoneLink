@@ -32,7 +32,7 @@ public sealed partial class Hub : IDisposable
     readonly DispatcherTimer _ipTimer = new() { Interval = TimeSpan.FromSeconds(5) };
     readonly Dictionary<string, (Call Call, CallCard Card)> _calls = [];
     readonly Dictionary<PhoneConnection, JsonObject> _status = [];
-    readonly Dictionary<string, NoteCard> _cards = [];
+    readonly Dictionary<string, Action> _cards = [];
     readonly ClipboardWatch _clip;
     string _ips = "";
 
@@ -187,7 +187,7 @@ public sealed partial class Hub : IDisposable
         switch (m.Str("type"))
         {
             case "notification": OnNote(m); break;
-            case "notification_removed": if (_cards.Remove(m.Str("key"), out var gone)) gone.Close(); break;
+            case "notification_removed": if (_cards.Remove(m.Str("key"), out var gone)) gone(); break;
             case "notification_action_result": if (!m.Bool("ok")) Cards.Tell("That didn't work on the phone", m.Str("error")); break;
             case "input": Remote.Input(m); break;
             case "remote": _ = Task.Run(() => Remote.Command(m, p.Address)); break;
@@ -237,7 +237,7 @@ public sealed partial class Hub : IDisposable
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppHost.Log($"history: {e.Message}"); }
     }
-    public void ClearNotes() { Notes.Clear(); AppHost.Try("clearing history", () => File.Delete(NotesFile)); NotesChanged?.Invoke(); }
+    public void ClearNotes() { Notes.Clear(); Toasts.Clear(); AppHost.Try("clearing history", () => File.Delete(NotesFile)); NotesChanged?.Invoke(); }
 
     void OnNote(JsonObject m)
     {
@@ -248,16 +248,39 @@ public sealed partial class Hub : IDisposable
         AppHost.Try("history", () => File.AppendAllText(NotesFile, JsonSerializer.Serialize(past) + "\n")); NotesChanged?.Invoke();
         if (otp.Length > 0) CopyCode(otp);
         if (Settings.Privacy == "hide_text") text = "New notification"; else if (Settings.Privacy == "app_only") (title, text) = (app, "New notification");
-        if (_cards.Remove(key, out var old)) old.Close();
+        if (_cards.Remove(key, out var old)) old();
         byte[]? icon = null; try { icon = Convert.FromBase64String(m.Str("icon")); } catch (FormatException) { }
-        var card = new NoteCard(app, title, Island.Cut(text, 1000), icon, otp.Length > 0 ? "Code copied for one minute" : "");
-        void Act(string what, string reply = "") => NoteAct(key, what, reply);
-        if (m.Str("url") is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https") card.Add("Open link", () => AppHost.Open(url));
-        if (m.Bool("canReply")) card.AddReply(Settings.Replies, r => Act("reply", r));
-        if (m.Bool("canOpen")) card.Add("Open on phone", () => Act("open"));
-        if (m.Bool("canDismiss", true)) card.Add("Dismiss", () => Act("dismiss"));
-        if (key.Length > 0) { _cards[key] = card; card.Closed += (_, _) => { if (_cards.GetValueOrDefault(key) == card) _cards.Remove(key); }; }
-        card.Pop(8);
+        var url = m.Str("url"); if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) url = "";
+        _ = ShowNote(new(key, app, title, Island.Cut(text, 1000), icon, otp.Length > 0 ? "Code copied for one minute" : "", url, m.Bool("canReply"), m.Bool("canOpen"), key.Length > 0 && m.Bool("canDismiss", true)));
+    }
+
+    /// <summary>On the island if there is one, else as a normal Windows notification. Our own card is for when Windows shows none at all.</summary>
+    async Task ShowNote(PhoneNote n)
+    {
+        var gone = new CancellationTokenSource(); Action back = gone.Cancel; if (n.Key.Length > 0) _cards[n.Key] = back;
+        void Act(string what, string reply = "")
+        {
+            switch (what)
+            {
+                case "link": AppHost.Open(n.Link); break;
+                case "show": using (var wake = EventWaitHandle.OpenExisting(@"Local\PhoneLink-show")) wake.Set(); break;
+                case "reply" when reply.Length == 0: var c = Card(); c.Pop(0); c.Reply(Settings.Replies, r => NoteAct(n.Key, "reply", r)); break;
+                default: NoteAct(n.Key, what, reply); break;
+            }
+        }
+        NoteCard Card()
+        {
+            var card = new NoteCard(n.App, n.Title, n.Text, n.Icon, n.Extra);
+            if (n.Link.Length > 0) card.Add("Open link", () => Act("link"));
+            if (n.Reply) card.AddReply(Settings.Replies, r => NoteAct(n.Key, "reply", r));
+            if (n.Open) card.Add("Open on phone", () => Act("open"));
+            if (n.Dismiss) card.Add("Dismiss", () => Act("dismiss"));
+            Action close = card.Close; if (n.Key.Length > 0) { _cards[n.Key] = close; card.Closed += (_, _) => { if (_cards.GetValueOrDefault(n.Key) == close) _cards.Remove(n.Key); }; }
+            return card;
+        }
+        if (await Island.Show(n, what => On(() => Act(what)), gone.Token) || gone.IsCancellationRequested) return;
+        if (Toasts.Show(n, Act)) { if (n.Key.Length > 0) _cards[n.Key] = () => Toasts.Remove(n.Key); }
+        else Card().Pop(8);
     }
 
     public void NoteAct(string key, string what, string reply = "") { var j = new JsonObject { ["type"] = "notification_action", ["key"] = key, ["action"] = what }; if (reply.Length > 0) j["text"] = reply; Tell(j, reply.Length > 0 ? "Reply sent" : ""); }
@@ -354,7 +377,7 @@ public sealed partial class Hub : IDisposable
     public async void TestCards()
     {
         _ = AskFiles(new("Phone", ["photo.jpg"], 1 << 20)).ContinueWith(t => AppHost.Log($"test question: {t.Result}")); await Task.Delay(500);
-        for (int i = 0; i < 8; i++) OnNote(new() { ["type"] = "notification", ["key"] = $"test{i}", ["app"] = "Chat", ["title"] = $"Message {i}", ["text"] = "Hello" });
+        for (int i = 0; i < 8; i++) Cards.Tell($"Message {i}", "Hello");
         await Task.Delay(500); Report("Not sent: test");
     }
     Task<bool> AskFiles(Offer o)
