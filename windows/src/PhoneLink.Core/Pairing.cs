@@ -26,7 +26,7 @@ public sealed class Trust(string file, Func<string?> computerAddress)
 {
     readonly Lock _gate = new();
     List<TrustedPhone>? _phones;
-    (string Secret, DateTime Expires)? _waiting;
+    (string Secret, long Ends)? _waiting;        // by the time since Windows started: a clock that gets corrected doesn't matter
 
     List<TrustedPhone> Load()
     {
@@ -40,18 +40,23 @@ public sealed class Trust(string file, Func<string?> computerAddress)
     public IReadOnlyList<TrustedPhone> Phones { get { lock (_gate) return [.. Load()]; } }
     public bool IsPartner(string? fingerprint) { lock (_gate) return !string.IsNullOrEmpty(fingerprint) && Load().Any(p => p.Fingerprint == fingerprint); }
 
-    /// <summary>What the QR code says: BTPAIR2|address|name|key|expiry.</summary>
+    /// <summary>What the QR code says: BTPAIR2|address|name|key.</summary>
+    /// <remarks>No expiry in it: the phone would compare that with its own clock and refuse a new code when the
+    /// two clocks differ. This computer stops accepting the key by itself.</remarks>
     public string NewCode(string computerName, TimeSpan valid)
     {
         var address = computerAddress() ?? throw new InvalidOperationException("Turn Bluetooth on first.");
         lock (_gate)
         {
-            _waiting = (Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), DateTime.UtcNow + valid);
+            _waiting = (Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)), Environment.TickCount64 + (long)valid.TotalMilliseconds); CodeUsedBy = null;
             var name = string.Join(' ', computerName.Replace('|', ' ').Split(' ', StringSplitOptions.RemoveEmptyEntries));
-            return $"BTPAIR2|{address}|{name}|{_waiting.Value.Secret}|{new DateTimeOffset(_waiting.Value.Expires).ToUnixTimeSeconds()}";
+            return $"BTPAIR2|{address}|{name}|{_waiting.Value.Secret}";
         }
     }
-    public void CancelCode() { lock (_gate) _waiting = null; }
+    /// <summary>How long the newest code still works; zero when it was used or ran out.</summary>
+    public TimeSpan CodeLeft { get { lock (_gate) return _waiting is { } w ? TimeSpan.FromMilliseconds(Math.Max(0, w.Ends - Environment.TickCount64)) : TimeSpan.Zero; } }
+    /// <summary>The address of the phone that used the newest code, also when it was paired before.</summary>
+    public string? CodeUsedBy { get; private set; }
 
     /// <summary>Keys that a phone at this address may prove: its own, and the code on screen.</summary>
     internal List<string> KeysFor(string address)
@@ -59,7 +64,7 @@ public sealed class Trust(string file, Func<string?> computerAddress)
         lock (_gate)
         {
             var keys = new List<string>();
-            if (_waiting is { } w && w.Expires > DateTime.UtcNow) keys.Add(w.Secret);
+            if (_waiting is { } w && w.Ends > Environment.TickCount64) keys.Add(w.Secret);
             if (Load().Find(p => p.Address == address) is { } known) keys.Add(known.Secret);
             return keys;
         }
@@ -69,7 +74,7 @@ public sealed class Trust(string file, Func<string?> computerAddress)
     {
         lock (_gate)
         {
-            if (_waiting?.Secret == secret) _waiting = null;       // one code, one phone
+            if (_waiting?.Secret == secret) { _waiting = null; CodeUsedBy = address; }       // one code, one phone
             var p = Load().Find(x => x.Address == address);
             if (p == null) Load().Add(p = new TrustedPhone { Address = address, Added = DateTime.Now });
             bool changed = p.Secret != secret || p.Name != name;
@@ -114,7 +119,6 @@ public sealed class PhoneConnection : IDisposable
     readonly Thread _writer;
     readonly CancellationTokenSource _stop = new();
     string _nonce = "";
-    int _wrong;
 
     public string Address { get; }
     /// <summary>What the phone calls itself.</summary>
@@ -216,7 +220,7 @@ public sealed class PhoneConnection : IDisposable
                         return true;
                     }
             _log($"{Name} ({Address}): wrong pairing key");
-            if (++_wrong < 3) return true;
+            // The phone answers once, so tell it now: it then says why instead of looking connected.
             Send(new() { ["type"] = "auth_failed", ["reason"] = "wrong session key: scan the computer's QR code again" });
             return false;
         }

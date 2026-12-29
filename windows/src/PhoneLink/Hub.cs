@@ -63,6 +63,8 @@ public sealed partial class Hub : IDisposable
     public List<PastCall> Calls { get; private set; } = [];
     public string CallsProblem { get; private set; } = "";
     public string BluetoothProblem => _bt.Problem;
+    /// <summary>The last phone that was turned away for its key.</summary>
+    public string Refused { get; set; } = "";
     public event Action? Changed;
     public event Action? NotesChanged;
     public event Action? CallsChanged;
@@ -151,6 +153,7 @@ public sealed partial class Hub : IDisposable
 
     void OnClosed(PhoneConnection p, string why)
     {
+        if (!p.Verified) { AppHost.Log($"turned away: {p.Name} ({p.Address}): {(why.Length > 0 ? why : "it left without proving its key")}"); if (why is "not paired" or "wrong key") Refused = p.Name; }
         _status.Remove(p); _quality.Remove(p); if (!_links.Remove(p)) return; LinkLog.Add(p.Address, "disconnected", why); _drops.RemoveAll(d => DateTime.UtcNow - d.At > TimeSpan.FromHours(1)); if (!p.Internet && !_links.Any(l => l.Address == p.Address && !l.Internet)) _drops.Add((p.Address, DateTime.UtcNow));
         AppHost.Log($"disconnected: {p.Name}{(why.Length > 0 ? $" ({why})" : "")}");
         if (Phone != p) { Changed?.Invoke(); return; }

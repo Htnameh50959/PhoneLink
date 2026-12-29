@@ -1036,16 +1036,23 @@ public class MainActivity extends Activity {
         if (adapter == null) { toast("This phone has no Bluetooth"); return; }
         if (!adapter.isEnabled()) { toast("Turn Bluetooth on first"); return; }
 
-        List<BluetoothDevice> devices = new ArrayList<>();
+        // The computers used before, then the others that are paired in Bluetooth settings.
+        java.util.Map<String, String> known = Prefs.computers(this);
+        List<String> addresses = new ArrayList<>(known.keySet());
+        List<String> names = new ArrayList<>(known.values());
+        java.util.Set<String> bonded = new java.util.HashSet<>();
         for (BluetoothDevice device : adapter.getBondedDevices()) {
+            bonded.add(device.getAddress());
+            if (known.containsKey(device.getAddress())) continue;
             android.bluetooth.BluetoothClass bluetoothClass = device.getBluetoothClass();
             if (bluetoothClass != null
                     && bluetoothClass.getMajorDeviceClass()
                     == android.bluetooth.BluetoothClass.Device.Major.COMPUTER) {
-                devices.add(device);
+                addresses.add(device.getAddress());
+                names.add(device.getName() == null ? device.getAddress() : device.getName());
             }
         }
-        if (devices.isEmpty()) {
+        if (addresses.isEmpty()) {
             new AlertDialog.Builder(this)
                     .setTitle("No paired computers")
                     .setMessage("Pair your computer in Bluetooth settings, or add it by scanning its PhoneLink QR code.")
@@ -1058,21 +1065,20 @@ public class MainActivity extends Activity {
             return;
         }
         String current = Prefs.deviceAddress(this);
-        String[] labels = new String[devices.size()];
+        String[] labels = names.toArray(new String[0]);
         int checked = -1;
-        for (int i = 0; i < devices.size(); i++) {
-            BluetoothDevice d = devices.get(i);
-            labels[i] = d.getName() == null ? d.getAddress() : d.getName();
-            if (d.getAddress().equals(current)) checked = i;
+        for (int i = 0; i < labels.length; i++) {
+            if (addresses.get(i).equalsIgnoreCase(current)) checked = i;
         }
         new AlertDialog.Builder(this)
                 .setTitle("Select a computer")
                 .setSingleChoiceItems(labels, checked, (dlg, which) -> {
-                    BluetoothDevice d = devices.get(which);
-                    Prefs.setDevice(this, d.getAddress(), labels[which]);
+                    Prefs.setDevice(this, addresses.get(which), labels[which]);
                     BluetoothSender.get(this).reset();
-                    BluetoothSender.get(this).connectNow();
                     dlg.dismiss();
+                    // no longer paired in Bluetooth settings: that asks to pair again
+                    if (bonded.contains(addresses.get(which))) BluetoothSender.get(this).connectNow();
+                    else connectToSavedComputer();
                     refresh();
                 })
                 .setNeutralButton("Add by QR code", (dlg, which) -> showQrAddOptions())
@@ -1122,7 +1128,6 @@ public class MainActivity extends Activity {
                             return;
                         }
                         Prefs.setDevice(this, computer.bluetooth, computer.name);
-                        Prefs.clearPairingSecret(this);
                         toast("Selected " + computer.name
                                 + " — scan its QR code if it does not accept the connection");
                         connectToSavedComputer();

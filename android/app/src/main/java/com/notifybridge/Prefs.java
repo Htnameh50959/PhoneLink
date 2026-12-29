@@ -3,6 +3,14 @@ package com.notifybridge;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.Iterator;
+import java.util.Locale;
+import java.util.Map;
+import java.util.TreeMap;
+
 final class Prefs {
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences("notify_bridge", Context.MODE_PRIVATE);
@@ -12,12 +20,65 @@ final class Prefs {
     static String deviceName(Context c) { return sp(c).getString("name", "computer"); }
 
     static void setDevice(Context c, String addr, String name) {
-        if (addr != null && !addr.equals(deviceAddress(c))) clearRemote(c);   // another computer's key
-        sp(c).edit().putString("addr", addr).putString("name", name).apply();
+        SharedPreferences.Editor e = sp(c).edit();
+        if (addr != null && !addr.equalsIgnoreCase(deviceAddress(c))) {
+            // Each computer has its own keys: put the old one's away, take out the new one's.
+            JSONObject all = stored(c);
+            keepCurrent(c, all);
+            JSONObject known = all.optJSONObject(addr.toUpperCase(Locale.US));
+            for (String key : PER_COMPUTER) {
+                String value = known == null ? "" : known.optString(key);
+                if (value.isEmpty()) e.remove(key); else e.putString(key, value);
+            }
+            int port = known == null ? 0 : known.optInt("pc_port");
+            if (port == 0) e.remove("pc_port"); else e.putInt("pc_port", port);
+            e.putString("computers", all.toString());
+        }
+        e.putString("addr", addr).putString("name", name).apply();
     }
 
+    /** What belongs to one computer (and "pc_port", a number). The plain keys are the chosen one's. */
+    private static final String[] PER_COMPUTER = {"pair_secret", "pc_fp", "pc_ips", "remote_key", "remote_relay"};
+
+    /** Computers used before, by address. The chosen one is only added when another takes its place. */
+    private static JSONObject stored(Context c) {
+        try {
+            return new JSONObject(sp(c).getString("computers", "{}"));
+        } catch (JSONException damaged) {
+            return new JSONObject();
+        }
+    }
+
+    private static void keepCurrent(Context c, JSONObject all) {
+        String addr = deviceAddress(c);
+        if (addr == null) return;
+        try {
+            JSONObject o = new JSONObject().put("name", deviceName(c)).put("pc_port", sp(c).getInt("pc_port", 0));
+            for (String key : PER_COMPUTER) o.put(key, sp(c).getString(key, ""));
+            all.put(addr.toUpperCase(Locale.US), o);
+        } catch (JSONException ignored) {
+        }
+    }
+
+    /** Every computer this phone was linked to: address and name, the chosen one included. */
+    static Map<String, String> computers(Context c) {
+        JSONObject all = stored(c);
+        keepCurrent(c, all);
+        Map<String, String> out = new TreeMap<>();
+        for (Iterator<String> i = all.keys(); i.hasNext(); ) {
+            String addr = i.next();
+            JSONObject o = all.optJSONObject(addr);
+            if (o != null) out.put(addr, o.optString("name", addr));
+        }
+        return out;
+    }
+
+    /** Forget the chosen computer; the others stay. */
     static void clearDevice(Context c) {
-        sp(c).edit().remove("addr").remove("name").remove("pc_fp").remove("pc_port")
+        JSONObject all = stored(c);
+        String addr = deviceAddress(c);
+        if (addr != null) all.remove(addr.toUpperCase(Locale.US));
+        sp(c).edit().putString("computers", all.toString()).remove("addr").remove("name").remove("pc_fp").remove("pc_port")
                 .remove("pc_ips").remove("pair_secret").apply();
         clearRemote(c);
     }

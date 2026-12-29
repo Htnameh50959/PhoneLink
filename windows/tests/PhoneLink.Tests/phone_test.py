@@ -31,10 +31,12 @@ try:
     a = Link().read(); check(a["type"] == "auth_failed", "an unknown phone is turned away"); wait("ended")
     tell("code"); code = session.parse_code(wait("code"))
     check(bool(code and not code["error"] and code["name"] == "Test PC"), "PhoneLink's own code reads the pairing code")
+    check(code["raw"].count("|") == 3 and code["expires"] is None, "the code has no expiry for a phone with another clock to refuse")
+    tell("used"); check(wait("used") == "nobody True", "the computer keeps the time itself")
     k = Link(); k.send(type="hello", phone="Pixel 8", fingerprint="f" * 64); n = k.read()["nonce"]
     k.send(type="input", e="move", dx=5, dy=5)
-    k.send(type="auth_response", nonce=n, mac="0" * 64); k.send(type="auth_response", nonce=n, mac="1" * 64); k.send(type="auth_response", nonce=n, mac="2" * 64)
-    check(k.read()["type"] == "auth_failed", "a wrong key fails"); check(wait("ended") == "wrong key" and not any(s.startswith("message") for s in seen), "and nothing it sent was acted on")
+    k.send(type="auth_response", nonce=n, mac="0" * 64)
+    check(k.read()["type"] == "auth_failed", "a wrong key fails at once"); check(wait("ended") == "wrong key" and not any(s.startswith("message") for s in seen), "and nothing it sent was acted on")
     node = ft.TransferNode(lambda *_: None, lambda *_: None, lambda fp: fp == "c" * 64); node._ask = lambda *_: True; node.start(); me = node.me.fingerprint
     def connect():
         k = Link(); n = k.read()["nonce"]
@@ -44,6 +46,8 @@ try:
     check(ok["type"] == "auth_ok" and ok["mac"] == session.server_mac(code["secret"], n), "the right key works, and the computer proves itself too")
     check(wait("ready") == "Pixel 8", "the phone is introduced")
     k.s.shutdown(2); wait("ended"); k, ok, _ = connect(); check(ok["type"] == "auth_ok" and wait("ready") is not None, "it reconnects with the same key, without a new code")
+    tell("code"); code = session.parse_code(wait("code")); k.s.shutdown(2); wait("ended"); k, ok, _ = connect(); wait("ready"); tell("used")
+    check(ok["type"] == "auth_ok" and wait("used") == "11:22:33:44:55:66 False", "a phone that was paired before can use a new code, and the computer notices")
     k.send(type="clipboard", text="héllo 😀"); check(json.loads(wait("message"))["text"] == "héllo 😀", "messages arrive")
 
     big, small = tmp + "/big.bin", tmp + "/a file é.txt"

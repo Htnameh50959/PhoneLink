@@ -91,7 +91,7 @@ public sealed class Bluetooth(Trust trust, Action<PhoneConnection> opened, Actio
     void Serve(Stream s, string addr, string name) => new Thread(() =>
     {
         var p = new PhoneConnection(s, addr, name, trust, AppHost.Log);
-        opened(p);
+        AppHost.Log($"Bluetooth: {name} ({addr}) is calling"); opened(p);
         string why; try { why = p.Run(); } catch (Exception e) { why = e.Message; AppHost.Log($"phone link: {e}"); }
         p.Dispose(); closed(p, why);       // this closes the connection too, once the last message is out
     }) { IsBackground = true, Name = "phone link" }.Start();

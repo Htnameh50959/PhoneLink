@@ -95,6 +95,7 @@ static void Pc(string[] args)
     {
         var w = line.Split(' ', 2);
         if (w[0] == "code") Console.WriteLine("code " + trust.NewCode("Test|PC", TimeSpan.FromMinutes(1)));
+        if (w[0] == "used") Console.WriteLine($"used {trust.CodeUsedBy ?? "nobody"} {trust.CodeLeft > TimeSpan.Zero}");
         if (w[0] == "phone") Console.WriteLine($"port {relay?.PhonePort(w[1])}");
         if (w[0] == "expect") { Directory.CreateDirectory(w[1]); files.Expect(phone!.Fingerprint, w[1]); Console.WriteLine("ok"); }
         if (w[0] == "send") _ = Task.Run(async () =>

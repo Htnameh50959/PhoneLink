@@ -28,7 +28,7 @@ public static class AppHost
         _wake = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{name}-show");
         if (!first) { _wake.Set(); return false; }
         try { if (new FileInfo(LogPath) is { Exists: true, Length: > 1_000_000 }) File.Move(LogPath, LogPath + ".old", true); } catch (IOException) { }
-        Log($"--- {name} started, Windows {Environment.OSVersion.Version}");
+        Log($"--- {name} {System.Reflection.Assembly.GetEntryAssembly()?.GetName().Version?.ToString(3)} started, Windows {Environment.OSVersion.Version}");
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log($"CRASH: {e.ExceptionObject}");
         TaskScheduler.UnobservedTaskException += (_, e) => { Log($"background error: {e.Exception.GetBaseException()}"); e.SetObserved(); };
         Application.Current.DispatcherUnhandledException += (_, e) =>
