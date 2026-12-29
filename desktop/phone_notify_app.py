@@ -221,6 +221,7 @@ class Window(Adw.ApplicationWindow):
         self._asking = None
         self._ask_polling = False
         GLib.timeout_add(1000, self._poll_incoming)
+        threading.Thread(target=self._look_for_windows, daemon=True).start()
 
     # ------------------------------------------------------------------- rail
     def _build_sidebar(self):
@@ -589,6 +590,43 @@ class Window(Adw.ApplicationWindow):
             return
         self.toasts.add_toast(Adw.Toast(title=str(message), timeout=4))
 
+    # -------------------------------------------------------------- dual boot
+    def _look_for_windows(self):
+        """Windows on this computer too: offer once to share the Bluetooth pairing with it."""
+        if hub.dualboot_ready() or os.path.exists(DUALBOOT_ASKED) or not hub.has_windows():
+            return
+        GLib.timeout_add_seconds(2, self._offer_dualboot)
+
+    def _offer_dualboot(self):
+        os.makedirs(hub.DATA_DIR, exist_ok=True)
+        with open(DUALBOOT_ASKED, "w", encoding="utf-8"):
+            pass
+        confirm(self, "Windows is on this computer too",
+                "Pairing the phone in Windows breaks it in Linux, and the other way round. PhoneLink can "
+                "fix that by itself at every start of Linux. It asks for your password once.\n\n"
+                "Later: Settings › Setup guide.", self.set_up_dualboot, destructive=False)
+        return False
+
+    def set_up_dualboot(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "install-dualboot.sh")
+        self.toast("Setting up…")
+
+        def work():
+            try:
+                result = subprocess.run(["pkexec", "bash", script], capture_output=True, text=True,
+                                        timeout=300, check=False)
+            except (OSError, subprocess.SubprocessError) as error:
+                return str(error)
+            if result.returncode in (126, 127):
+                return "Cancelled"
+            lines = (result.stderr if result.returncode else result.stdout).strip().splitlines()
+            if result.returncode:
+                return f"Not done yet: {lines[-1] if lines else result.returncode}"
+            return "Done. Now pair the phone in Windows once, then restart into Linux"
+
+        threading.Thread(target=lambda: GLib.idle_add(lambda text: self.toast(text) and False, work()),
+                         daemon=True).start()
+
     # ------------------------------------------------------------------ phone
     def selected_phone(self):
         phone_id = self.phone_selector.get_active_id()
@@ -867,6 +905,9 @@ def _activity_row(title, detail, suffix):
     row.append(text)
     row.append(suffix)
     return row
+
+
+DUALBOOT_ASKED = os.path.join(hub.DATA_DIR, "dualboot-asked")
 
 
 class PairingDialog(Adw.Window):

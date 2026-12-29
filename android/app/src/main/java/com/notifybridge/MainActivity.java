@@ -264,17 +264,7 @@ public class MainActivity extends Activity {
                 toast("No computer is saved");
                 return;
             }
-            new AlertDialog.Builder(this)
-                    .setTitle("Forget computer?")
-                    .setMessage("This removes " + Prefs.deviceName(this) + " from this phone.")
-                    .setPositiveButton("Forget", (d, w) -> {
-                        BluetoothSender.get(this).disconnect();
-                        Prefs.clearDevice(this);
-                        toast("Computer forgotten");
-                        refresh();
-                    })
-                    .setNegativeButton("Cancel", null)
-                    .show();
+            confirmDelete(Prefs.deviceAddress(this), Prefs.deviceName(this));
         });
         findViewById(R.id.btnAppInfo).setOnClickListener(v -> startActivity(new Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -1105,8 +1095,56 @@ public class MainActivity extends Activity {
                     refresh();
                 })
                 .setNeutralButton("Add by QR code", (dlg, which) -> showQrAddOptions())
+                .setPositiveButton("Delete…", (dlg, which) -> new AlertDialog.Builder(this)
+                        .setTitle("Delete which computer?")
+                        .setItems(labels, (d, i) -> confirmDelete(addresses.get(i), labels[i]))
+                        .setNegativeButton("Cancel", null)
+                        .show())
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    private void confirmDelete(String address, String name) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete " + name + "?")
+                .setMessage("This removes it from PhoneLink and from this phone's Bluetooth devices. "
+                        + "To use it again, pair it and scan its QR code.")
+                .setPositiveButton("Delete", (d, w) -> deleteComputer(address, name))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void deleteComputer(String address, String name) {
+        if (address.equalsIgnoreCase(Prefs.deviceAddress(this))) {
+            BluetoothSender.get(this).disconnect();
+            overInternet = false;
+            Prefs.clearDevice(this);
+        } else {
+            Prefs.forgetComputer(this, address);
+        }
+        refresh();
+        if (unpair(address)) {
+            toast(name + " deleted");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(name + " removed from PhoneLink")
+                .setMessage("Android didn't let PhoneLink remove the Bluetooth pairing, so it stays in the list. "
+                        + "In Bluetooth settings, open " + name + " and tap Unpair or Forget.")
+                .setPositiveButton("Bluetooth settings", (d, w) -> startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)))
+                .setNegativeButton("Later", null)
+                .show();
+    }
+
+    /** True when the phone isn't paired with it (any more). Android has this call, but not in its public list. */
+    private boolean unpair(String address) {
+        try {
+            BluetoothDevice device = getSystemService(BluetoothManager.class).getAdapter().getRemoteDevice(address);
+            if (device.getBondState() == BluetoothDevice.BOND_NONE) return true;
+            return Boolean.TRUE.equals(BluetoothDevice.class.getMethod("removeBond").invoke(device));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return false;
+        }
     }
 
     private void showQrAddOptions() {

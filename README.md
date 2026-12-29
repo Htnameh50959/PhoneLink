@@ -74,6 +74,18 @@ sudo desktop/install-wifi-direct.sh
 
 It only switches Wi-Fi Direct on while files are moving, and closes it after two idle minutes.
 
+
+### Linux and Windows on the same computer
+
+Both systems use the same Bluetooth chip, so the phone sees one computer and keeps only the newest pairing: pairing in one system breaks the other. Let both use the same key:
+
+1. In Linux, pair the phone in the Bluetooth settings and open PhoneLink. It notices Windows and offers to set this up; it asks for your password once. (Later: **Settings › Setup guide**, or `sudo desktop/install-dualboot.sh`.)
+2. Start Windows. On the phone, unpair the computer in the Bluetooth settings, pair again, and then choose **Restart** in Windows (not Shut down).
+3. Start Linux. It takes over the new pairing by itself, now and whenever you pair in Windows again. Windows' files are only read.
+4. Scan PhoneLink's QR code once in each system. The phone app (1.4 or newer) remembers both keys and uses the right one.
+
+If Windows is encrypted with BitLocker, Linux can't read it at startup: open its drive in Files, then use the Setup guide button.
+
 ## Android app features
 
 The phone app's **Features** section gives each capability its own on/off switch:

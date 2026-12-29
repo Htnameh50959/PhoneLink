@@ -168,6 +168,14 @@ def test_first_phone_without_any_code_is_pinned(pc):
     assert [a["type"] for a in pc.call(OTHER, "ab" * 32)] == ["auth_failed"]
 
 
+def test_removed_phone_stays_away(pc):
+    assert pc.call(PHONE, "ab" * 32) == []
+    hub.remove_trusted(PHONE)
+    assert [a["type"] for a in pc.call(PHONE, "ab" * 32)] == ["auth_failed"]
+    assert hub.trusted() == {}
+    assert paired(pc.call(PHONE, scan(pc.show_code())))
+
+
 def test_damaged_key_lets_nobody_in(pc):
     hub.save_trusted_entry(PHONE, {"name": "Pixel", "secret": "short"})
     assert [a["type"] for a in pc.call(PHONE, "ab" * 32)] == ["auth_failed"]

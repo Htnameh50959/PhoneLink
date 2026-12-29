@@ -105,6 +105,16 @@ SECTIONS = [
         "Everything is encrypted between the phone and the computer. Cloudflare can't read it.",
         "Lost the phone? Turn Internet access off, or forget the phone on the computer's Devices page.",
     ], [("Open Remote control", "phone:remote"), ("Internet access settings", "pc:internet_settings")]),
+    ("Linux and Windows on the same computer", "computer-symbolic", [
+        "Both use the same Bluetooth ID, so the phone keeps only the newest pairing, and pairing in one "
+        "breaks the other. PhoneLink can take over the pairing Windows made, by itself.",
+        "In Linux: pair the phone in Bluetooth settings, then click Set up below. It asks for your password once.",
+        "In Windows: on the phone, unpair this computer in Bluetooth settings and pair again. Then choose "
+        "Restart, not Shut down.",
+        "Start Linux. The phone connects in both from now on.",
+        "Scan PhoneLink's QR code once in Linux and once in Windows.",
+        "Windows encrypted with BitLocker? Open its drive in Files first, then click Set up.",
+    ], [("Set up", "pc:dualboot")]),
     ("If something isn't working", "help-browser-symbolic", [
         "Check the receiver: systemctl --user status phone-notify.service (or turn it on in the "
         "computer's Notifications page).",

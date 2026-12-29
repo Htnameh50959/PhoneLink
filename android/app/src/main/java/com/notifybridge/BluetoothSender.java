@@ -95,6 +95,9 @@ final class BluetoothSender {
     private volatile boolean challenged, greeted;
     private volatile long connectedAt;
     private volatile String lastNonce;
+    /** Keys this computer refused since it last accepted one, and: connecting again with another. */
+    private final java.util.Set<String> triedKeys = java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private volatile boolean changingKey;
 
     private BluetoothSender(Context ctx) {
         this.ctx = ctx;
@@ -241,8 +244,8 @@ final class BluetoothSender {
     private String awaitAnswer() {
         long end = android.os.SystemClock.elapsedRealtime() + 12_000;
         while (true) {
-            if (reconnectSuppressed || !linkUp()) return lastError == null ? "The computer hung up" : lastError;
-            if (open()) return null;
+            if (reconnectSuppressed || (!linkUp() && !changingKey)) return lastError == null ? "The computer hung up" : lastError;
+            if (linkUp() && open()) return null;
             if (android.os.SystemClock.elapsedRealtime() > end) return "The computer didn't accept the key";
             pause(200);
         }
@@ -598,6 +601,7 @@ final class BluetoothSender {
         lastError = null;
         sessionAuthenticated = challenged = greeted = false;
         connectedAt = android.os.SystemClock.elapsedRealtime();
+        changingKey = false;
         watchForDisconnect(s);
 
         // Introduce ourselves so the computer can show which phone connected.
@@ -727,12 +731,29 @@ final class BluetoothSender {
             return;
         }
         sessionAuthenticated = true;
+        triedKeys.clear();
         lastError = null;
         wakeUp();
     }
 
     boolean authenticated() {
         return sessionAuthenticated;
+    }
+
+    /** The computer said no. It may be running its other system, which has a key of its own. */
+    void refused(String why) {
+        String key = Prefs.pairingSecret(ctx);
+        if (key != null && why.startsWith("wrong session key")) {
+            triedKeys.add(key);
+            if (Prefs.nextPairingSecret(ctx, triedKeys)) {
+                changingKey = true;
+                reconnectNow();
+                return;
+            }
+        }
+        triedKeys.clear();      // the next attempt starts over
+        changingKey = false;
+        suppressReconnect(why);
     }
 
     /** Stop retrying until the user connects or pairs again, and say why. */

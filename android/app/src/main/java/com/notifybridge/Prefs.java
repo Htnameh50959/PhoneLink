@@ -38,7 +38,7 @@ final class Prefs {
     }
 
     /** What belongs to one computer (and "pc_port", a number). The plain keys are the chosen one's. */
-    private static final String[] PER_COMPUTER = {"pair_secret", "pc_fp", "pc_ips", "remote_key", "remote_relay"};
+    private static final String[] PER_COMPUTER = {"pair_secret", "pair_others", "pc_fp", "pc_ips", "remote_key", "remote_relay"};
 
     /** Computers used before, by address. The chosen one is only added when another takes its place. */
     private static JSONObject stored(Context c) {
@@ -79,8 +79,15 @@ final class Prefs {
         String addr = deviceAddress(c);
         if (addr != null) all.remove(addr.toUpperCase(Locale.US));
         sp(c).edit().putString("computers", all.toString()).remove("addr").remove("name").remove("pc_fp").remove("pc_port")
-                .remove("pc_ips").remove("pair_secret").apply();
+                .remove("pc_ips").remove("pair_secret").remove("pair_others").apply();
         clearRemote(c);
+    }
+
+    /** Forget one that isn't the chosen one. */
+    static void forgetComputer(Context c, String addr) {
+        JSONObject all = stored(c);
+        all.remove(addr.toUpperCase(Locale.US));
+        sp(c).edit().putString("computers", all.toString()).apply();
     }
 
     /** Internet access (RemoteLink): this phone's key, and the relay Worker's address. */
@@ -96,9 +103,21 @@ final class Prefs {
     /** The session key from the computer's QR code (null when paired by address only). */
     static String pairingSecret(Context c) { return sp(c).getString("pair_secret", null); }
     static void setPairingSecret(Context c, String secret) {
-        sp(c).edit().putString("pair_secret", secret).apply();
+        sp(c).edit().putString("pair_others", SpareKeys.keep(secret, pairingSecret(c), sp(c).getString("pair_others", "")))
+                .putString("pair_secret", secret).apply();
     }
-    static void clearPairingSecret(Context c) { sp(c).edit().remove("pair_secret").apply(); }
+    static void clearPairingSecret(Context c) { sp(c).edit().remove("pair_secret").remove("pair_others").apply(); }
+
+    /**
+     * Linux and Windows on one computer have one Bluetooth address but a key each.
+     * Take the next key that isn't in "tried"; false when there is none.
+     */
+    static boolean nextPairingSecret(Context c, java.util.Set<String> tried) {
+        String next = SpareKeys.next(sp(c).getString("pair_others", ""), tried);
+        if (next == null) return false;
+        setPairingSecret(c, next);
+        return true;
+    }
 
     static boolean enabled(Context c) { return sp(c).getBoolean("enabled", true); }
 

@@ -165,6 +165,18 @@
     ]
   },
   {
+    "title": "Linux and Windows on the same computer",
+    "steps": [
+      "Both use the same Bluetooth ID, so the phone keeps only the newest pairing, and pairing in one breaks the other. PhoneLink can take over the pairing Windows made, by itself.",
+      "In Linux: pair the phone in Bluetooth settings, then click Set up below. It asks for your password once.",
+      "In Windows: on the phone, unpair this computer in Bluetooth settings and pair again. Then choose Restart, not Shut down.",
+      "Start Linux. The phone connects in both from now on.",
+      "Scan PhoneLink's QR code once in Linux and once in Windows.",
+      "Windows encrypted with BitLocker? Open its drive in Files first, then click Set up."
+    ],
+    "actions": []
+  },
+  {
     "title": "If something isn't working",
     "steps": [
       "Check the receiver: systemctl --user status phone-notify.service (or turn it on in the computer's Notifications page).",

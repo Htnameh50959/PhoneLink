@@ -230,16 +230,17 @@ def _find(records, address):
                  if wanted and key.upper() == wanted and not is_code(entry)), None)
 
 
-def admit(records, address):
+def admit(records, address, never_paired=True):
     """May the phone at this address connect? (answer, keys, reason)
 
-    ``pin``      nothing is paired here yet: trust this first phone by its address
+    ``pin``      nothing was ever paired here: trust this first phone by its address. Not after
+                 the last phone was removed, or that phone would be back within seconds
     ``address``  known from before keys existed. A waiting code doesn't change that: such
                  a phone has no key to show, and asking for one would shut it out
     ``key``      it must prove one of ``keys``: [(secret, computer address), ...]
     ``no``       refused, because of ``reason``
     """
-    if not records:
+    if not records and never_paired:
         return "pin", [], ""
     known = _find(records, address)
     if known is not None and not (isinstance(known, dict) and known.get("secret")):

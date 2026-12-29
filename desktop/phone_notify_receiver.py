@@ -452,7 +452,7 @@ class Profile(dbus.service.Object):
         name = self.device_name(device)
         addr = self.device_address(device)
         phones = load_trusted(TRUST_PATH)
-        answer, keys, reason = session_layer.admit(phones, addr)
+        answer, keys, reason = session_layer.admit(phones, addr, not os.path.exists(TRUST_PATH))
         if answer == "no":
             threading.Thread(target=refuse, args=(fd.take(), name, addr, reason), daemon=True).start()
             return

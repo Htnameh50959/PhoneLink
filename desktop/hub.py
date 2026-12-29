@@ -201,6 +201,26 @@ def battery_text(report):
     return f"{percent}%" + (" · charging" if report.get("charging") else "")
 
 
+MICROSOFT_RESERVED = "e3c9e316-0b5c-4db8-817d-f92df00215ae"     # a partition every Windows setup makes
+
+
+def has_windows():
+    """Is Windows installed on this computer, next to this Linux?"""
+    for command, sign in ((["lsblk", "-no", "PARTTYPE"], MICROSOFT_RESERVED),
+                          (["efibootmgr"], "windows boot manager")):
+        try:
+            out = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if sign in out.lower():
+            return True
+    return False
+
+
+def dualboot_ready():
+    return os.path.exists("/etc/systemd/system/phonelink-dualboot.service")
+
+
 def trusted():
     """Known phone addresses -> {name, added}; written by the receiver."""
     return sessions.phones_only(_records())

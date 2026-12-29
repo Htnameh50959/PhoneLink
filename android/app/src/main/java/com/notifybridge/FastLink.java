@@ -946,7 +946,7 @@ final class FastLink {
                 BluetoothSender.get(ctx).acceptSession(msg);
                 break;
             case "auth_failed":
-                BluetoothSender.get(ctx).suppressReconnect(
+                BluetoothSender.get(ctx).refused(
                         msg.optString("reason", "The computer rejected the session key"));
                 break;
             case "session_reconnect":

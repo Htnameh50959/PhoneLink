@@ -551,6 +551,8 @@ class SettingsPage(Page):
         elif action == "wifi_direct":
             self._run_steps("Wi-Fi Direct helper",
                             [["pkexec", "bash", os.path.join(here, "install-wifi-direct.sh")]])
+        elif action == "dualboot":
+            self.window.set_up_dualboot()
         elif action == "login_install":
             self._run_steps("Login unlock", [["pkexec", "bash", os.path.join(here, "login", "install.sh")]],
                             then=self._refresh_login_row)
