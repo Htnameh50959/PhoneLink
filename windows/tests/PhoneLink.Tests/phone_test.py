@@ -46,6 +46,8 @@ try:
     check(ok["type"] == "auth_ok" and ok["mac"] == session.server_mac(code["secret"], n), "the right key works, and the computer proves itself too")
     check(wait("ready") == "Pixel 8", "the phone is introduced")
     k.s.shutdown(2); wait("ended"); k, ok, _ = connect(); check(ok["type"] == "auth_ok" and wait("ready") is not None, "it reconnects with the same key, without a new code")
+    k.s.shutdown(2); wait("ended"); k = Link(); n = k.read()["nonce"]; k.send(type="auth_response", nonce="0" * 32, mac="0" * 64)
+    k.send(type="auth_response", nonce=n, mac=session.response_mac(code["secret"], n, code["address"])); check(k.read()["type"] == "auth_ok", "a late reply to a dropped connection does no harm")
     tell("code"); code = session.parse_code(wait("code")); k.s.shutdown(2); wait("ended"); k, ok, _ = connect(); wait("ready"); tell("used")
     check(ok["type"] == "auth_ok" and wait("used") == "11:22:33:44:55:66 False", "a phone that was paired before can use a new code, and the computer notices")
     k.send(type="clipboard", text="héllo 😀"); check(json.loads(wait("message"))["text"] == "héllo 😀", "messages arrive")

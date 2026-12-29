@@ -38,8 +38,9 @@ public sealed class PairingDialog : Dialog
     }
     void Tick()
     {
+        var left = _hub.Trust.CodeLeft;        // first: a phone may use the code between these two lines
         if (_hub.Trust.CodeUsedBy is { } a) { var name = (_hub.Phones.FirstOrDefault(p => p.Address == a)?.Name ?? _hub.Trust.Phones.FirstOrDefault(p => p.Address == a)?.Name) is { Length: > 0 } n ? n : "The phone"; _tick.Stop(); _show.Show(false); _copy.IsEnabled = false; Say($"{name} is paired. From now on it connects by itself.", "info"); return; }
-        var left = _hub.Trust.CodeLeft; if (left <= TimeSpan.Zero) { _tick.Stop(); _show.Show(false); _copy.IsEnabled = false; Say("This code expired before a phone used it. Press New code to start again.", "warn"); return; }
+        if (left <= TimeSpan.Zero) { _tick.Stop(); _show.Show(false); _copy.IsEnabled = false; Say("This code expired before a phone used it. Press New code to start again.", "warn"); return; }
         if (_hub.BluetoothProblem.Length > 0) Say($"The phone can't reach this PC yet. {_hub.BluetoothProblem}", "error");
         else if (_hub.Refused.Length > 0) Say($"{_hub.Refused} tried to connect with an old key. On the phone, choose “Add a computer” and scan this code.", "warn");
         else Say("Waiting for the phone to scan this code.", "info");

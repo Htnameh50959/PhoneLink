@@ -208,17 +208,18 @@ public sealed class PhoneConnection : IDisposable
         if (type == "auth_response" && !Verified)
         {
             var mac = m.Str("mac").ToLowerInvariant(); var pc = _trust.ComputerAddress ?? "";
-            if (m.Str("nonce") == _nonce && _nonce.Length > 0)
-                foreach (var key in _trust.KeysFor(Address))
-                    if (CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Trust.PhoneMac(key, _nonce, pc)), Encoding.ASCII.GetBytes(mac)))
-                    {
-                        Verified = true;
-                        Send(new() { ["type"] = "auth_ok", ["v"] = 1, ["mac"] = Trust.ComputerMac(key, _nonce) });
-                        _nonce = "";
-                        _trust.Proved(Address, OwnName, key);
-                        if (_hello != null) Introduce();
-                        return true;
-                    }
+            // Left over from a connection that dropped: the reply to this one's question is still to come.
+            if (m.Str("nonce") != _nonce) { _log($"{Name}: a reply to an earlier connection"); return true; }
+            foreach (var key in _trust.KeysFor(Address))
+                if (CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(Trust.PhoneMac(key, _nonce, pc)), Encoding.ASCII.GetBytes(mac)))
+                {
+                    Verified = true;
+                    Send(new() { ["type"] = "auth_ok", ["v"] = 1, ["mac"] = Trust.ComputerMac(key, _nonce) });
+                    _nonce = "";
+                    _trust.Proved(Address, OwnName, key);
+                    if (_hello != null) Introduce();
+                    return true;
+                }
             _log($"{Name} ({Address}): wrong pairing key");
             // The phone answers once, so tell it now: it then says why instead of looking connected.
             Send(new() { ["type"] = "auth_failed", ["reason"] = "wrong session key: scan the computer's QR code again" });

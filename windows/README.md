@@ -4,7 +4,7 @@ Phone notifications, calls, clipboard, files, photos, calendar, both screens, th
 
 **Download `PhoneLink.exe` from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases)** and start it. Nothing to install. Windows 10 (2004) or 11, 64-bit.
 
-This is a first version: it has been tested with Wine on Linux, not yet on a Windows PC.
+This is a test version: its pairing and file transfer are tested with a simulated phone, the app itself not yet on a Windows PC.
 
 ## First start
 
