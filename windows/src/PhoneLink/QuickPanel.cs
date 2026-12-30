@@ -76,7 +76,7 @@ public sealed class QuickPanel : Window
         _said.Margin = new Thickness(12, 6, 12, 0); _said.TextWrapping = TextWrapping.Wrap; all.Children.Add(_said.Show(false));
         Content = new Border { Background = Paint("#1C1C1E"), BorderBrush = Paint("#3A3A3C"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(26), Padding = new Thickness(12, 13, 12, 10), Child = all };
 
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Leave(); }; Deactivated += (_, _) => Leave(); SizeChanged += (_, _) => Place(); Closed += (_, _) => { _second.Stop(); _hub.Changed -= Now; _hub.CallsChanged -= Now; _hub.Said -= Heard; _open = null; _closedAt = Environment.TickCount64; };
+        Closing += (_, _) => _leaving = true; PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) Leave(); }; Deactivated += (_, _) => Leave(); SizeChanged += (_, _) => Place(); Closed += (_, _) => { _second.Stop(); _hub.Changed -= Now; _hub.CallsChanged -= Now; _hub.Said -= Heard; _open = null; _closedAt = Environment.TickCount64; };
         _hub.Changed += Now; _hub.CallsChanged += Now; _hub.Said += Heard; _second.Tick += (_, _) => Now(); _second.Start(); Now(); Place();
     }
 

@@ -90,8 +90,8 @@ def describe(status, now):
 class Panel(Gtk.Window):
     def __init__(self, request=top_bar.request, shown=True):
         super().__init__(title="PhoneLink", decorated=False, resizable=False, skip_taskbar_hint=True, skip_pager_hint=True,
-                         type_hint=Gdk.WindowTypeHint.POPUP_MENU)
-        self.request, self.busy, self.asked, self.wanted, self.was_active = request, False, set(), None, False
+                         type_hint=Gdk.WindowTypeHint.DIALOG, accept_focus=True, focus_on_map=True)
+        self.request, self.busy, self.asked, self.wanted, self.was_active, self.gone = request, False, set(), None, False, False
         visual = self.get_screen().get_rgba_visual()
         if visual:
             self.set_visual(visual)
@@ -249,6 +249,8 @@ class Panel(Gtk.Window):
 
     # what it does ---------------------------------------------------------
     def refresh(self):
+        if self.gone:
+            return GLib.SOURCE_REMOVE
         if self.busy:
             return GLib.SOURCE_CONTINUE
         self.busy = True
@@ -289,7 +291,7 @@ class Panel(Gtk.Window):
                     notify("PhoneLink", error[:300])
                 elif done:
                     done(answer)
-                self.leave() if close else self.refresh()
+                self.leave() if close or self.gone else self.refresh()
             GLib.idle_add(after)
         threading.Thread(target=run, daemon=True).start()
 
@@ -364,15 +366,29 @@ class Panel(Gtk.Window):
         self.was_active = True
 
     def leave(self):
-        self.hide()
-        if not self.asked:
+        """Closes it; the program itself ends once the receiver has answered what was asked."""
+        if not self.gone:
+            self.gone = True        # said once: by the next time, another panel may be open
+            self.hide()
             try:
                 with open(STATE, "w", encoding="utf-8") as f:
                     f.write(f"closed {time.time()}")
             except OSError:
                 pass
+        if not self.asked:
             Gtk.main_quit()
         return True
+
+    def present_now(self):
+        """In front and with the keyboard. It's started by the receiver, so it needs the time of now for that."""
+        now = Gdk.CURRENT_TIME
+        if type(self.get_window()).__name__ == "X11Window":
+            gi.require_version("GdkX11", "3.0")
+            from gi.repository import GdkX11
+            self.get_window().set_events(self.get_window().get_events() | Gdk.EventMask.PROPERTY_CHANGE_MASK)
+            now = GdkX11.x11_get_server_time(self.get_window())
+            self.get_window().set_user_time(now)
+        self.present_with_time(now)
 
 
 def second_click(clicked):
@@ -414,9 +430,11 @@ def main():
     with open(STATE, "w", encoding="utf-8") as f:
         f.write(f"open {os.getpid()}")
     panel = Panel()
-    panel.show_all()
-    panel.show_status(None, []) if panel.status is None else None
-    panel.present_with_time(Gdk.CURRENT_TIME)
+    panel.sheet.show_all()
+    panel.show_status(None, [])
+    panel.realize()
+    panel.present_now()
+    GLib.timeout_add(150, lambda: panel.gone or panel.is_active() or panel.present_now())   # asked again once it's on the screen
     GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, 15, lambda: panel.asked.clear() or panel.leave())
     Gtk.main()
 

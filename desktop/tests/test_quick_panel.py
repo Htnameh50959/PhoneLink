@@ -6,6 +6,8 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).parents[1]
 
 
@@ -46,3 +48,16 @@ w(f"open {os.getpid()}"); print(q.second_click(now)); w("rubbish"); print(q.seco
         assert other.wait(5) == -15
     finally:
         other.kill()
+
+
+@pytest.mark.skipif(not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")), reason="needs a screen")
+def test_closed_while_waiting_it_still_ends(tmp_path):
+    out = run(f"q.STATE = {str(tmp_path / 's')!r}" + """
+def slow(r):
+    time.sleep(1 if r["cmd"] == "ring" else 0)
+    return {"phones": [{"name": "Y200"}]}
+p = q.Panel(request=slow, shown=False)
+p.ask({"cmd": "ring"}); p.leave(); said = open(q.STATE).read()
+q.GLib.timeout_add(5000, lambda: print("stuck") or q.Gtk.main_quit())
+q.Gtk.main(); print(p.gone, not p.asked, open(q.STATE).read() == said, p.refresh())""")
+    assert out.split() == ["True", "True", "True", "False"]
