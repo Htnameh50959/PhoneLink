@@ -15,6 +15,8 @@ public partial class App : Application
         base.OnStartup(e);
         if (e.Args is ["--camera", var how]) { Shutdown(VirtualCamera.Install(how == "on")); return; }        // started by the app itself, as administrator
         if (e.Args is ["--firewall", var rule]) { Shutdown(Firewall.Run(rule)); return; }
+        if (e.Args is ["--switch", var other]) { Shutdown(OtherSystem.Install(other == "on")); return; }
+        if (e.Args is ["--wake", var wakes]) { Shutdown(Wake.Install(wakes == "on")); return; }
         bool first = AppHost.Start("PhoneLink", Open);
         if (Array.IndexOf(e.Args, "--send") is >= 0 and var s) AppHost.Try("send to the phone", () => { var f = Path.Combine(AppHost.DataDir, $"send-{Guid.NewGuid():N}"); File.WriteAllLines(f + ".tmp", e.Args[(s + 1)..].Select(Path.GetFullPath)); File.Move(f + ".tmp", f + ".list"); if (!first) using (var wake = EventWaitHandle.OpenExisting(@"Local\PhoneLink-show")) wake.Set(); });
         if (e.Args is ["--do", var task]) { AppHost.Try("taskbar menu", () => { Taskbar.Leave(task); if (!first) using (var wake = EventWaitHandle.OpenExisting(@"Local\PhoneLink-show")) wake.Set(); }); }

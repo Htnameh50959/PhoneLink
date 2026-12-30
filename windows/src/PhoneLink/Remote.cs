@@ -153,7 +153,7 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
                 case "volume": using (var v = new SpeakerVolume()) { var now = v.Level; if (action == "mute") v.Muted = !v.Muted; else { v.Level = action switch { "up" => now + .05f, "down" => now - .05f, "set" => (float)m.Num("value", now), _ => now }; if (action is "up" or "set") v.Muted = false; } } break;
                 case "brightness": var b = Brightness() ?? throw new InvalidOperationException("This screen's brightness can't be changed from Windows"); SetBrightness(action switch { "up" => b + 10, "down" => b - 10, "set" => m.Int("value", b), _ => b }); break;
                 case "power":
-                    if (s.ConfirmPower && action is "logout" or "suspend" or "poweroff" or "reboot" && s.ConfirmPower && !await confirm("The phone wants to " + action switch { "logout" => "sign out of this PC", "suspend" => "put this PC to sleep", "reboot" => "restart this PC", _ => "shut down this PC" }, "Unsaved work may be lost.")) { error = "Declined on the computer"; break; }
+                    if (s.ConfirmPower && action is "logout" or "suspend" or "poweroff" or "reboot" or "switch_system" && s.ConfirmPower && !await confirm("The phone wants to " + action switch { "logout" => "sign out of this PC", "suspend" => "put this PC to sleep", "reboot" => "restart this PC", "switch_system" => $"restart this PC in {OtherSystem.Name ?? "Linux"}", _ => "shut down this PC" }, "Unsaved work may be lost.")) { error = "Declined on the computer"; break; }
                     notice = Power(action, m.Str("value")); break;
                 case "run": Run(m.Int("index", -1), m.Str("name")); break;
             }
@@ -171,7 +171,7 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
         {
             ["type"] = "remote_status", ["volume"] = level == null ? null : Math.Round(level.Value, 2), ["muted"] = muted, ["brightness"] = await Task.Run(Brightness),
             ["battery"] = battery ? new JsonObject { ["percent"] = (int)Math.Round(p.BatteryLifePercent * 100), ["charging"] = p.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online } : null,
-            ["player"] = await Player(), ["commands"] = new JsonArray([.. Commands().Select(c => (JsonNode)c.Name)]), ["screen"] = true, ["display_on"] = !_screenOff, ["locked"] = Locked, ["gestures"] = new JsonArray(s.Gestures && s.Pointer ? [.. Gestures.Keys.Select(k => (JsonNode)k)] : []),
+            ["player"] = await Player(), ["commands"] = new JsonArray([.. Commands().Select(c => (JsonNode)c.Name)]), ["screen"] = true, ["display_on"] = !_screenOff, ["sound"] = true, ["switch"] = await Task.Run(() => OtherSystem.Name) is { } other ? new JsonObject { ["to"] = other, ["ready"] = true } : null, ["locked"] = Locked, ["gestures"] = new JsonArray(s.Gestures && s.Pointer ? [.. Gestures.Keys.Select(k => (JsonNode)k)] : []),
         };
     }
     public volatile bool Locked;
@@ -228,7 +228,9 @@ public sealed class Remote(Settings s, Func<JsonObject, bool> send, Func<string,
             case "screen_on": _screenOff = false; ScreenPower(true); return null;
             case "screen_toggle": return Power(_screenOff ? "screen_on" : "screen_off", "");
             case "suspend": Task.Delay(800).ContinueWith(_ => System.Windows.Forms.Application.SetSuspendState(System.Windows.Forms.PowerState.Suspend, false, false)); return "Going to sleep";
-            case "poweroff": Shutdown("/s /t 3"); return "Shutting down"; case "reboot": Shutdown("/r /t 3"); return "Restarting"; case "logout": Shutdown("/l"); return null;
+            case "poweroff": Shutdown("/s /t 3"); return "Shutting down"; case "reboot": Shutdown("/r /t 3"); return "Restarting";
+            case "switch_system": OtherSystem.Choose(); try { Shutdown("/r /t 3"); } catch (System.ComponentModel.Win32Exception) { OtherSystem.Choose(true); throw; } return $"Restarting in {OtherSystem.Name}";
+            case "logout": Shutdown("/l"); return null;
             case "open-url": AppHost.Open(WebLink.Check(value) ?? throw new InvalidOperationException("That isn't a web link")); return null;
             case "bluetooth": throw new InvalidOperationException("Turning Bluetooth off would end this connection. Do it in Windows settings.");
             default: throw new InvalidOperationException($"Windows can't do \"{action}\"");

@@ -84,6 +84,7 @@ public sealed partial class Hub : IDisposable
         Files = new Transfer(Environment.MachineName, Settings.Fingerprint, Settings.Folder, Trust.IsPartner, AppHost.Log, Bluetooth.TestPort > 0 ? 54318 : 53318) { Ask = AskFiles, IgnoreLocal = Bluetooth.TestPort == 0 };
         Remote = new Remote(Settings, Send, (title, text) => Cards.Ask(title, text, "Allow", "Don't allow", 30));
         Files.Routes[("GET", Transfer.Api + "/screen")] = Remote.ServeScreen;
+        Files.Routes[("GET", Transfer.Api + "/sound")] = r => { if (Remote.TokenOk(r.Q("token"))) PcSound.Serve(r, Settings); else r.Refuse(403, "Not allowed"); };
         Files.Routes[("POST", Transfer.Api + "/mirror")] = r => ServeVideo(r, false);
         Files.Routes[("POST", Transfer.Api + "/camera")] = r => ServeVideo(r, true);
         Files.Progress += OnProgress;
@@ -112,7 +113,7 @@ public sealed partial class Hub : IDisposable
     public void Touch() => Changed?.Invoke();
 
     void On(Action a) => _ui.BeginInvoke(() => { try { a(); } catch (Exception e) { AppHost.Log($"{e}"); } });
-    public void Start() { _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => { Ping(); TellBattery(); }; _ping.Start(); if (Settings.WifiLink) try { _door.Start(System.Net.IPAddress.Any, 53321, 53322, 53323, 0); Files.Link = _door.Port; } catch (IOException e) { AppHost.Log($"Wi-Fi link: {e.Message}"); } _bt.Start(); CallPhones(); ApplyInternet(); }
+    public void Start() { LookForWake(); _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => { Ping(); TellBattery(); }; _ping.Start(); if (Settings.WifiLink) try { _door.Start(System.Net.IPAddress.Any, 53321, 53322, 53323, 0); Files.Link = _door.Port; } catch (IOException e) { AppHost.Log($"Wi-Fi link: {e.Message}"); } _bt.Start(); CallPhones(); ApplyInternet(); }
 
     volatile string[] _near = [];
     /// <summary>Calls phones that aren't here (PhoneCaller). The phone app only relies on it, and rests meanwhile, once a call has reached a phone from this PC.</summary>
@@ -162,7 +163,10 @@ public sealed partial class Hub : IDisposable
     public bool Tell(JsonObject m, string done = "", string? to = null) { bool ok = (to == null ? Phone : LinkTo(to))?.Send(m) == true; if (ok) Said?.Invoke(done); else Report("The phone isn't connected. Open PhoneLink on the phone."); return ok; }
 
     // ------------------------------------------------------------ the link --
-    void SayHello(PhoneConnection p) => p.Send(new() { ["type"] = "pc_hello", ["protocol"] = 2, ["auth"] = "hmac-sha256", ["fingerprint"] = Settings.Fingerprint, ["port"] = Files.Port, ["alias"] = Environment.MachineName, ["os"] = "windows", ["os_name"] = "Windows", ["capabilities"] = new JsonArray([.. new[] { "clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal", "open_url", "clip_history", "open_transfer" }.Concat(Settings.CallsReachPhone ? ["calls_phone"] : []).Select(c => (JsonNode)c)]), ["ips"] = new JsonArray([.. Transfer.LocalIps().Select(i => (JsonNode)i)]) });
+    /// <summary>Which network cards can wake this computer: known a moment after the start, and told then.</summary>
+    public void LookForWake() => Task.Run(() => { Wake.Look(); _ui.BeginInvoke(() => { foreach (var l in _links) SayHello(l); Changed?.Invoke(); }); });
+    static JsonArray? WakeFor => Wake.Cards is { } c ? new JsonArray([.. c.Where(n => n.On).Select(n => (JsonNode)n.Mac)]) : null;
+    void SayHello(PhoneConnection p) => p.Send(new() { ["type"] = "pc_hello", ["protocol"] = 2, ["auth"] = "hmac-sha256", ["fingerprint"] = Settings.Fingerprint, ["port"] = Files.Port, ["alias"] = Environment.MachineName, ["os"] = "windows", ["os_name"] = "Windows", ["capabilities"] = new JsonArray([.. new[] { "clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal", "open_url", "clip_history", "open_transfer" }.Concat(Settings.CallsReachPhone ? ["calls_phone"] : []).Select(c => (JsonNode)c)]), ["ips"] = new JsonArray([.. Transfer.LocalIps().Select(i => (JsonNode)i)]), ["wake"] = WakeFor });
 
     void OnReady(PhoneConnection p)
     {

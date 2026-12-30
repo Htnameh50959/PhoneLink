@@ -133,6 +133,29 @@ public static class PhoneCam {
   $rgb = if (Test-Path $shot) { [IO.File]::ReadAllBytes($shot) } else { @() }; $mid = 3 * (8 * 16 + 8)
   Check ($rgb.Length -eq 768 -and $rgb[$mid] -gt 180 -and $rgb[$mid + 1] -lt 70) "other apps get it from the virtual camera ($($rgb.Length) bytes, $($rgb[$mid]) $($rgb[$mid + 1]) $($rgb[$mid + 2]))"
   [PhoneCam]::Stop(); Start-Sleep 5; Check ((Start-Process $exe '--camera off' -PassThru -Wait).ExitCode -eq 0) 'and the virtual camera can be taken out'
+  # this computer's sound on the phone
+  $out.Write('{"type":"remote","cmd":"screen","token":"' + $token + '"}' + "`n"); Start-Sleep 1
+  $c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 54318); $c.ReceiveTimeout = 8000; $st = $c.GetStream()
+  $q = [Text.Encoding]::ASCII.GetBytes("GET /api/notifybridge/v1/sound?token=$token HTTP/1.1`r`nHost: x`r`nConnection: close`r`n`r`n"); $st.Write($q, 0, $q.Length)
+  $b = New-Object byte[] 65536; $n = 0; $all = 0; $first = ''; $end = (Get-Date).AddSeconds(4)
+  try { while ((Get-Date) -lt $end -and ($n = $st.Read($b, 0, $b.Length)) -gt 0) { if (-not $first) { $first = [Text.Encoding]::ASCII.GetString($b, 0, [Math]::Min($n, 400)) }; $all += $n } } catch { Write-Host "sound: $_" }
+  $c.Close(); Write-Host "sound: $all bytes, $(($first -split "`n")[0])"
+  Check (($first -match ' 200 ' -and $all -gt 400000) -or $first -match 'no speakers or headphones') 'the sound comes, also while nothing plays, or it says that there are no speakers'
+  # restarting in the other system: a pretend Linux in the firmware's list, chosen but never started
+  Check ((Start-Process $exe '--switch on' -PassThru -Wait).ExitCode -eq 3) 'without a Linux nothing is set up'
+  $made = [regex]::Match((bcdedit /copy '{bootmgr}' /d debian | Out-String), '\{[0-9a-f-]{36}\}').Value; Write-Host "firmware entry: $made"
+  if ($made) { bcdedit /set $made path '\EFI\debian\shimx64.efi' | Out-Null }
+  if ($made -and (bcdedit /enum firmware | Out-String) -match 'debian') {
+    Check ((Start-Process $exe '--switch on' -PassThru -Wait).ExitCode -eq 0) 'with a Linux it is'
+    schtasks /run /tn '\PhoneLink\Start Linux next time' | Out-Null; Start-Sleep 3; $now = bcdedit /enum '{fwbootmgr}' | Out-String; Write-Host $now
+    Check ($now -match "bootsequence\s+$([regex]::Escape($made))") 'and it starts next time, once'
+    schtasks /run /tn '\PhoneLink\Start Windows as usual' | Out-Null; Start-Sleep 3
+    Check ((bcdedit /enum '{fwbootmgr}' | Out-String) -notmatch 'bootsequence') 'which can be taken back'
+    Check ((Start-Process $exe '--switch off' -PassThru -Wait).ExitCode -eq 0 -and -not (Get-ScheduledTask -TaskPath '\PhoneLink\' -ErrorAction SilentlyContinue)) 'turning it off leaves nothing'
+  } else { Write-Host 'SKIP  this machine has no firmware list to try the other system with' }
+  if ($made) { bcdedit /delete $made | Out-Null }
+  try { Get-CimInstance -Namespace root/StandardCimv2 MSFT_NetAdapterPowerManagementSettingData | ForEach-Object { Write-Host "wake: $($_.InterfaceDescription) $($_.WakeOnMagicPacket)" } } catch { Write-Host "wake: $_" }
+  Start-Process $exe '--page remote'; Start-Sleep 3; Shot 'remote'
   $tcp.Close(); Start-Sleep 1
 } else { Check $false 'a phone pairs with the code' }
 
