@@ -342,7 +342,7 @@ class Remote:
     def no_control():
         """Why the pointer and keyboard don't work here, for the phone and the window."""
         return (f"The pointer and keyboard can't be used from the phone on {desktop_session.pretty()} yet: "
-                "install PhoneLink's .deb package on the computer, then restart it.")
+                "run ./setup.sh control in the PhoneLink folder on the computer.")
 
     @staticmethod
     def no_screen():

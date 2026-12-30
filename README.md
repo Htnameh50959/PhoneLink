@@ -26,10 +26,10 @@ From this folder, **quickest:** pair the phone and the PC in Bluetooth settings,
 
 ```sh
 ./setup.sh            # every step below, asking before each
-./setup.sh --help     # or only some: deps app phone clipboard wifi webcam remote
+./setup.sh --help     # or only some: deps app control phone clipboard wifi webcam remote
 ```
 
-It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the missing ones), the PC side, the phone app, the phone's one-time permissions, the Wi-Fi Direct helper, the webcam device and internet access. Each step can be run again. All but the packages are also buttons in **PhoneLink › Setup guide** on the phone and **Settings › Setup guide** on the PC. The manual steps follow.
+It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the missing ones), the PC side, access for the phone's touchpad and keyboard (GleamOS and others without GNOME), the phone app, the phone's one-time permissions, the Wi-Fi Direct helper, the webcam device and internet access. Each step can be run again. All but the packages and that access are also buttons in **PhoneLink › Setup guide** on the phone and **Settings › Setup guide** on the PC. The manual steps follow.
 
 ### As a .deb package (Ubuntu 24.04, Mint 22, Debian 13 and newer)
 
@@ -218,7 +218,7 @@ The phone app fits itself to the computer: names of keys (⌘ Cmd and Option on 
 
 PhoneLink runs on GleamOS (the Cutefish desktop) too. Notifications, codes, calls, files, clipboard, history, links, ringing, media, volume, locking the screen, and **touchpad, keyboard and screen from the phone** don't need GNOME.
 
-- **Touchpad and keyboard** use a virtual mouse and keyboard. The .deb package gives the person at the computer access to `/dev/uinput` for that, on computers without GNOME and on GleamOS. Any program that person runs can then do the same. Nothing is typed or clicked while the screen is locked.
+- **Touchpad and keyboard** use a virtual mouse and keyboard. The .deb package, or `./setup.sh control` in the project folder, gives the person at the computer access to `/dev/uinput` for that, on computers without GNOME and on GleamOS. Any program that person runs can then do the same. Nothing is typed or clicked while the screen is locked.
 - **Screen:** the first time you open **Screen** on the phone, the computer asks whether PhoneLink may show it. Click **Share**. It remembers that; if you stop the sharing on the computer, it asks again.
 
 What does need GNOME:

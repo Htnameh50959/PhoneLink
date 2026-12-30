@@ -1325,7 +1325,7 @@ class RemotePage(Page):
                 "GNOME" in _desktop() or plain_session.can_input(),
                 f"{_session_type() or 'none'} · {_desktop() or 'unknown'}"
                 + ("" if "GNOME" in _desktop() or plain_session.can_input()
-                   else ": install PhoneLink's .deb package and restart the computer"))),
+                   else ": run ./setup.sh control in the PhoneLink folder"))),
              ("Screen on the phone", _screen_sharing),
              ("Power control", lambda: _probe("systemctl")),
              ("Confirmation dialogs", lambda: _probe("zenity")),

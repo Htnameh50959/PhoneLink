@@ -167,7 +167,7 @@ class Devices:
         except OSError as error:     # evdev's UInputError is not an OSError on every version
             self._close(made)
             raise NoAccess("PhoneLink may not use the computer's virtual input device yet: "
-                           "install its .deb package again, or restart the computer") from error
+                           "run ./setup.sh control in the PhoneLink folder, or restart the computer") from error
         except Exception as error:
             self._close(made)
             raise NoAccess(f"The computer couldn't make a virtual mouse and keyboard: {error}") from error

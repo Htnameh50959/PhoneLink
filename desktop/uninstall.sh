@@ -9,4 +9,6 @@ rm -f "$HOME/.config/systemd/user/phone-notify.service" \
       "$HOME/.local/share/icons/hicolor/scalable/apps/com.notifybridge.PhoneNotify.svg"
 rm -rf "$HOME/.local/share/gnome-shell/extensions/phone-link@hemanth"
 systemctl --user daemon-reload
+# The .deb package uses the same rule: leave it when that is installed
+[ -d /usr/share/phonelink ] || bash "$(dirname "$0")/install-control.sh" --remove
 echo "PhoneLink removed."

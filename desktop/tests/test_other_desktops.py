@@ -79,7 +79,7 @@ def test_control_without_any_way_is_said_once_not_per_movement(monkeypatch):
         r.on_input({"type": "input", "e": "move", "dx": 1, "dy": 1}, "phone1")
     assert len(r.told) == 1 and r.bus.asked == 1
     phone, message = r.told[0]
-    assert phone == "phone1" and "GleamOS" in message["error"] and ".deb" in message["error"]
+    assert phone == "phone1" and "GleamOS" in message["error"] and "setup.sh control" in message["error"]
     assert ask_screen(r) == [(503, r.no_screen())]
     with pytest.raises(RuntimeError, match="GNOME"):
         r.start_extension()

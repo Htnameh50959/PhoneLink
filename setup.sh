@@ -3,11 +3,12 @@
 #
 #   ./setup.sh            asks before each step
 #   ./setup.sh --yes      every step, no questions (sudo still asks for your password)
-#   ./setup.sh STEP...    only those steps: deps app phone clipboard wifi webcam remote
+#   ./setup.sh STEP...    only those steps: deps app control phone clipboard wifi webcam remote
 #
 # Steps
 #   deps       the packages PhoneLink needs, only the missing ones (sudo; apt: Ubuntu, Mint, Debian)
 #   app        the computer side: receiver, PhoneLink in the app menu, top-bar menu (no sudo)
+#   control    touchpad and keyboard from the phone on GleamOS and others without GNOME (sudo)
 #   phone      install the phone app over USB (adb), newest build available
 #   clipboard  one-time phone permissions over USB: copies reach the computer by themselves,
 #              Accessibility only while controlling (payment apps stay happy)
@@ -16,7 +17,7 @@
 #   remote     reach this computer over the internet (free Cloudflare account, no sudo or domain;
 #              log in first: npx wrangler login)
 #
-# Every step can run again safely. All but deps are also buttons in PhoneLink ›
+# Every step can run again safely. All but deps and control are also buttons in PhoneLink ›
 # Settings › Setup guide (computer) and Setup guide (phone).
 set -uo pipefail
 
@@ -27,13 +28,13 @@ STEPS=()
 for arg in "$@"; do
     case "$arg" in
         -y|--yes) YES=1 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
-        deps|app|phone|clipboard|wifi|webcam|remote) STEPS+=("$arg") ;;
+        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+        deps|app|control|phone|clipboard|wifi|webcam|remote) STEPS+=("$arg") ;;
         *) echo "Unknown step: $arg (see ./setup.sh --help)" >&2; exit 2 ;;
     esac
 done
 if [ ${#STEPS[@]} -eq 0 ]; then
-    STEPS=(deps app phone clipboard wifi webcam remote)
+    STEPS=(deps app control phone clipboard wifi webcam remote)
     PICKED=0
 else
     PICKED=1
@@ -128,8 +129,21 @@ step_app() {
     fi
 }
 
+step_control() {
+    bold "3. Touchpad and keyboard from the phone"
+    if ! bash "$DIR/desktop/install-control.sh" --needed; then
+        ok "Nothing to do: it's set up, or GNOME does it"; note "control: done"; return
+    fi
+    echo "  Lets PhoneLink move the pointer and type here. Other programs you run can then do that too."
+    ask "Allow it? (sudo)" || { note "control: skipped, the phone can't move the pointer"; return; }
+    /usr/bin/python3 -c 'import evdev' 2>/dev/null || { command -v apt-get >/dev/null && get python3-evdev; }
+    /usr/bin/python3 -c 'import evdev' 2>/dev/null || { warn "Needed first: python3-evdev"; note "control: FAILED"; return; }
+    if bash "$DIR/desktop/install-control.sh"; then ok "Allowed"; note "control: done"
+    else warn "install-control.sh failed"; note "control: FAILED"; fi
+}
+
 step_phone() {
-    bold "3. PhoneLink on the phone"
+    bold "4. PhoneLink on the phone"
     phone_ready phone || { note "phone: no phone connected"; return; }
     local built="$DIR/android/app/build/outputs/apk/debug/app-debug.apk" apk="$DIR/NotifyBridge.apk"
     [ -f "$built" ] && { [ ! -f "$apk" ] || [ "$built" -nt "$apk" ]; } && apk="$built"
@@ -146,7 +160,7 @@ step_phone() {
 }
 
 step_clipboard() {
-    bold "4. Phone permissions (clipboard by itself, payment-app friendly)"
+    bold "5. Phone permissions (clipboard by itself, payment-app friendly)"
     phone_ready clipboard || { note "clipboard: no phone connected"; return; }
     adb shell pm path "$PKG" >/dev/null 2>&1 || { warn "Install the phone app first"; note "clipboard: app missing"; return; }
     ask "Grant the clipboard and Accessibility permissions over USB?" || { note "clipboard: skipped"; return; }
@@ -167,21 +181,21 @@ step_clipboard() {
 }
 
 step_wifi() {
-    bold "5. Fast transfers (Wi-Fi Direct helper)"
+    bold "6. Fast transfers (Wi-Fi Direct helper)"
     ask "Install the Wi-Fi Direct helper? (sudo)" || { note "wifi: skipped"; return; }
     if sudo bash "$DIR/desktop/install-wifi-direct.sh"; then ok "Installed"; note "wifi: done"
     else warn "install-wifi-direct.sh failed"; note "wifi: FAILED"; fi
 }
 
 step_webcam() {
-    bold "6. Phone as webcam"
+    bold "7. Phone as webcam"
     ask "Set up the PhoneLink virtual camera? (sudo, installs v4l2loopback)" || { note "webcam: skipped"; return; }
     if bash "$DIR/desktop/install-webcam.sh"; then ok "Virtual camera ready"; note "webcam: done"
     else warn "install-webcam.sh failed"; note "webcam: FAILED"; fi
 }
 
 step_remote() {
-    bold "7. Reach this computer over the internet"
+    bold "8. Reach this computer over the internet"
     echo "  Stay connected when the phone is out of Bluetooth range."
     ask "Set up internet access through Cloudflare?" || { note "remote: skipped"; return; }
     /usr/bin/python3 -c 'import websockets, cryptography' 2>/dev/null || {
@@ -210,7 +224,7 @@ PY
     note "remote: on"
 }
 
-[ "$PICKED" -eq 0 ] && echo "PhoneLink setup: seven steps; each asks first. Run any step again later: ./setup.sh STEP"
+[ "$PICKED" -eq 0 ] && echo "PhoneLink setup: eight steps; each asks first. Run any step again later: ./setup.sh STEP"
 for s in "${STEPS[@]}"; do "step_$s"; done
 
 bold "Summary"

@@ -60,20 +60,26 @@ change(lib / "desktop/setup_guide.py",
        ("sudo desktop/install-wifi-direct.sh", f"sudo {AT}/install-wifi-direct.sh"),
        ("./setup.sh remote", "phonelink-setup remote"))
 change(lib / "desktop/remote_access.py", ("./setup.sh remote", "phonelink-setup remote"))
+change(lib / "desktop/remote.py", ("run ./setup.sh control in the PhoneLink folder on the computer.",
+                                   "install PhoneLink's .deb package again on the computer, then restart it."))
+change(lib / "desktop/plain_session.py", ("run ./setup.sh control in the PhoneLink folder,", "install its .deb package again,"))
+change(lib / "desktop/modules/collab.py", ("run ./setup.sh control in the PhoneLink folder",
+                                           "install PhoneLink's .deb package again and restart the computer"))
 change(lib / "desktop/fastlink.py", ("sudo desktop/install-wifi-direct.sh", f"sudo {AT}/install-wifi-direct.sh"))
 change(lib / "desktop/modules/system.py", ("./setup.sh remote in the PhoneLink folder", "phonelink-setup remote in a terminal"))
 change(lib / "setup.sh",
        ("./setup.sh", "phonelink-setup"),
-       # The package did these two; "app" would make a copy in the home folder that hides the package's.
-       ("STEPS=(deps app phone", "STEPS=(phone"),
-       ("deps|app|phone|", "phone|"),
-       ("only those steps: deps app phone", "only those steps: phone"),
+       # The package did these three; "app" would make a copy in the home folder that hides the package's.
+       ("STEPS=(deps app control phone", "STEPS=(phone"),
+       ("deps|app|control|phone|", "phone|"),
+       ("only those steps: deps app control phone", "only those steps: phone"),
        ("#   deps       the packages PhoneLink needs, only the missing ones (sudo; apt: Ubuntu, Mint, Debian)\n", ""),
        ("#   app        the computer side: receiver, PhoneLink in the app menu, top-bar menu (no sudo)\n", ""),
-       ("All but deps are also buttons", "They are also buttons"),
-       ("sed -n '2,20p'", "sed -n '2,18p'"),
-       ("PhoneLink setup: seven steps", "PhoneLink setup: five steps"),
-       *((f'bold "{n}. ', f'bold "{n - 2}. ') for n in range(3, 8)))
+       ("#   control    touchpad and keyboard from the phone on GleamOS and others without GNOME (sudo)\n", ""),
+       ("All but deps and control are also buttons", "They are also buttons"),
+       ("sed -n '2,21p'", "sed -n '2,18p'"),
+       ("PhoneLink setup: eight steps", "PhoneLink setup: five steps"),
+       *((f'bold "{n}. ', f'bold "{n - 3}. ') for n in range(4, 9)))
 # wrangler writes next to its project, which only root can do here
 change(lib / "cloudflare/deploy.sh",
        ('cd "$DIR/relay-worker"\n',
