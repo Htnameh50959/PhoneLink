@@ -16,7 +16,7 @@ jobs:
       # The system's Python: python3-gi and python3-dbus come from the distribution, as for users.
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -yq python3-pytest python3-gi python3-gi-cairo python3-dbus python3-cryptography python3-websockets python3-evdev python3-qrcode python3-pil libnotify-bin libxkbcommon0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-secret-1 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good
+          sudo apt-get install -yq python3-pytest python3-gi python3-gi-cairo python3-dbus python3-cryptography python3-websockets python3-evdev python3-qrcode python3-pil avahi-utils libnotify-bin libxkbcommon0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-secret-1 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-good
       - run: python3 -m compileall -q .
       - run: dbus-run-session -- /usr/bin/python3 -m pytest -q
 
