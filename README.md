@@ -39,7 +39,7 @@ Set up the computer first, then the phone.
 
 * **Update:** open a newer PhoneLink-Setup.exe.
 * **Remove:** Windows **Settings → Apps**.
-* **PhoneLink, Island and Laptop Gestures together:** [AllApps-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/all-windows-v1.0.0/AllApps-Setup.exe)
+* **PhoneLink, Island and Laptop Gestures together:** [AllApps-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/all-windows-v1.1.0/AllApps-Setup.exe)
 
 ### Phone app
 
