@@ -100,9 +100,10 @@ public sealed class Collab
     /// <summary>Win+Alt+C: continue what was copied on the phone.</summary>
     public bool ContinueKey { get; }
     public bool Running => _on != null;
+    readonly HwndSourceHook _hook;      // kept here: WPF may hold it only weakly
     public Collab(Hub hub)
     {
-        _hub = hub; _keys = new HwndSource(new HwndSourceParameters("PhoneLink keys") { ParentWindow = -3, WindowStyle = 0 }); _keys.AddHook((nint _, int msg, nint id, nint _, ref bool done) => { if (msg == 0x0312 && id == 1) { done = true; Switch(); } else if (msg == 0x0312 && id == 2) { done = true; _hub.ContinueCopied(); } return 0; });
+        _hub = hub; _keys = new HwndSource(new HwndSourceParameters("PhoneLink keys") { ParentWindow = -3, WindowStyle = 0 }); _hook = (nint _, int msg, nint id, nint _, ref bool done) => { if (msg == 0x0312 && id == 1) { done = true; Switch(); } else if (msg == 0x0312 && id == 2) { done = true; _hub.ContinueCopied(); } return 0; }; _keys.AddHook(_hook);
         Shortcut = RegisterHotKey(_keys.Handle, 1, 0x4000 | 8 | 1, 0x50); if (!Shortcut) AppHost.Log("Win+Alt+P is taken by another program"); ContinueKey = RegisterHotKey(_keys.Handle, 2, 0x4000 | 8 | 1, 0x43); if (!ContinueKey) AppHost.Log("Win+Alt+C is taken by another program"); _watch.Tick += (_, _) => Edge(); Follow();
     }
     /// <summary>Watches the edge only while that is wanted and a phone is here.</summary>

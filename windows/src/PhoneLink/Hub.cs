@@ -612,10 +612,12 @@ sealed class ClipboardWatch
     {
         _copied = copied; _picture = picture;
         var h = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("PhoneLink clipboard") { ParentWindow = -3 });
-        h.AddHook((nint _, int msg, nint _, nint _, ref bool _) => { if (msg == 0x031D) { var n = ++_change; Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Look(n, 5)); } return 0; });
+        _hook = (nint _, int msg, nint _, nint _, ref bool _) => { if (msg == 0x031D) { var n = ++_change; Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Look(n, 5)); } return 0; };
+        h.AddHook(_hook);
         AddClipboardFormatListener(h.Handle); _keep = h;
     }
     readonly object _keep; int _change;
+    readonly System.Windows.Interop.HwndSourceHook _hook;     // kept here: WPF may hold it only weakly
 
     /// <summary>Another program may hold the clipboard just now: try again, unless something newer was copied.</summary>
     async void Look(int change, int tries)
