@@ -1268,7 +1268,7 @@ final class FastLink {
             if (names.optString(i).matches("[a-z0-9_]{1,40}")) can.add(names.optString(i));
         }
         Prefs.setPcCapabilities(ctx, can);   // none on computers before 1.3
-        JSONArray cards = msg.optJSONArray("wake");     // not said before 1.6, or not known yet
+        JSONArray cards = msg.optJSONArray("wake");     // not said before 1.7, or not known yet
         if (cards != null) {
             List<String> macs = new ArrayList<>();
             for (int i = 0; i < cards.length() && i < 8; i++) {

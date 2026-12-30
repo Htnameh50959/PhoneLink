@@ -311,7 +311,7 @@ PhoneLink's icon is next to the clock: click it for the quick panel (battery, ca
 
 ## Voice typing, sound, waking and the other system
 
-These need PhoneLink 1.6 on the computer and phone app 1.10.
+These need PhoneLink 1.7 on the computer and phone app 1.11.
 
 - **Voice typing:** Remote control → **🎤 Speak**, over the keys. The phone's own voice typing listens, and the words are typed on the computer.
 - **The computer's sound on the phone:** Remote control → **Media → Listen here**. It plays on the phone or its headphones until you tap **Stop**, also with the screen off. It needs the same Wi-Fi (or Wi-Fi Direct) and doesn't go over the internet. The computer keeps playing too: mute it there if you don't want both. Privacy mode and turning Media off on the computer stop it.
