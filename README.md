@@ -51,6 +51,10 @@ Set up the computer first, then the phone.
 
 * **Update:** install a newer APK over the old one. Don't uninstall first, or you have to pair again.
 
+### Linux and Windows on one computer (dual boot)
+
+Pair the phone in Windows last, then let Linux take over that pairing: see [the steps](#linux-and-windows-on-the-same-computer).
+
 ### Control over the internet (optional)
 
 For using the computer from the phone when it isn't nearby. It needs a free Cloudflare account and Node.js 22.19 or newer. On Linux run `./setup.sh remote` (package: `phonelink-setup remote`), then open PhoneLink on the phone once near the computer.
@@ -148,14 +152,29 @@ Both apps keep one: **⋮ › Error log** on the phone, **Settings › Error log
 
 ### Linux and Windows on the same computer
 
-Both systems use the same Bluetooth chip, so the phone sees one computer and keeps only the newest pairing: pairing in one system breaks the other. Let both use the same key:
+**Works in one system but not in the other?** The phone shows "read failed, socket might closed or timeout" although PhoneLink is running. The pairing no longer matches. Both systems use the same Bluetooth chip, so the phone sees one computer and keeps only the newest pairing: pairing in Linux breaks Windows, and the other way round.
 
-1. In Linux, pair the phone in the Bluetooth settings and open PhoneLink. It notices Windows and offers to set this up; it asks for your password once. (Later: **Settings › Setup guide**, or `sudo desktop/install-dualboot.sh`.)
-2. Start Windows. On the phone, unpair the computer in the Bluetooth settings, pair again, and then choose **Restart** in Windows (not Shut down).
-3. Start Linux. It takes over the new pairing by itself, now and whenever you pair in Windows again. Windows' files are only read.
-4. Scan PhoneLink's QR code once in each system. The phone app (1.4 or newer) remembers both keys and uses the right one.
+**First, pair in Windows**
 
-If Windows is encrypted with BitLocker, Linux can't read it at startup: open its drive in Files, then use the Setup guide button.
+1. On the computer: **Settings → Bluetooth & devices**, your phone, **⋮ → Remove device**.
+2. On the phone: in the Bluetooth settings, unpair the computer. It may be listed under its Linux name. Don't uninstall PhoneLink.
+3. Pair the two again and accept the code on both.
+4. Open PhoneLink on both. If it doesn't connect within a minute, click **Pair a device** in PhoneLink on Windows and scan the QR code with the phone app.
+
+**Then share that pairing with Linux (one time)**
+
+1. In Windows choose **Restart**, not Shut down, and start Linux. Don't pair the phone again there.
+2. Open a terminal and run the line that fits. It asks for your password:
+
+   ```sh
+   sudo /usr/share/phonelink/desktop/install-dualboot.sh   # installed with the .deb
+   sudo desktop/install-dualboot.sh                        # in the project folder
+   ```
+3. Open PhoneLink. If it doesn't connect, scan its QR code once in Linux too.
+
+From then on Linux takes over the Windows pairing each time it starts. Windows' files are only read. **If you ever pair again, do it in Windows.** The phone app (1.4 or newer) remembers the keys of both systems and uses the right one.
+
+If Windows is encrypted with BitLocker, Linux can't read it at startup: open its drive in Files first, then run the line above.
 
 ## Android app features
 
