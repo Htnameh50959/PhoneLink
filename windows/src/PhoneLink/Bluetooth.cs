@@ -102,5 +102,26 @@ public sealed class Bluetooth(Trust trust, Action<PhoneConnection> opened, Actio
         while (!_stop) { var c = l.AcceptTcpClient(); Serve(c.GetStream(), $"11:22:33:44:55:{65 + ((IPEndPoint)c.Client.RemoteEndPoint!).Address.GetAddressBytes()[^1]}", "Test phone"); }
     }
 
+    public bool Stopped => _stop;
+    /// <summary>Brings the Bluetooth link to a phone up by asking for its services, and keeps it while wanted. True when it was reached.</summary>
+    public bool Ring(string address, Func<bool> wanted)
+    {
+        try { return Task.Run(() => RingAsync(Convert.ToUInt64(address.Replace(":", ""), 16), wanted)).Result; }
+        catch (Exception e) { AppHost.Log($"calling the phone: {(e.InnerException ?? e).Message}"); return false; }
+    }
+    static async Task<bool> RingAsync(ulong address, Func<bool> wanted)
+    {
+        if (!await On()) return false;
+        using var d = await BluetoothDevice.FromBluetoothAddressAsync(address); if (d == null) return false;
+        bool reached = false; long end = Environment.TickCount64 + 15_000;
+        do
+        {
+            var r = await d.GetRfcommServicesAsync(BluetoothCacheMode.Uncached); foreach (var s in r.Services) s.Dispose();
+            if (r.Error != BluetoothError.Success && d.ConnectionStatus != BluetoothConnectionStatus.Connected) return reached;
+            reached = true; await Task.Delay(2000);
+        } while (wanted() && Environment.TickCount64 < end);
+        return true;
+    }
+
     public void Dispose() => _stop = true;
 }

@@ -55,6 +55,8 @@ public sealed class Settings
     public bool Internet { get; set; }
     /// <summary>Phones may connect on the same Wi-Fi while Bluetooth isn't there.</summary>
     public bool WifiLink { get; set; } = true;
+    /// <summary>A Bluetooth call from this PC has reached a phone: the phone app may rest until it is called.</summary>
+    public bool CallsReachPhone { get; set; }
     public bool InternetAwake { get; set; }
     public string RelayUrl { get; set; } = ""; public string RelayToken { get; set; } = "";
     public bool CollabRight { get; set; } = true; public bool CollabEdge { get; set; }

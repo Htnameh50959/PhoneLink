@@ -21,6 +21,7 @@ Windows lets no ordinary program add these, so they need a one-time step:
 * **Phone as webcam**: turn on the virtual camera on the Camera & Mic page. Windows asks for approval, because PhoneLink puts a small camera DLL ([source](camera/camera.cpp)) into `Program Files\PhoneLink`. 64-bit desktop apps and browsers see it; the Windows Camera app doesn't.
 * **Phone as microphone**: a virtual audio cable, such as [VB-CABLE](https://vb-audio.com/Cable/).
 * **Phone as second screen**: a virtual display driver, such as [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases). The Screen Extension page then finds it.
+* **The phone app rests** while this PC isn't there, and starts when the PC calls it over Bluetooth. That begins once a call has reached the phone.
 * **Connecting over the internet**: a free Cloudflare account and Node.js; Settings → Internet access → Set up.
 
 ## Not in the Windows version

@@ -59,6 +59,16 @@ Is(lq.Now(0).Label, "Measuring…", "no rating before the first answer"); Pings(
 // ---- the Wi-Fi link (1.4)
 WifiLinkTests.Vectors((ok, what) => Is(ok, true, "Wi-Fi link, " + what));
 
+// ---- calling phones that aren't here
+{
+    const string A = "AA:AA:AA:AA:AA:AA"; var here = new HashSet<string>(); var calls = new List<long>(); bool answers = false, comes = false; long now = 0;
+    PhoneCaller New() { here.Clear(); calls.Clear(); return new(() => [A.ToLowerInvariant()], () => here, (a, wanted) => { calls.Add(now); if (!wanted()) bad++; if (comes) here.Add(a); return answers || comes; }); }
+    var c = New(); here.Add(A); c.Tick(0); Is(calls.Count, 0, "a phone that is here isn't called");
+    c = New(); c.Hurry(0); for (now = 0; now < 1_200_000; now += 2000) c.Tick(now); Is(calls.Count is >= 14 and <= 20, true, "often at first, then seldom");
+    c = New(); answers = true; c.Hurry(0); for (now = 0; now < 590_000; now += 2000) c.Tick(now); Is(calls.Count, 1, "a phone that doesn't come is left alone");
+    c = New(); answers = false; comes = true; Is(c.Tick(0), true, "a phone that comes was reached"); c.Tick(2000); here.Clear(); c.Tick(100_000); Is(calls.Count, 1, "one that left may come back by itself first"); c.Tick(131_000); Is(calls.Count, 2, "then it is called");
+}
+
 // ---- links, names, arrivals and the history (1.3)
 foreach (var (t, w) in new (string, string?)[] { ("https://example.com/a?b=1", "https://example.com/a?b=1"), ("example.com", "https://example.com/"), ("file:///C:/x.exe", null), ("javascript:alert(1)", null), ("ms-settings:x", null), (@"\\evil\share", null), ("https://u:p@bank.com", null), ("https://a.b/ --flag", null), ("", null), ("ftp://a.b", null), ("https://", null), ("https://a.b/\u0000x", null) }) Is(WebLink.Check(t), w, $"link \"{t.Replace('\0', '0')}\": {w ?? "refused"}");
 Is(WebLink.Check(null), null, "no link is no link"); Is(WebLink.First("see (https://a.org/x_(y)) now"), "https://a.org/x_(y)", "a link is found in a text"); Is(WebLink.First("www.a.org/b."), "https://www.a.org/b", "without the full stop"); Is(WebLink.First("me@a.org file:///x"), null, "an address or a file isn't one");

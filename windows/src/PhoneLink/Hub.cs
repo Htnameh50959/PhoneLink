@@ -89,12 +89,12 @@ public sealed partial class Hub : IDisposable
         Files.Progress += OnProgress;
         Files.Received += (from, paths, folder) => On(() => Cards.Tell($"Received from {from}", paths.Count == 1 ? Path.GetFileName(paths[0]) : $"{paths.Count} files in {Path.GetFileName(folder)}", ("Open", () => AppHost.Open(paths.Count == 1 ? paths[0] : folder)), ("Show in folder", () => AppHost.ShowInFolder(paths[0]))));
         Files.Arrived += (path, from) => On(() => { if (_links.Find(l => l.Fingerprint == from) is { } l && Settings.OpenOnArrival.Contains(l.Address) && Arrival.MayOpen(path)) AppHost.Open(path); });
-        _bt = new Bluetooth(Trust, p => { p.Ready += x => On(() => OnReady(x)); p.Message += (x, m) => On(() => OnMessage(x, m)); }, (p, why) => On(() => OnClosed(p, why)));
+        _bt = new Bluetooth(Trust, p => { p.Ready += x => On(() => OnReady(x)); p.Message += Heard; }, (p, why) => On(() => OnClosed(p, why)));
         _bt.ProblemChanged += () => On(() => Changed?.Invoke());
         _clip = new ClipboardWatch(OnCopied, OnCopied); _tunnel = new Tunnel(m => Send(m));
         Relay = new Relay(AppHost.Log, () => Files.Port, () => Trust.InternetKeys) { Opened = (k, stream, lan) => new Thread(() =>
         {
-            var p = new PhoneConnection(stream, k.Address, k.Name, Trust, AppHost.Log, true, lan); p.Ready += x => On(() => OnReady(x)); p.Message += (x, m) => On(() => OnMessage(x, m));
+            var p = new PhoneConnection(stream, k.Address, k.Name, Trust, AppHost.Log, true, lan); p.Ready += x => On(() => OnReady(x)); p.Message += Heard;
             string why; try { why = p.Run(); } catch (Exception e) { why = e.Message; AppHost.Log($"internet link: {e}"); } p.Dispose(); On(() => OnClosed(p, why));
         }) { IsBackground = true, Name = "internet link" }.Start() };
         Relay.Changed += () => On(() => { KeepAwake(); Changed?.Invoke(); }); Relay.Left += () => On(() => { if (!Nearby) LockSoon(60); });
@@ -112,7 +112,26 @@ public sealed partial class Hub : IDisposable
     public void Touch() => Changed?.Invoke();
 
     void On(Action a) => _ui.BeginInvoke(() => { try { a(); } catch (Exception e) { AppHost.Log($"{e}"); } });
-    public void Start() { _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => Ping(); _ping.Start(); if (Settings.WifiLink) try { _door.Start(System.Net.IPAddress.Any, 53321, 53322, 53323, 0); Files.Link = _door.Port; } catch (IOException e) { AppHost.Log($"Wi-Fi link: {e.Message}"); } _bt.Start(); ApplyInternet(); }
+    public void Start() { _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => Ping(); _ping.Start(); if (Settings.WifiLink) try { _door.Start(System.Net.IPAddress.Any, 53321, 53322, 53323, 0); Files.Link = _door.Port; } catch (IOException e) { AppHost.Log($"Wi-Fi link: {e.Message}"); } _bt.Start(); CallPhones(); ApplyInternet(); }
+
+    volatile string[] _near = [];
+    /// <summary>Calls phones that aren't here (PhoneCaller). The phone app only relies on it, and rests meanwhile, once a call has reached a phone from this PC.</summary>
+    void CallPhones()
+    {
+        if (Bluetooth.TestPort > 0) return;
+        new Thread(() =>
+        {
+            var caller = new PhoneCaller(() => Trust.Phones.Select(p => p.Address), () => _near, _bt.Ring); long last = Environment.TickCount64; caller.Hurry(last);
+            while (!_bt.Stopped)
+            {
+                long now = Environment.TickCount64; if (now - last > 60_000) caller.Hurry(now);      // it slept
+                try { if (caller.Tick(now) && !Settings.CallsReachPhone) On(() => { Settings.CallsReachPhone = true; Settings.Save(); foreach (var l in _links) SayHello(l); }); }
+                catch (Exception e) { AppHost.Log($"calling the phone: {e.Message}"); }
+                last = Environment.TickCount64; Thread.Sleep(2000);
+            }
+        }) { IsBackground = true, Name = "phone caller" }.Start();
+    }
+    void Near() => _near = [.. _links.Where(l => !l.Internet).Select(l => l.Address)];
 
     // ------------------------------------------------------------ internet --
     /// <summary>A phone is here itself, not over the internet.</summary>
@@ -143,13 +162,13 @@ public sealed partial class Hub : IDisposable
     public bool Tell(JsonObject m, string done = "", string? to = null) { bool ok = (to == null ? Phone : LinkTo(to))?.Send(m) == true; if (ok) Said?.Invoke(done); else Report("The phone isn't connected. Open PhoneLink on the phone."); return ok; }
 
     // ------------------------------------------------------------ the link --
-    void SayHello(PhoneConnection p) => p.Send(new() { ["type"] = "pc_hello", ["protocol"] = 2, ["auth"] = "hmac-sha256", ["fingerprint"] = Settings.Fingerprint, ["port"] = Files.Port, ["alias"] = Environment.MachineName, ["os"] = "windows", ["os_name"] = "Windows", ["capabilities"] = new JsonArray("clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal", "open_url", "clip_history", "open_transfer"), ["ips"] = new JsonArray([.. Transfer.LocalIps().Select(i => (JsonNode)i)]) });
+    void SayHello(PhoneConnection p) => p.Send(new() { ["type"] = "pc_hello", ["protocol"] = 2, ["auth"] = "hmac-sha256", ["fingerprint"] = Settings.Fingerprint, ["port"] = Files.Port, ["alias"] = Environment.MachineName, ["os"] = "windows", ["os_name"] = "Windows", ["capabilities"] = new JsonArray([.. new[] { "clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal", "open_url", "clip_history", "open_transfer" }.Concat(Settings.CallsReachPhone ? ["calls_phone"] : []).Select(c => (JsonNode)c)]), ["ips"] = new JsonArray([.. Transfer.LocalIps().Select(i => (JsonNode)i)]) });
 
     void OnReady(PhoneConnection p)
     {
         foreach (var old in _links.Where(l => l != p && l.Address == p.Address && l.Internet == p.Internet).ToList()) old.Dispose();      // it came back before the old link was noticed to be gone
         p.Nick = Settings.Names.GetValueOrDefault(p.Address) ?? "";
-        if (!_links.Contains(p)) { LinkLog.Add(p.Address, "connected", p.Lan ? "Over Wi-Fi" : p.Internet ? "Over the internet" : "Over Bluetooth"); _links.Add(p); _quality[p] = new(() => Environment.TickCount64 / 1000.0); if (p.Can.Contains("ping")) p.Send(new() { ["type"] = "ping", ["seq"] = _quality[p].Sent() }); if (!p.Internet) _epoch++; AppHost.Log($"connected: {p.Name}{(p.Lan ? " (Wi-Fi)" : p.Internet ? " (internet)" : "")}"); }
+        if (!_links.Contains(p)) { LinkLog.Add(p.Address, "connected", p.Lan ? "Over Wi-Fi" : p.Internet ? "Over the internet" : "Over Bluetooth"); _links.Add(p); Near(); _quality[p] = new(() => Environment.TickCount64 / 1000.0); if (p.Can.Contains("ping")) p.Send(new() { ["type"] = "ping", ["seq"] = _quality[p].Sent() }); if (!p.Internet) _epoch++; AppHost.Log($"connected: {p.Name}{(p.Lan ? " (Wi-Fi)" : p.Internet ? " (internet)" : "")}"); }
         Phone = p; _api = null; _where = null; SayHello(p); Invite(p); KeepAwake(); Changed?.Invoke();
         if (p.Can.Contains("calls")) p.Send(new() { ["type"] = "call_log_request", ["limit"] = 50 });
         _ = Task.Run(async () => p.Send(await Remote.Status()));
@@ -160,7 +179,7 @@ public sealed partial class Hub : IDisposable
     void OnClosed(PhoneConnection p, string why)
     {
         if (!p.Verified) { AppHost.Log($"turned away: {p.Name} ({p.Address}): {(why.Length > 0 ? why : "it left without proving its key")}"); if (why is "not paired" or "wrong key") Refused = p.Name; }
-        _status.Remove(p); _quality.Remove(p); if (!_links.Remove(p)) return; LinkLog.Add(p.Address, "disconnected", why); _drops.RemoveAll(d => DateTime.UtcNow - d.At > TimeSpan.FromHours(1)); if (!p.Internet && !_links.Any(l => l.Address == p.Address && !l.Internet)) _drops.Add((p.Address, DateTime.UtcNow));
+        _status.Remove(p); _quality.Remove(p); if (!_links.Remove(p)) return; Near(); LinkLog.Add(p.Address, "disconnected", why); _drops.RemoveAll(d => DateTime.UtcNow - d.At > TimeSpan.FromHours(1)); if (!p.Internet && !_links.Any(l => l.Address == p.Address && !l.Internet)) _drops.Add((p.Address, DateTime.UtcNow));
         AppHost.Log($"disconnected: {p.Name}{(why.Length > 0 ? $" ({why})" : "")}");
         if (Phone != p) { Changed?.Invoke(); return; }
         // The phone can be here twice (Bluetooth and internet, while it switches): go on with its other link.
@@ -184,6 +203,14 @@ public sealed partial class Hub : IDisposable
     void RingCard(bool on) { _ringCard?.Close(); _ringCard = null; if (on) _ringCard = Cards.Show($"{Phone?.Name ?? "The phone"} is ringing", "Found it? Stop it here or on the phone.", 21, ("Stop ringing", Ring)); }
     Card? _ringCard;
 
+    readonly Lock _input = new();
+    /// <summary>The pointer and keys go straight on: on the window's thread they would wait whenever a page is being drawn.</summary>
+    void Heard(PhoneConnection p, JsonObject m)
+    {
+        if (m.Str("type") != "input") { On(() => OnMessage(p, m)); return; }
+        try { lock (_input) Remote.Input(m); } catch (Exception e) { AppHost.Log($"input: {e.Message}"); }
+    }
+
     void OnMessage(PhoneConnection p, JsonObject m)
     {
         if (_quality.TryGetValue(p, out var heard)) heard.Heard();
@@ -192,7 +219,6 @@ public sealed partial class Hub : IDisposable
             case "notification": OnNote(m); break;
             case "notification_removed": if (_cards.Remove(m.Str("key"), out var gone)) gone(); break;
             case "notification_action_result": if (!m.Bool("ok")) Cards.Tell("That didn't work on the phone", m.Str("error")); break;
-            case "input": Remote.Input(m); break;
             case "remote": _ = Task.Run(() => Remote.Command(m, p.Address)); break;
             case "terminal": Remote.Terminal(m); break;
             case "pc_files": _ = Task.Run(() => PcFiles(p, m)); break;
