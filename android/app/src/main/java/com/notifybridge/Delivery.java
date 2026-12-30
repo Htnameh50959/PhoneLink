@@ -5,11 +5,15 @@ final class Delivery {
     private Delivery() {}
 
     /**
-     * Keep the background service, also while the computer is away: without it Android may
-     * stop PhoneLink, and nothing arrives until the app is opened again.
+     * Keep the background service: while connected or trying, not while resting (Presence).
      */
-    static boolean stayAlive(boolean hasComputer, boolean anythingToSync, boolean disconnectedByUser) {
-        return hasComputer && anythingToSync && !disconnectedByUser;
+    static boolean stayAlive(boolean hasComputer, boolean anythingToSync, boolean disconnectedByUser, boolean resting) {
+        return hasComputer && anythingToSync && !disconnectedByUser && !resting;
+    }
+
+    /** Nobody here for a while: stop, if the computer calls when it is back. */
+    static boolean rest(boolean computerCalls, boolean inUse, long aloneMs) {
+        return computerCalls && !inUse && aloneMs >= 90_000;
     }
 
     /** Phone notifications don't go over the internet: they wait for Bluetooth or the same Wi-Fi. */

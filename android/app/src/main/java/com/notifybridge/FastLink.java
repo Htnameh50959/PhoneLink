@@ -1919,6 +1919,12 @@ final class FastLink {
         sendPhoneStatus();
     }
 
+    /** No computer here (Presence): nothing to report, and no notice. */
+    void rest() {
+        statusReporterRunning = false;
+        clearConnectedNotification();
+    }
+
     void sendPhoneStatus() {
         if (!Prefs.phoneStatus(ctx)) return;
         try {

@@ -211,7 +211,8 @@ final class TouchpadView extends View {
             case MotionEvent.ACTION_DOWN:
                 downX = lastX = e.getX();
                 downY = lastY = e.getY();
-                downAt = lastMoveAt = now;
+                downAt = now;
+                lastMoveAt = e.getEventTime();
                 maxPointers = 1;
                 moved = scrolling = dragging = dragArmed = false;
                 // tapped a moment ago, near here, and now holding: drag
@@ -305,7 +306,7 @@ final class TouchpadView extends View {
                         if (Math.hypot(x - downX, y - downY) >= slop) moved = true;
                         lastX = x;
                         lastY = y;
-                        lastMoveAt = now;
+                        lastMoveAt = e.getEventTime();
                         return true;
                     }
                     if (gestures.atEdge()) gestures.giveUp();       // it's the pointer after all
@@ -315,10 +316,10 @@ final class TouchpadView extends View {
                 moved = true;
                 if (dragArmed) startDrag();
                 float dx = x - lastX, dy = y - lastY;
-                long dt = Math.max(1, now - lastMoveAt);
+                long dt = Math.max(1, e.getEventTime() - lastMoveAt);
                 lastX = x;
                 lastY = y;
-                lastMoveAt = now;
+                lastMoveAt = e.getEventTime();
                 // gentle acceleration: slow moves are precise, quick ones cross the screen
                 float velocity = (float) Math.hypot(dx, dy) / density / dt; // dp per ms
                 float acceleration = 1.4f * (1f + Math.min(2.2f, Math.max(0f, velocity - 0.25f) * 1.6f));

@@ -101,6 +101,23 @@ final class BluetoothSender {
 
     private BluetoothSender(Context ctx) {
         this.ctx = ctx;
+        reconnectSuppressed = Prefs.stayAway(ctx);
+    }
+
+    /** Remembered, or the computer's next call would undo "Disconnect" once Android closed the app. */
+    private void stayAway(boolean on) {
+        reconnectSuppressed = on;
+        if (Prefs.stayAway(ctx) != on) Prefs.setStayAway(ctx, on);
+    }
+
+    /** No computer here (Presence): stop trying. Notifications are caught up on when it's back. */
+    void rest() {
+        queue.clear();
+        synchronized (held) {
+            held.clear();
+        }
+        wakeUp();
+        stopConnecting();
     }
 
     // ------------------------------------------------------------- status --
@@ -125,7 +142,7 @@ final class BluetoothSender {
     }
     /** The background service belongs up: there is a computer, and the person didn't disconnect. */
     boolean stayAlive() {
-        return Delivery.stayAlive(Prefs.deviceAddress(ctx) != null, Prefs.backgroundConnection(ctx), reconnectSuppressed);
+        return Delivery.stayAlive(Prefs.deviceAddress(ctx) != null, Prefs.backgroundConnection(ctx), reconnectSuppressed, Presence.resting());
     }
     int changeCounter() { return changeCounter; }
 
@@ -144,6 +161,7 @@ final class BluetoothSender {
 
     // ------------------------------------------------------------ actions --
     void send(JSONObject message) {
+        if (Presence.resting()) return;     // caught up on when the computer is back
         if (!deliveryEnabled(message)) return;
         if ("notification_removed".equals(message.optString("type"))) forgetHeld(message.optString("key"));
         if (hold(message)) return;
@@ -184,6 +202,7 @@ final class BluetoothSender {
 
     /** Send ahead of queued notifications (control messages for the fast link, clipboard). */
     void sendNow(JSONObject message) {
+        if (Presence.resting()) Presence.active(ctx);     // shared from the phone just now
         queue.offerFirst(message);
         ensureWorker();
         wakeUp();
@@ -294,6 +313,8 @@ final class BluetoothSender {
      * clipboard): reconnect after a drop, backing off while the computer is away.
      */
     void keepConnected() {
+        if (Presence.resting()) return;
+        Presence.watch(ctx);
         RemoteLink.get(ctx).start();
         synchronized (threads) {
             if (keeper == null || !keeper.isAlive()) startKeeper();
@@ -303,8 +324,9 @@ final class BluetoothSender {
     private void startKeeper() {
         keeper = new Thread(() -> {
             long backoff = 10_000;
-            while (true) {
+            while (!Presence.resting()) {
                 pause(backoff);
+                if (Presence.resting()) return;
                 if (reconnectSuppressed || !Prefs.backgroundConnection(ctx) || Prefs.deviceAddress(ctx) == null
                         || state == State.CONNECTED) {
                     backoff = 10_000;
@@ -333,13 +355,14 @@ final class BluetoothSender {
      */
     void autoConnect() {
         if (reconnectSuppressed || Prefs.deviceAddress(ctx) == null || !Prefs.backgroundConnection(ctx)
-                || state == State.CONNECTED) return;
+                || state == State.CONNECTED || Presence.resting()) return;
         connectNow(null);
     }
 
     /** Skip the 30-second wait and try right away (also connects with nothing queued). */
     void connectNow() {
-        reconnectSuppressed = false;
+        Presence.active(ctx);
+        stayAway(false);
         if (!queue.isEmpty()) {
             ensureWorker();
             wakeUp();
@@ -349,9 +372,10 @@ final class BluetoothSender {
     }
 
     void connectNow(Consumer<String> completion) {
+        if (completion != null) Presence.active(ctx);
         boolean auto = completion == null && reconnectSuppressed;
         if (auto) return; // autoConnect() must not undo "Disconnect"
-        reconnectSuppressed = false;
+        stayAway(false);
         new Thread(() -> {
             String error = null;
             synchronized (this) {
@@ -386,7 +410,7 @@ final class BluetoothSender {
 
     /** Called when the user picks a different computer. */
     void reset() {
-        reconnectSuppressed = false;
+        stayAway(false);
         renew = true;
         stopConnecting();
         RemoteLink.get(ctx).disconnect();
@@ -397,7 +421,7 @@ final class BluetoothSender {
 
     /** Close the current session without forgetting or changing the saved computer. */
     void disconnect() {
-        reconnectSuppressed = true;
+        stayAway(true);
         stopConnecting();
         RemoteLink.get(ctx).disconnect();
         state = State.OFFLINE;
@@ -449,10 +473,10 @@ final class BluetoothSender {
     }
 
     private void loop() {
-        while (true) {
+        while (!Presence.resting()) {
             JSONObject msg;
             try {
-                msg = queue.pollFirst(5, TimeUnit.MINUTES);
+                msg = queue.pollFirst(1, TimeUnit.MINUTES);
             } catch (InterruptedException e) {
                 return;
             }
@@ -488,6 +512,7 @@ final class BluetoothSender {
                 noteDelivered(msg);
                 remember(msg);
             } else {
+                if (Presence.resting()) return;
                 // Computer is probably off or the receiver isn't running. Keep the message and wait.
                 queue.offerFirst(msg);
                 // Another thread (the keeper, a call) may have reconnected while we
@@ -788,7 +813,7 @@ final class BluetoothSender {
 
     /** Stop retrying until the user connects or pairs again, and say why. */
     void suppressReconnect(String why) {
-        reconnectSuppressed = true;
+        stayAway(true);
         lastError = why;
         state = State.OFFLINE;
         FastLink.get(ctx).sessionFailed(why);
@@ -798,7 +823,7 @@ final class BluetoothSender {
     /** The computer asked us to drop the link and come back (a real reconnect test). */
     void reconnectNow() {
         sessionAuthenticated = false;
-        reconnectSuppressed = false;
+        stayAway(false);
         renew = true;
         state = State.IDLE;
         FastLink.get(ctx).clearConnectedNotification();

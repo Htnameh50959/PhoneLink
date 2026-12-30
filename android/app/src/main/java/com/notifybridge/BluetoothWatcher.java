@@ -47,6 +47,7 @@ public final class BluetoothWatcher extends BroadcastReceiver {
         String action = intent.getAction();
         if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
             if (intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1) == BluetoothAdapter.STATE_ON) {
+                Presence.active(app);
                 // the adapter needs a moment before RFCOMM connects work
                 MAIN.postDelayed(() -> BluetoothSender.get(app).autoConnect(), 2500);
                 MAIN.postDelayed(() -> BluetoothSender.get(app).autoConnect(), 12_000);
@@ -55,6 +56,9 @@ public final class BluetoothWatcher extends BroadcastReceiver {
             BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
             String ours = Prefs.deviceAddress(app);
             if (d != null && ours != null && ours.equalsIgnoreCase(d.getAddress())) {
+                // Our own attempts bring the link up as well: only the first call counts
+                if (Presence.resting()) Presence.active(app);
+                else NotificationForwarder.requestRebind(app);      // Android closed us meanwhile
                 register(app);
                 ConnectionService.start(app);
                 MAIN.postDelayed(() -> BluetoothSender.get(app).autoConnect(), 1500);

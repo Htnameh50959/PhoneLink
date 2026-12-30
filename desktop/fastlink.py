@@ -81,7 +81,7 @@ IMAGE_MIMES = {"image/png", "image/jpeg", "image/webp"}
 # no list, so the phone offers the newer things only when they are named here.
 CLIPBOARD_LOOK_S = 2                            # see _watch_text_clipboard
 SECRET_KIND = "x-kde-passwordManagerHint"       # offered along with a password by password managers
-PC_CAPABILITIES = ("clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal",
+PC_CAPABILITIES = ("calls_phone", "clipboard_text", "clipboard_image", "files", "pc_files", "remote", "terminal",
                    "open_url", "clip_history", "open_transfer")
 
 

@@ -188,10 +188,24 @@ def test_other_keyboard_layouts():
 def test_nothing_is_typed_on_the_lock_screen(plain, monkeypatch):
     r, s = plain
     monkeypatch.setattr(plain_session.screen_lock, "is_locked", lambda: True)
+    end = plain_session.time.monotonic() + 5
+    while not s.locked[1] and plain_session.time.monotonic() < end:     # asked once a second
+        plain_session.time.sleep(0.02)
     r.on_input({"e": "text", "text": "secret"})
     r.on_input({"e": "button", "b": "left"})
     s.settle()
     assert s.devices.take() == []
+
+
+def test_a_slow_lock_answer_does_not_hold_the_pointer(plain, monkeypatch):
+    r, s = plain
+    s.lock_known.wait(5)
+    monkeypatch.setattr(plain_session.screen_lock, "is_locked", lambda: plain_session.time.sleep(3))
+    plain_session.time.sleep(1.2)       # now the question is under way
+    began = plain_session.time.monotonic()
+    r.on_input({"e": "move", "dx": 5, "dy": 0})
+    s.settle()
+    assert plain_session.time.monotonic() - began < 0.5 and s.devices.take()
 
 
 def test_the_devices_go_away_with_the_session(plain):

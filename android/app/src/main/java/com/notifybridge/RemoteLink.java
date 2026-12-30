@@ -92,7 +92,7 @@ final class RemoteLink {
 
     /** Stay connected with the app closed, as with Bluetooth. */
     private boolean background() {
-        return configured() && Prefs.backgroundConnection(ctx) && !BluetoothSender.get(ctx).suppressed();
+        return !Presence.resting() && configured() && Prefs.backgroundConnection(ctx) && !BluetoothSender.get(ctx).suppressed();
     }
 
     /** Connected, or lost a moment ago and trying: keep the background service. */
@@ -137,6 +137,7 @@ final class RemoteLink {
     void connectNow() { want(0); }
 
     private void want(long bluetoothFirst) {
+        if (Presence.resting()) Presence.active(ctx);
         boolean fresh = !wanted();
         wantedUntil = SystemClock.elapsedRealtime() + WANT_MS;
         if (fresh || bluetoothFirst == 0) {
@@ -172,14 +173,23 @@ final class RemoteLink {
         keeper.start();
     }
 
-    private boolean watching;
+    /** No computer here (Presence): the keeper ends by itself. */
+    void rest() {
+        ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
+        synchronized (this) {
+            if (watching != null && cm != null) cm.unregisterNetworkCallback(watching);
+            watching = null;
+        }
+        wakeKeeper();
+    }
+
+    private ConnectivityManager.NetworkCallback watching;
 
     /** On another network the old connection is dead: don't wait to find out. */
     private void watchNetwork() {
         ConnectivityManager cm = ctx.getSystemService(ConnectivityManager.class);
-        if (watching || cm == null) return;
-        watching = true;
-        cm.registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+        if (watching != null || cm == null) return;
+        watching = new ConnectivityManager.NetworkCallback() {
             private Network last;
 
             @Override
@@ -191,7 +201,8 @@ final class RemoteLink {
                 retryAt = Math.min(retryAt, SystemClock.elapsedRealtime() + 1000);
                 wakeKeeper();
             }
-        });
+        };
+        cm.registerDefaultNetworkCallback(watching);
     }
 
     private void keep() {

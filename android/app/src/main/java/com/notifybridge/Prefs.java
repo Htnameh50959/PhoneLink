@@ -493,6 +493,10 @@ final class Prefs {
     static long lastDelivered(Context c) { return sp(c).getLong("last_delivered", 0); }
     static void setLastDelivered(Context c, long at) { sp(c).edit().putLong("last_delivered", at).apply(); }
 
+    /** "Disconnect" was tapped (or the computer refused us): stay away until asked. */
+    static boolean stayAway(Context c) { return sp(c).getBoolean("stay_away", false); }
+    static void setStayAway(Context c, boolean on) { sp(c).edit().putBoolean("stay_away", on).apply(); }
+
     static boolean backgroundConnection(Context c) {
         return enabled(c) || calls(c) || clipboardSync(c) || sendFiles(c) || receiveFiles(c)
                 || screenSharing(c) || controlWanted(c) || phoneRing(c) || phoneMedia(c)

@@ -646,6 +646,12 @@ def main():
         errorlog.add(f"Could not register Bluetooth service with BlueZ: {e.get_dbus_message()}")
         sys.exit(f"Could not register Bluetooth service with BlueZ: {e.get_dbus_message()}")
 
+    import phone_caller
+    phone_caller.PhoneCaller(
+        lambda: load_trusted(TRUST_PATH),
+        lambda: [a for a in (getattr(l, "address", None) for l in tuple(bridge.live_links)
+                             if not getattr(l, "internet", False)) if a], log).start()
+
     write_state()
     log(f"Waiting for your phone on RFCOMM channel {args.channel}… (Ctrl+C to stop)")
     log(f"Log file: {LOG_PATH}")

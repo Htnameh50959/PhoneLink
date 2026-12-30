@@ -32,6 +32,8 @@ PROPS = "org.freedesktop.DBus.Properties"
 TOKEN_PATH = os.path.expanduser("~/.local/share/phone-notify/screen-permission")
 ASK_AGAIN_S = 45        # after a "no"
 ANSWER_S = 120          # how long the desktop's question may stay open
+LOCK_CHECK_S = 1.0      # how often the lock screen is asked about, beside the input
+LOCK_STALE_S = 12.0     # no answer for this long: as if locked
 KEY_GAP_S = 0.006       # between key events: sent all at once, the desktop loses some
 WHEEL_PX = 15.0         # finger travel that counts as one wheel click
 ABS_MAX = 65535
@@ -201,7 +203,8 @@ class PlainSession:
         self.held = set()                       # modifier key codes that are down
         self.added = {}                         # keysym -> modifiers pressed only for it
         self.writing = threading.Lock()
-        self.locked = (0.0, False)
+        self.locked = (0.0, True)               # (answered at, locked): see _watch_lock
+        self.lock_known = threading.Event()
         self.table = key_table(*system_layout()) if table is None else table
         self.latin = key_table("us") if table is None else table
         self.modifiers = modifier_keys() if table is None else MODIFIERS
@@ -209,23 +212,30 @@ class PlainSession:
         self.ready_at = time.monotonic() + (0.7 if devices is None and self.devices else 0)
         self.waiting = queue.Queue(20_000)      # events not sent yet: a long text takes seconds
         if self.devices:
+            threading.Thread(target=self._watch_lock, name="remote-lock", daemon=True).start()
             threading.Thread(target=self._send_all, name="remote-input", daemon=True).start()
         self.log("Remote control: session open" + ("" if self.devices else " (screen only)"))
 
     # ------------------------------------------------------------- input --
-    def _screen_locked(self):
-        """Nothing is typed or clicked on the lock screen, as in GNOME. Asked once a second at most."""
-        at, locked = self.locked
-        if time.monotonic() - at > 1:
+    def _watch_lock(self):
+        """Asks about the lock screen on a thread of its own: the answer can take long, and the
+        pointer would stand still meanwhile."""
+        while not self.closed:
             locked = bool(screen_lock.is_locked())
             self.locked = (time.monotonic(), locked)
-        return locked
+            self.lock_known.set()
+            time.sleep(LOCK_CHECK_S)
+
+    def _screen_locked(self):
+        """Nothing is typed or clicked on the lock screen, as in GNOME. Never waits."""
+        at, locked = self.locked
+        return locked or time.monotonic() - at > LOCK_STALE_S
 
     def input(self, method, args):
         """The same calls as org.gnome.Mutter.RemoteDesktop.Session. Returns at once."""
         if self.devices is None:
             raise NoAccess("The pointer and keyboard can't be used from the phone here")
-        if self.closed or self._screen_locked():
+        if self.closed or (self.lock_known.is_set() and self._screen_locked()):
             return
         try:
             self.waiting.put_nowait((method, args.unpack()))
@@ -236,6 +246,7 @@ class PlainSession:
         wait = self.ready_at - time.monotonic()
         if wait > 0:
             time.sleep(wait)        # the desktop needs a moment to notice the new devices
+        self.lock_known.wait(LOCK_STALE_S)
         told = 0.0
         while True:
             item = self.waiting.get()

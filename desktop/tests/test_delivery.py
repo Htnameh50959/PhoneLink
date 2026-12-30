@@ -10,11 +10,16 @@ HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent))
 SOURCE = HERE.parents[1] / "android/app/src/main/java/com/notifybridge/Delivery.java"
 CASES = {
-    # the computer being away isn't in it: that must not end the service
-    "stayAlive(true, true, false)": True,
-    "stayAlive(true, true, true)": False,
-    "stayAlive(false, true, false)": False,
-    "stayAlive(true, false, false)": False,
+    "stayAlive(true, true, false, false)": True,
+    "stayAlive(true, true, true, false)": False,
+    "stayAlive(false, true, false, false)": False,
+    "stayAlive(true, false, false, false)": False,
+    "stayAlive(true, true, false, true)": False,
+    # the computer calls, in use, alone for: never rest for a computer that wouldn't call
+    "rest(true, false, 90000)": True,
+    "rest(true, false, 60000)": False,
+    "rest(true, true, 900000)": False,
+    "rest(false, false, 900000)": False,
     # notification, test, internet, bluetooth
     "waitsForBluetooth(true, false, true, false)": True,
     "waitsForBluetooth(true, false, true, true)": False,

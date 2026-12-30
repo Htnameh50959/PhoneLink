@@ -212,6 +212,16 @@ final class FileTransfer {
         }
     }
 
+    /** No computer here (Presence). */
+    synchronized void stop() {
+        if (server == null) return;
+        try {
+            server.close();
+        } catch (IOException ignored) {
+        }
+        server = null;
+    }
+
     private void acceptLoop(ServerSocket s) {
         while (!s.isClosed()) {
             try {

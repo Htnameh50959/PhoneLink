@@ -35,6 +35,9 @@ final class RemoteControl {
     private final Context ctx;
     private final ExecutorService out = Executors.newSingleThreadExecutor();
     private final Object pending = new Object();
+    /** At most one movement per this long: faster, and they pile up in the phone's Bluetooth. */
+    private static final long PACE_MS = 14;
+    private long movedAt;       // only on the sending thread
     private float moveX, moveY, scrollX, scrollY, windowX, windowY;
     private boolean moveQueued, scrollQueued, absQueued, windowQueued;
     private float absX, absY;
@@ -88,6 +91,13 @@ final class RemoteControl {
         return ids;
     }
 
+    /** Wait for the next movement's turn; what comes meanwhile is added to it. */
+    private void pace() {
+        long wait = movedAt + PACE_MS - SystemClock.uptimeMillis();
+        if (wait > 0) SystemClock.sleep(wait);
+        movedAt = SystemClock.uptimeMillis();
+    }
+
     // ----------------------------------------------------------- gestures --
 
     /** A touchpad gesture (TouchGestures); the computer's settings say what it does. */
@@ -115,6 +125,7 @@ final class RemoteControl {
             windowQueued = true;
         }
         out.execute(() -> {
+            pace();
             float x, y;
             synchronized (pending) {
                 x = windowX;
@@ -136,6 +147,7 @@ final class RemoteControl {
             moveQueued = true;
         }
         out.execute(() -> {
+            pace();
             float x, y;
             synchronized (pending) {
                 x = moveX;
@@ -156,6 +168,7 @@ final class RemoteControl {
             absQueued = true;
         }
         out.execute(() -> {
+            pace();
             float ax, ay;
             synchronized (pending) {
                 ax = absX;
@@ -174,6 +187,7 @@ final class RemoteControl {
             scrollQueued = true;
         }
         out.execute(() -> {
+            pace();
             float x, y;
             synchronized (pending) {
                 x = scrollX;

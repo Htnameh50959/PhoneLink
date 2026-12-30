@@ -191,7 +191,18 @@ public class NotificationForwarder extends NotificationListenerService {
             unregisterReceiver(phoneState);
             phoneState = null;
         }
-        requestRebind(this);
+        if (!Presence.resting()) requestRebind(this);
+    }
+
+    /** No computer to forward to: let go, so Android can close PhoneLink. */
+    static void rest() {
+        NotificationForwarder service = active;
+        if (service == null) return;
+        try {
+            service.requestUnbind();
+        } catch (RuntimeException e) {
+            Log.w("PhoneLink", "Couldn't let go of the notifications", e);
+        }
     }
 
     static void requestRebind(android.content.Context context) {
