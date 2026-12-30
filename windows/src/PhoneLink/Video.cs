@@ -20,7 +20,7 @@ public abstract class VideoWindow : Window
 {
     protected readonly Image Shown = new() { Stretch = Stretch.Uniform }; protected readonly TextBlock Hint; protected readonly Grid Stage; protected readonly DockPanel Face = new(); protected readonly StackPanel Bar = new() { Orientation = Orientation.Horizontal };
     protected readonly Round Numbers; readonly TextBlock _numbers; readonly Round _note; readonly TextBlock _noteText; readonly Round _banner; readonly TextBlock _bannerText; readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromSeconds(2) }, _gone = new() { Interval = TimeSpan.FromSeconds(4) };
-    readonly string _what; protected WriteableBitmap? Bmp; Stopwatch _since = Stopwatch.StartNew(); long _rx, _rx0; int _drawn0, _busy, _drawn; internal Decoder? Dec; protected bool Ended { get; private set; }
+    readonly string _what; long _first; bool _told; protected WriteableBitmap? Bmp; Stopwatch _since = Stopwatch.StartNew(); long _rx, _rx0; int _drawn0, _busy, _drawn; internal Decoder? Dec; protected bool Ended { get; private set; }
     /// <summary>Between the phone taking a picture and it arriving here, if the clocks agree well enough to tell.</summary>
     protected int? Latency; protected bool Frozen;
     /// <summary>Measured here over the last two seconds.</summary>
@@ -67,8 +67,10 @@ public abstract class VideoWindow : Window
                 var d = new byte[n]; s.ReadExactly(d); Interlocked.Add(ref _rx, n);
                 if (head[4] == 4) { try { var ms = JsonNode.Parse(d) is JsonObject j ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() - (long)j.Num("capture") : -1; Latency = ms is >= 0 and < 5000 ? (int)ms : null; } catch (JsonException) { Latency = null; } }
                 else Packet(head[4], d);
+                if (head[4] is 1 or 2 && !_told && Bmp == null) { if (_first == 0) _first = Environment.TickCount64; else if (Environment.TickCount64 - _first > 6000) { _told = true; AppHost.Log($"{_what}: {_rx / 1024} KB came, but no picture"); Dispatcher.BeginInvoke(() => { if (!Ended && Bmp == null) Hint.Text = "The phone sends its picture, but this computer can't show it. The reason is in Settings › Error log."; }); } }
             }
         }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or UnauthorizedAccessException or InvalidOperationException or InvalidDataException) { why = $"This computer can't show the picture: {e.Message}"; AppHost.Log($"{_what}: {e}"); }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { if (e is not EndOfStreamException) { why = "The connection to the phone broke"; AppHost.Log($"{_what}: {e.Message}"); } }
         AppHost.Log(why); Dispatcher.BeginInvoke(() => { if (Ended) return; Ended = true; Dec?.Dispose(); Finished(); Hint.Text = why; Hint.VerticalAlignment = VerticalAlignment.Center; Hint.Show(true); Shown.Opacity = .35; Banner(""); var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) }; t.Tick += (_, _) => { t.Stop(); Close(); }; t.Start(); });
     }
@@ -229,7 +231,9 @@ sealed class Decoder : IDisposable
     public Decoder(string exe, int w, int h, Action<byte[], int, int> picture, string first = "", string name = "phone screen")
     {
         var i = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-        foreach (var a in $"-loglevel error -fflags nobuffer -flags low_delay -threads 1 -probesize 32 -analyzeduration 0 -f h264 -i pipe:0 -vf {first}scale={w}:{h}:flags=fast_bilinear -fps_mode passthrough -f rawvideo -pix_fmt bgra pipe:1".Split(' ')) i.ArgumentList.Add(a);
+        // No "-fflags nobuffer": it throws away what ffmpeg looked at first, which is the first whole picture. Nothing shows until
+        // the next one, and a phone that sends only one at the start stays black.
+        foreach (var a in $"-loglevel error -flags low_delay -threads 1 -probesize 32 -analyzeduration 0 -f h264 -i pipe:0 -vf {first}scale={w}:{h}:flags=fast_bilinear -fps_mode passthrough -f rawvideo -pix_fmt bgra pipe:1".Split(' ')) i.ArgumentList.Add(a);
         _p = Process.Start(i)!; int said = 0; _p.ErrorDataReceived += (_, e) => { if (e.Data != null && said++ < 5) AppHost.Log($"{name}: {e.Data}"); }; _p.BeginErrorReadLine();
         new Thread(() => { var b = new byte[w * h * 4]; try { while (true) { _p.StandardOutput.BaseStream.ReadExactly(b); if (!_gone) picture(b, w, h); } } catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { } }) { IsBackground = true, Name = "phone pictures" }.Start();
     }

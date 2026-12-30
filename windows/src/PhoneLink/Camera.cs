@@ -74,7 +74,14 @@ public sealed class PhoneMic : IDisposable
         catch (Exception e) when (e is COMException or InvalidCastException) { return []; }
     }
     /// <summary>Where the sound goes: what was chosen, else a cable. Null: nowhere.</summary>
-    public static Speaker? Target(string chosen) { var all = Outputs(); return chosen.Length > 0 ? all.Find(s => s.Id == chosen) : all.Find(s => IsCable(s.Name)); }
+    public static Speaker? Target(string chosen) { var all = Outputs(); return (chosen.Length > 0 ? all.Find(s => s.Id == chosen) : null) ?? all.Find(s => IsCable(s.Name)); }
+    /// <summary>What Windows plays on now, unless that is a cable: nobody hears those.</summary>
+    public static Speaker? Loudspeaker()
+    {
+        try { using var all = new MMDeviceEnumerator(); using var d = all.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia); if (!IsCable(d.FriendlyName)) return new(d.ID, d.FriendlyName); }
+        catch (Exception e) when (e is COMException or InvalidCastException) { }
+        return Outputs().Find(s => !IsCable(s.Name));
+    }
     /// <summary>What to pick as the microphone in other apps.</summary>
     public static string OtherEnd(string name) => name.Replace("CABLE Input", "CABLE Output", StringComparison.OrdinalIgnoreCase).Replace("VoiceMeeter Input", "VoiceMeeter Output", StringComparison.OrdinalIgnoreCase);
 
@@ -130,7 +137,11 @@ public sealed class CameraWindow : VideoWindow
         if (Bmp == null) { Hint.Text = picture ? "Starting the phone's camera…" : "Microphone only. The phone's camera is off."; Hint.Show(true); }
         if (picture && VirtualCamera.On && _feed == null) try { _feed = new(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { AppHost.Log($"virtual camera: {e.Message}"); }
         if (!picture) { _feed?.Dispose(); _feed = null; }
-        if (picture && _feed == null) Banner("Only this window has the picture. Turn on the virtual camera to use it in Zoom, Teams and other apps.", Ui.Button("Turn on", "camera-photo", "primary", () => TurnOn(Note, Follow))); else if (sound && PhoneMic.Target(S.Speaker) == null) Banner("The phone's sound goes nowhere yet: choose a device for it on the Camera & Mic page."); else Banner("");
+        // One doesn't hide the other: with neither set up, the banner says both.
+        bool alone = picture && _feed == null, silent = sound && PhoneMic.Target(S.Speaker) == null; var say = new List<string>(); var fix = new List<UIElement>();
+        if (alone) { say.Add("Only this window has the picture. Turn on the virtual camera to use it in Zoom, Teams and other apps."); fix.Add(Ui.Button("Turn on", "camera-photo", "primary", () => TurnOn(Note, Follow))); }
+        if (silent) { say.Add("The phone's sound goes nowhere yet: as a microphone it needs VB-CABLE (Camera & Mic page)."); if (PhoneMic.Loudspeaker() is { } here) fix.Add(Ui.Button("Play here", "audio-volume-high", "soft", () => { S.Speaker = here.Id; _set.Save(); SoundMoved(); }, $"Hear the phone on {here.Name}. Use headphones, or it may echo.")); }
+        Banner(string.Join(" ", say), fix.Count == 0 ? null : Ui.Row(8, [.. fix]));
     }
     public static async void TurnOn(Action<string> say, Action done) { var why = await Task.Run(() => VirtualCamera.Switch(true)); say(why ?? $"Now pick “{VirtualCamera.Name}” as the camera in Zoom, Teams or any other app. Apps that are open need a restart."); done(); }
 
@@ -155,7 +166,7 @@ public sealed class CameraWindow : VideoWindow
                 {
                     _soundTried = true; var to = PhoneMic.Target(S.Speaker); string say;
                     try { if (to != null) _sound = new PhoneMic(to) { Muted = !S.Mic }; say = to == null ? "The phone's sound goes nowhere yet: choose a device on the Camera & Mic page" : PhoneMic.IsCable(to.Name) ? $"The phone's microphone is “{PhoneMic.OtherEnd(to.Name)}” in other apps" : $"The phone's microphone plays on {to.Name}"; }
-                    catch (Exception e) when (e is COMException or InvalidOperationException or NotSupportedException or ArgumentException) { say = $"The phone's microphone couldn't be played: {e.Message}"; }
+                    catch (Exception e) { say = $"The phone's microphone couldn't be played: {e.Message}"; }
                     AppHost.Log(say); Dispatcher.BeginInvoke(() => { if (!Ended) Note(say); });
                 }
                 _sound?.Push(d); break;

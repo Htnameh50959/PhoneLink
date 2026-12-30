@@ -87,6 +87,41 @@ if ($text -match 'BTPAIR2\|([^|]+)\|[^|]+\|([0-9a-f]{64})') {
   # This program offers a copy and then answers nobody (Thread.Sleep and reading $in, unlike Start-Sleep): the phone still gets its answers.
   [System.Windows.Forms.Clipboard]::SetDataObject('From a busy program', $false); [Threading.Thread]::Sleep(1500)
   $out.Write('{"type":"clip_history"}' + "`n"); Check ($null -ne (Hear 'clip_history_reply')) 'a copy from a program that hangs does not hold up PhoneLink'; Set-Clipboard 'Later on'
+  # The phone as webcam. It sends one whole picture at the start and then only changes, as some phones do.
+  $ff = "$env:TEMP\test-ffmpeg.exe"; $zip = New-Object System.IO.Compression.GZipStream ([IO.File]::OpenRead((Resolve-Path "$PSScriptRoot\..\third_party\ffmpeg.exe.gz"))), ([IO.Compression.CompressionMode]::Decompress)
+  $file = [IO.File]::Create($ff); $zip.CopyTo($file); $file.Close(); $zip.Close()
+  & $ff -y -loglevel error -f lavfi -i 'color=c=red:size=1280x720:rate=30' -t 40 -pix_fmt yuv420p -c:v libx264 -preset ultrafast -bf 0 -g 9999 -keyint_min 9999 -sc_threshold 0 -x264-params 'aud=1:slices=1' -f h264 "$env:TEMP\cam.h264"
+  Check ((Start-Process $exe '--camera on' -PassThru -Wait).ExitCode -eq 0) 'the virtual camera can be added'
+  Add-Type @"
+using System; using System.IO; using System.Net.Sockets; using System.Text; using System.Threading;
+public static class PhoneCam {
+  static int Find(byte[] d, int from, int nal) { for (int i = from; i + 3 < d.Length; i++) if (d[i] == 0 && d[i + 1] == 0 && d[i + 2] == 1 && (d[i + 3] & 31) == nal) return i > 0 && d[i - 1] == 0 ? i - 1 : i; return -1; }
+  static void Packet(Stream s, int kind, byte[] d, int at, int n) { var h = new byte[] { (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n, (byte)kind }; s.Write(h, 0, 5); s.Write(d, at, n); s.Flush(); }
+  public static string Answer = ""; static TcpClient c;
+  public static void Start(string file, string token) {
+    var d = File.ReadAllBytes(file); c = new TcpClient("127.0.0.1", 53318); var s = c.GetStream();
+    var q = Encoding.ASCII.GetBytes("POST /api/notifybridge/v1/camera?token=" + token + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); s.Write(q, 0, q.Length);
+    var b = new byte[512]; Answer = Encoding.ASCII.GetString(b, 0, s.Read(b, 0, b.Length));
+    new Thread(() => { try {
+      var info = Encoding.UTF8.GetBytes("{\"w\":1280,\"h\":720,\"facing\":\"back\",\"fps\":30,\"camera\":true,\"mode\":\"both\"}"); Packet(s, 0, info, 0, info.Length);
+      int key = Find(d, 0, 5), at = 0; Packet(s, 1, d, 0, key); at = key;
+      while (at < d.Length) { int next = Find(d, at + 4, 9); if (next < 0) next = d.Length; Packet(s, 2, d, at, next - at); at = next; Thread.Sleep(33); }
+    } catch (Exception) { } }) { IsBackground = true }.Start();
+  }
+  public static void Stop() { c.Close(); }
+}
+"@
+  $token = 'ab' * 32; $out.Write('{"type":"remote","cmd":"screen","token":"' + $token + '"}' + "`n"); Start-Sleep 1
+  try { [PhoneCam]::Start("$env:TEMP\cam.h264", $token) } catch { Write-Host "camera: $_" }
+  Check ([PhoneCam]::Answer -match ' 200 ') 'the phone can send its camera'; Start-Sleep 9; Shot 'camera'
+  $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"
+  Check ($text -match '1280.720 . [1-9][0-9.]* fps') 'and the picture shows, although only the first one is whole'
+  # Read as another app would, by the camera's name.
+  & $ff -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Out-String | Write-Host
+  $shot = "$env:TEMP\cam.rgb"; $cam = Start-Process $ff '-y -loglevel error -f dshow -i "video=PhoneLink Camera" -vf select=gte(n\,20),scale=16:16 -frames:v 1 -pix_fmt rgb24 -f rawvideo', "`"$shot`"" -PassThru -NoNewWindow; if (-not $cam.WaitForExit(20000)) { $cam.Kill() }
+  $rgb = if (Test-Path $shot) { [IO.File]::ReadAllBytes($shot) } else { @() }; $mid = 3 * (8 * 16 + 8)
+  Check ($rgb.Length -eq 768 -and $rgb[$mid] -gt 180 -and $rgb[$mid + 1] -lt 70) "other apps get it from the virtual camera ($($rgb.Length) bytes, $($rgb[$mid]) $($rgb[$mid + 1]) $($rgb[$mid + 2]))"
+  [PhoneCam]::Stop(); Start-Sleep 5; Check ((Start-Process $exe '--camera off' -PassThru -Wait).ExitCode -eq 0) 'and the virtual camera can be taken out'
   $tcp.Close(); Start-Sleep 1
 } else { Check $false 'a phone pairs with the code' }
 
