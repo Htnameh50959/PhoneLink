@@ -150,9 +150,19 @@ public class MainActivity extends Activity {
                 bottom = insets.getSystemWindowInsetBottom();
             }
             content.setPadding(content.getPaddingLeft(), baseTop + top,
-                    content.getPaddingRight(), baseBottom + bottom);
+                    content.getPaddingRight(), baseBottom);
+            findViewById(R.id.nav).setPadding(0, 0, 0, bottom);
             return insets;
         });
+        findViewById(R.id.tabHome).setOnClickListener(v -> showPage(false));
+        findViewById(R.id.tabSettings).setOnClickListener(v -> showPage(true));
+        showPage(savedInstanceState != null && savedInstanceState.getBoolean("settings"));
+        findViewById(R.id.tileClipboard).setOnClickListener(v -> sendPhoneClipboard());
+        try {
+            ((TextView) findViewById(R.id.version)).setText("PhoneLink "
+                    + getPackageManager().getPackageInfo(getPackageName(), 0).versionName + " • Made with Codebuff");
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+        }
 
         statusHalo = findViewById(R.id.statusHalo);
         statusDot = findViewById(R.id.statusDot);
@@ -212,7 +222,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, TransferActivity.class)));
         findViewById(R.id.rowRemote).setOnClickListener(v -> {
             if (!Prefs.remoteControl(this)) {
-                toast("Turn on Control computer in Features first");
+                toast("Turn on Control computer in Settings first");
                 return;
             }
             if (Prefs.deviceAddress(this) == null) {
@@ -223,7 +233,7 @@ public class MainActivity extends Activity {
         });
         findViewById(R.id.rowMirror).setOnClickListener(v -> {
             if (!Prefs.screenSharing(this)) {
-                toast("Turn on Share phone screen in Features first");
+                toast("Turn on Share phone screen in Settings first");
                 return;
             }
             if (Prefs.deviceAddress(this) == null) {
@@ -428,6 +438,37 @@ public class MainActivity extends Activity {
             refresh();
         });
         handlePickFilesIntent();
+    }
+
+    /** Home, or the settings: the two pages of this screen. */
+    private void showPage(boolean settings) {
+        boolean changed = settingsShown != settings;
+        settingsShown = settings;
+        findViewById(R.id.homePage).setVisibility(settings ? View.GONE : View.VISIBLE);
+        findViewById(R.id.settingsPage).setVisibility(settings ? View.VISIBLE : View.GONE);
+        int on = color(R.color.on_tonal), off = color(R.color.text2);
+        ((ImageView) findViewById(R.id.tabHomeIcon)).setColorFilter(settings ? off : on);
+        ((TextView) findViewById(R.id.tabHomeLabel)).setTextColor(settings ? off : on);
+        ((ImageView) findViewById(R.id.tabSettingsIcon)).setColorFilter(settings ? on : off);
+        ((TextView) findViewById(R.id.tabSettingsLabel)).setTextColor(settings ? on : off);
+        findViewById(R.id.tabHome).setSelected(!settings);
+        findViewById(R.id.tabSettings).setSelected(settings);
+        if (changed) findViewById(R.id.scroll).scrollTo(0, 0);
+    }
+
+    private boolean settingsShown;
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putBoolean("settings", settingsShown);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (settingsShown) showPage(false);
+        else super.onBackPressed();
     }
 
     private void sendPhoneClipboard() {
@@ -742,7 +783,7 @@ public class MainActivity extends Activity {
         btnAddDevice.setTextColor(color(hasDevice ? R.color.on_tonal : R.color.on_accent));
 
         ((TextView) findViewById(R.id.mirrorTitle)).setText(MirrorService.running()
-                ? "Stop showing this screen" : "Show this screen on computer");
+                ? "Stop showing" : "Show this screen");
         ((TextView) findViewById(R.id.phoneControlSub)).setText(PhoneControlService.canSwitch(this)
                 ? (Prefs.controlWanted(this)
                         ? "On: Accessibility turns on only while the computer controls the phone"
@@ -791,7 +832,7 @@ public class MainActivity extends Activity {
         ((TextView) findViewById(R.id.systemName)).setText(system == null ? "Choose" : system.shortName());
         View button = findViewById(R.id.btnLaptopLock);
         RemoteControl rc = RemoteControl.get(this);
-        button.setVisibility(addr != null && Prefs.remotePower(this) ? View.VISIBLE : View.GONE);
+        button.setVisibility(addr != null && Prefs.remotePower(this) && rc.connected() ? View.VISIBLE : View.GONE);
         if (addr == null) return;
         long now = System.currentTimeMillis();
         if (rc.connected() && now - lastLockStatusAsk > 10_000) {
@@ -983,7 +1024,7 @@ public class MainActivity extends Activity {
     /** Pick photos/videos (the system photo picker) or any files, then send them to the computer. */
     private void pickToSend(boolean photos) {
         if (!Prefs.sendFiles(this)) {
-            toast("Sending files is turned off in Features");
+            toast("Sending files is turned off in Settings");
             return;
         }
         if (Prefs.deviceAddress(this) == null) {
@@ -1026,7 +1067,7 @@ public class MainActivity extends Activity {
         }
         if (requestCode != PICK_FILES || resultCode != RESULT_OK || data == null) return;
         if (!Prefs.sendFiles(this)) {
-            toast("Sending files is turned off in Features");
+            toast("Sending files is turned off in Settings");
             return;
         }
         List<Uri> uris = new ArrayList<>();

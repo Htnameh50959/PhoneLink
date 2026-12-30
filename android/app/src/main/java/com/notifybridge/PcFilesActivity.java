@@ -770,7 +770,7 @@ public final class PcFilesActivity extends Activity {
     private void download(List<String> paths) {
         if (paths.isEmpty()) return;
         if (!Prefs.receiveFiles(this)) {
-            showBanner("Receiving files is turned off in Features", false);
+            showBanner("Receiving files is turned off in Settings", false);
             return;
         }
         if (!FastLink.hasPermission(this)) {
@@ -838,7 +838,7 @@ public final class PcFilesActivity extends Activity {
             return;
         }
         if (!Prefs.sendFiles(this)) {
-            showBanner("Sending files is turned off in Features", false);
+            showBanner("Sending files is turned off in Settings", false);
             return;
         }
         if (!FastLink.hasPermission(this)) {

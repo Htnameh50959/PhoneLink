@@ -32,12 +32,12 @@ SECTIONS = [
         "When the phone rings, the computer shows the caller with Answer and Decline, and pauses "
         "music. The call itself stays on the phone.",
         "Choose which apps and keywords pass, and set quiet hours, on the computer's Notifications page.",
-        "Ongoing notifications (music, downloads) are off until you turn them on in the phone app's Features.",
+        "Ongoing notifications (music, downloads) are off until you turn them on in the phone app's Settings.",
         "A one-time code goes to the computer's clipboard and leaves it after a minute. Android 15 and "
         "newer hide codes from apps until you allow it over USB (see Clipboard).",
     ], [("Notification rules", "pc:page:notifications"), ("Calls", "pc:page:calls")]),
     ("Clipboard", "edit-paste-symbolic", [
-        "Copy on one device and paste on the other. Turn it on or off in the phone app's Features.",
+        "Copy on one device and paste on the other. Turn it on or off in the phone app's Settings.",
         "Phone → computer by itself (Android 10+ hides copies from apps in the background) needs "
         "a one-time setup over USB with the phone connected (USB debugging on):",
         "adb shell pm grant com.notifybridge android.permission.READ_LOGS",
@@ -158,7 +158,7 @@ WINDOWS = [
         "Phone notifications appear as Windows notifications (or in Custom Island). Open, Dismiss and Reply act on the phone.",
         "Nothing appears? Turn off Do not disturb in Windows, and check the Notifications page in PhoneLink.",
         "When the phone rings, the computer shows the caller with Answer and Decline. The call itself stays on the phone.",
-        "Ongoing notifications (music, downloads) are off until you turn them on in the phone app's Features.",
+        "Ongoing notifications (music, downloads) are off until you turn them on in the phone app's Settings.",
     ], []),
     ("Clipboard", [
         "Copy on one device and paste on the other. Win+V on the computer shows what came.",

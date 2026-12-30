@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/scroll"
+<!-- Two pages in one scroll (homePage, settingsPage), chosen with the bar at the bottom. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:orientation="vertical">
+
+<ScrollView
+    android:id="@+id/scroll"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
     android:clipToPadding="false">
 
     <LinearLayout
@@ -11,36 +19,27 @@
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:paddingStart="20dp"
-        android:paddingTop="24dp"
+        android:paddingTop="20dp"
         android:paddingEnd="20dp"
-        android:paddingBottom="36dp">
+        android:paddingBottom="28dp">
 
-        <!-- Brand and the one action you need when setting up -->
+        <LinearLayout
+            android:id="@+id/homePage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <ImageView
-                android:layout_width="46dp"
-                android:layout_height="46dp"
-                android:layout_marginEnd="12dp"
-                android:background="@drawable/hue_blue"
-                android:importantForAccessibility="no"
-                android:padding="11dp"
-                android:src="@drawable/ic_laptop"
-                android:tint="@color/on_hue" />
-
-            <LinearLayout
+            <TextView
+                style="@style/Title"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView style="@style/Title" android:text="PhoneLink" />
-                <TextView style="@style/Subtitle" android:text="Your phone, on your computer." />
-            </LinearLayout>
+                android:text="PhoneLink" />
 
             <Button
                 android:id="@+id/btnAddDevice"
@@ -50,17 +49,17 @@
                 android:text="Add device" />
         </LinearLayout>
 
-        <!-- The device card: the computer, its connection and what's been sent -->
+        <!-- The computer: how it is connected, and the one thing to do about it -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="22dp"
+            android:layout_marginTop="16dp"
             android:background="@drawable/hero_card"
             android:orientation="vertical"
-            android:paddingStart="18dp"
-            android:paddingTop="20dp"
-            android:paddingEnd="14dp"
-            android:paddingBottom="18dp">
+            android:paddingStart="16dp"
+            android:paddingTop="16dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="16dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -134,85 +133,35 @@
                     android:src="@drawable/ic_more" />
             </LinearLayout>
 
-            <LinearLayout
-                android:id="@+id/statsRow"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
-                android:layout_marginEnd="4dp"
-                android:orientation="horizontal">
-
-                <LinearLayout style="@style/StatCell">
-                    <TextView android:id="@+id/statSent" style="@style/StatValue" />
-                    <TextView style="@style/StatLabel" android:text="sent" />
-                </LinearLayout>
-
-                <LinearLayout style="@style/StatCell" android:layout_marginStart="10dp">
-                    <TextView android:id="@+id/statWaiting" style="@style/StatValue" />
-                    <TextView style="@style/StatLabel" android:text="waiting" />
-                </LinearLayout>
-            </LinearLayout>
-
-            <!-- What the computer runs: keys, shortcuts, help and the guide follow it -->
-            <LinearLayout
-                android:id="@+id/rowSystem"
+            <Button
+                android:id="@+id/btnConnect"
+                style="@style/ActionPrimary"
                 android:layout_width="match_parent"
                 android:layout_height="48dp"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="14dp"
                 android:layout_marginEnd="4dp"
-                android:background="@drawable/row_bg"
-                android:clickable="true"
-                android:focusable="true"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp">
+                android:text="Connect now" />
 
-                <TextView
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="Computer runs"
-                    android:textColor="@color/text2"
-                    android:textSize="14sp" />
-
-                <TextView
-                    android:id="@+id/systemName"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginEnd="8dp"
-                    android:fontFamily="sans-serif-medium"
-                    android:textColor="@color/text"
-                    android:textSize="14sp" />
-
-                <ImageView
-                    android:layout_width="8dp"
-                    android:layout_height="14dp"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_chevron"
-                    android:tint="@color/text2" />
-            </LinearLayout>
-
-            <!-- Lock the laptop: the thing people reach for most -->
             <LinearLayout
                 android:id="@+id/btnLaptopLock"
                 android:layout_width="match_parent"
-                android:layout_height="52dp"
+                android:layout_height="48dp"
                 android:layout_marginTop="14dp"
                 android:layout_marginEnd="4dp"
-                android:background="@drawable/btn_primary"
+                android:background="@drawable/btn_tonal"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
-                android:orientation="horizontal">
+                android:orientation="horizontal"
+                android:visibility="gone">
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:layout_marginEnd="10dp"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
+                    android:layout_marginEnd="8dp"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_lock"
-                    android:tint="@color/on_accent" />
+                    android:tint="@color/on_tonal" />
 
                 <TextView
                     android:id="@+id/laptopLockLabel"
@@ -220,91 +169,150 @@
                     android:layout_height="wrap_content"
                     android:fontFamily="sans-serif-medium"
                     android:text="Lock laptop"
-                    android:textColor="@color/on_accent"
-                    android:textSize="16sp" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <Button
-                    android:id="@+id/btnTest"
-                    style="@style/ActionQuiet"
-                    android:text="Send test" />
-
-                <Button
-                    android:id="@+id/btnConnect"
-                    style="@style/ActionQuiet"
-                    android:layout_marginStart="8dp"
-                    android:text="Connect now" />
-
-                <Button
-                    android:id="@+id/btnDisconnect"
-                    style="@style/ActionQuiet"
-                    android:layout_marginStart="8dp"
-                    android:text="Disconnect"
-                    android:visibility="gone" />
-
-                <Button
-                    android:id="@+id/btnForget"
-                    style="@style/ActionQuiet"
-                    android:layout_marginStart="8dp"
-                    android:text="Forget"
-                    android:visibility="gone" />
-
-                <Space
-                    android:layout_width="0dp"
-                    android:layout_height="1dp"
-                    android:layout_weight="1" />
+                    android:textColor="@color/on_tonal"
+                    android:textSize="15sp" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Send something in one tap -->
-        <TextView style="@style/SectionLabel" android:text="Send to computer" />
+        <!-- Setup only while something is missing -->
+        <LinearLayout
+            android:id="@+id/setupSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
+            <TextView style="@style/SectionLabel" android:text="Setup" />
+
+            <LinearLayout android:id="@+id/steps" style="@style/Group" />
+
+            <LinearLayout
+                android:id="@+id/restrictedHelp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/help_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="2dp"
+                    android:text="Android may say notification access is a restricted setting. Open App info › ⋮ › Allow restricted settings, then try again."
+                    android:textColor="@color/help_text"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btnAppInfo"
+                    style="@style/RowButton"
+                    android:layout_marginTop="12dp"
+                    android:text="Open App info" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- What people open PhoneLink for -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:baselineAligned="false"
             android:orientation="horizontal">
 
-            <LinearLayout android:id="@+id/btnSendPhotos" style="@style/Shortcut">
+            <LinearLayout
+                android:id="@+id/rowRemote"
+                style="@style/HomeTile">
                 <ImageView
                     style="@style/ShortcutIcon"
-                    android:background="@drawable/hue_green"
+                    android:background="@drawable/hue_teal"
                     android:importantForAccessibility="no"
-                    android:src="@drawable/ic_photo" />
-                <TextView style="@style/ShortcutLabel" android:text="Photos" />
-                <TextView style="@style/ShortcutSub" android:text="From the gallery" />
+                    android:src="@drawable/ic_mouse" />
+                <TextView style="@style/ShortcutLabel" android:text="Control computer" />
+                <TextView style="@style/ShortcutSub" android:text="Touchpad, screen, media" />
             </LinearLayout>
 
             <LinearLayout
-                android:id="@+id/btnSendFiles"
-                style="@style/Shortcut"
-                android:layout_marginStart="10dp">
+                android:id="@+id/rowPcFiles"
+                style="@style/HomeTile"
+                android:layout_marginStart="12dp">
                 <ImageView
                     style="@style/ShortcutIcon"
                     android:background="@drawable/hue_orange"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_folder" />
-                <TextView style="@style/ShortcutLabel" android:text="Files" />
-                <TextView style="@style/ShortcutSub" android:text="Any document" />
+                <TextView style="@style/ShortcutLabel" android:text="Computer files" />
+                <TextView style="@style/ShortcutSub" android:text="Open and download" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/rowMirror"
+                style="@style/HomeTile">
+                <ImageView
+                    style="@style/ShortcutIcon"
+                    android:background="@drawable/hue_blue"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_laptop" />
+                <TextView android:id="@+id/mirrorTitle" style="@style/ShortcutLabel" android:text="Show this screen" />
+                <TextView style="@style/ShortcutSub" android:text="On the computer" />
             </LinearLayout>
 
             <LinearLayout
+                android:id="@+id/tileClipboard"
+                style="@style/HomeTile"
+                android:layout_marginStart="12dp">
+                <ImageView
+                    style="@style/ShortcutIcon"
+                    android:background="@drawable/hue_purple"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_clipboard" />
+                <TextView style="@style/ShortcutLabel" android:text="Send clipboard" />
+                <TextView style="@style/ShortcutSub" android:text="Paste it on the computer" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView style="@style/SectionLabel" android:text="Send to computer" />
+
+        <LinearLayout
+            style="@style/Group"
+            android:baselineAligned="false"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/btnSendPhotos"
+                style="@style/SendItem">
+                <ImageView
+                    style="@style/ShortcutIcon"
+                    android:background="@drawable/hue_green"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_photo" />
+                <TextView style="@style/SendLabel" android:text="Photos" />
+            </LinearLayout>
+            <LinearLayout
+                android:id="@+id/btnSendFiles"
+                style="@style/SendItem">
+                <ImageView
+                    style="@style/ShortcutIcon"
+                    android:background="@drawable/hue_indigo"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_file" />
+                <TextView style="@style/SendLabel" android:text="Files" />
+            </LinearLayout>
+            <LinearLayout
                 android:id="@+id/btnTransfers"
-                style="@style/Shortcut"
-                android:layout_marginStart="10dp">
+                style="@style/SendItem">
                 <ImageView
                     style="@style/ShortcutIcon"
                     android:background="@drawable/hue_blue"
                     android:importantForAccessibility="no"
                     android:src="@drawable/ic_swap" />
-                <TextView style="@style/ShortcutLabel" android:text="Transfers" />
-                <TextView style="@style/ShortcutSub" android:text="Live and history" />
+                <TextView style="@style/SendLabel" android:text="Transfers" />
             </LinearLayout>
         </LinearLayout>
 
@@ -413,134 +421,96 @@
             </LinearLayout>
         </LinearLayout>
 
+        <!-- Recent -->
         <TextView
-            style="@style/Footer"
-            android:text="Same Wi-Fi, or Wi-Fi Direct when you're not on the same network. Files land in Download/PhoneLink." />
+            android:id="@+id/recentTitle"
+            style="@style/SectionLabel"
+            android:text="Recently sent" />
+        <LinearLayout android:id="@+id/recent" style="@style/Group" />
 
-        <!-- What you can do with the computer: each its own card -->
-        <TextView style="@style/SectionLabel" android:text="Remote control" />
-
-        <LinearLayout style="@style/Group">
-
-            <LinearLayout android:id="@+id/rowRemote" style="@style/Row.Tappable">
-                <ImageView
-                    style="@style/RowIcon"
-                    android:background="@drawable/hue_teal"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_mouse" />
-                <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Control the computer" />
-                    <TextView style="@style/RowSub" android:text="Touchpad, live screen, media, slides, power" />
-                </LinearLayout>
-                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
-            </LinearLayout>
         </LinearLayout>
 
-        <TextView style="@style/SectionLabel" android:text="Computer files" />
-
-        <LinearLayout style="@style/Group">
-
-            <LinearLayout android:id="@+id/rowPcFiles" style="@style/Row.Tappable">
-                <ImageView
-                    style="@style/RowIcon"
-                    android:background="@drawable/hue_orange"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_folder" />
-                <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Browse files" />
-                    <TextView style="@style/RowSub" android:text="Open, download and add files on the computer" />
-                </LinearLayout>
-                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <TextView style="@style/SectionLabel" android:text="This phone on the computer" />
-
-        <LinearLayout style="@style/Group">
-
-            <LinearLayout android:id="@+id/rowMirror" style="@style/Row.Tappable">
-                <ImageView
-                    style="@style/RowIcon"
-                    android:background="@drawable/hue_blue"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_laptop" />
-                <LinearLayout style="@style/RowText">
-                    <TextView
-                        android:id="@+id/mirrorTitle"
-                        style="@style/RowTitle"
-                        android:text="Show this screen on computer" />
-                    <TextView style="@style/RowSub" android:text="Over Wi-Fi, or Wi-Fi Direct when there isn't one" />
-                </LinearLayout>
-                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
-            </LinearLayout>
-
-            <View style="@style/Divider" />
-
-            <LinearLayout android:id="@+id/rowPhoneControl" style="@style/Row.Tappable">
-                <ImageView
-                    style="@style/RowIcon"
-                    android:background="@drawable/hue_indigo"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_swap" />
-                <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Control from computer" />
-                    <TextView
-                        android:id="@+id/phoneControlSub"
-                        style="@style/RowSub"
-                        android:text="Off" />
-                </LinearLayout>
-                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
-            </LinearLayout>
-
-            <View style="@style/Divider" />
-
-            <LinearLayout android:id="@+id/rowAccess" style="@style/Row.Tappable">
-                <ImageView
-                    style="@style/RowIcon"
-                    android:background="@drawable/hue_green"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_lock" />
-                <LinearLayout style="@style/RowText">
-                    <TextView style="@style/RowTitle" android:text="Computer access" />
-                    <TextView style="@style/RowSub" android:text="Files, photos, calendar, camera" />
-                </LinearLayout>
-                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Setup only while something is missing -->
         <LinearLayout
-            android:id="@+id/setupSection"
+            android:id="@+id/settingsPage"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:orientation="vertical"
+            android:visibility="gone">
 
-            <TextView style="@style/SectionLabel" android:text="Setup" />
+        <TextView style="@style/Title" android:text="Settings" />
 
-            <LinearLayout android:id="@+id/steps" style="@style/Group" />
+        <TextView style="@style/SectionLabel" android:text="Connection" />
+
+        <LinearLayout
+            style="@style/Group"
+            android:paddingStart="14dp"
+            android:paddingTop="14dp"
+            android:paddingEnd="10dp"
+            android:paddingBottom="14dp">
 
             <LinearLayout
-                android:id="@+id/restrictedHelp"
+                android:id="@+id/statsRow"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/help_card"
-                android:orientation="vertical"
-                android:padding="16dp">
+                android:layout_marginTop="0dp"
+                android:layout_marginEnd="4dp"
+                android:orientation="horizontal">
+
+                <LinearLayout style="@style/StatCell">
+                    <TextView android:id="@+id/statSent" style="@style/StatValue" />
+                    <TextView style="@style/StatLabel" android:text="sent" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/StatCell" android:layout_marginStart="10dp">
+                    <TextView android:id="@+id/statWaiting" style="@style/StatValue" />
+                    <TextView style="@style/StatLabel" android:text="waiting" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/rowSystem"
+                android:layout_width="match_parent"
+                android:layout_height="48dp"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/row_bg"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="4dp"
+                android:paddingEnd="6dp">
 
                 <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:lineSpacingExtra="2dp"
-                    android:text="Android may say notification access is a restricted setting. Open App info › ⋮ › Allow restricted settings, then try again."
-                    android:textColor="@color/help_text"
-                    android:textSize="14sp" />
+                    style="@style/RowTitle"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:text="Computer runs" />
+
+                <TextView android:id="@+id/systemName" style="@style/RowValue" />
+
+                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
 
                 <Button
-                    android:id="@+id/btnAppInfo"
-                    style="@style/RowButton"
-                    android:layout_marginTop="12dp"
-                    android:text="Open App info" />
+                    android:id="@+id/btnTest"
+                    style="@style/ActionQuiet"
+                    android:text="Send test" />
+                <Button
+                    android:id="@+id/btnDisconnect"
+                    style="@style/ActionQuiet"
+                    android:layout_marginStart="8dp"
+                    android:text="Disconnect" />
+                <Button
+                    android:id="@+id/btnForget"
+                    style="@style/ActionQuiet"
+                    android:layout_marginStart="8dp"
+                    android:text="Forget" />
             </LinearLayout>
         </LinearLayout>
 
@@ -1161,7 +1131,44 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Setup guide -->
+        <TextView style="@style/SectionLabel" android:text="This phone on the computer" />
+
+        <LinearLayout style="@style/Group">
+
+            <LinearLayout android:id="@+id/rowPhoneControl" style="@style/Row.Tappable">
+                <ImageView
+                    style="@style/RowIcon"
+                    android:background="@drawable/hue_indigo"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_swap" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Control from computer" />
+                    <TextView
+                        android:id="@+id/phoneControlSub"
+                        style="@style/RowSub"
+                        android:text="Off" />
+                </LinearLayout>
+                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
+            </LinearLayout>
+
+            <View style="@style/Divider" />
+
+            <LinearLayout android:id="@+id/rowAccess" style="@style/Row.Tappable">
+                <ImageView
+                    style="@style/RowIcon"
+                    android:background="@drawable/hue_green"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_lock" />
+                <LinearLayout style="@style/RowText">
+                    <TextView style="@style/RowTitle" android:text="Computer access" />
+                    <TextView style="@style/RowSub" android:text="Files, photos, calendar, camera" />
+                </LinearLayout>
+                <ImageView style="@style/Chevron" android:importantForAccessibility="no" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView style="@style/SectionLabel" android:text="Help" />
+
         <LinearLayout style="@style/Group">
             <LinearLayout
                 android:id="@+id/rowGuide"
@@ -1181,20 +1188,46 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Recent -->
-        <TextView
-            android:id="@+id/recentTitle"
-            style="@style/SectionLabel"
-            android:text="Recently sent" />
-        <LinearLayout android:id="@+id/recent" style="@style/Group" />
-
         <TextView
             style="@style/Footer"
             android:layout_marginTop="18dp"
-            android:text="Notifications go over Bluetooth, files over Wi-Fi. Nothing goes through the internet." />
+            android:text="Everything goes straight to your computer: over Bluetooth, Wi-Fi or Wi-Fi Direct. Only when you set up internet access does it go through your own relay, encrypted." />
         <TextView
+            android:id="@+id/version"
             style="@style/Footer"
-            android:gravity="center"
-            android:text="PhoneLink 1.0 • Made with Codebuff" />
+            android:gravity="center" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>
+
+    <LinearLayout
+        android:id="@+id/nav"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:background="@color/card"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/tabHome"
+            style="@style/NavTab">
+            <ImageView
+                android:id="@+id/tabHomeIcon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_home" />
+            <TextView android:id="@+id/tabHomeLabel" style="@style/NavLabel" android:text="Home" />
+        </LinearLayout>
+        <LinearLayout
+            android:id="@+id/tabSettings"
+            style="@style/NavTab">
+            <ImageView
+                android:id="@+id/tabSettingsIcon"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_sliders" />
+            <TextView android:id="@+id/tabSettingsLabel" style="@style/NavLabel" android:text="Settings" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

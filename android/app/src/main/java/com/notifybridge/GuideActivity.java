@@ -202,7 +202,7 @@ public class GuideActivity extends Activity {
                     startActivity(new Intent(this, AccessActivity.class));
                     break;
                 case "remote":
-                    if (!Prefs.remoteControl(this)) toast("Turn on Computer controls in Features first");
+                    if (!Prefs.remoteControl(this)) toast("Turn on Computer controls in Settings first");
                     else startActivity(new Intent(this, RemoteActivity.class));
                     break;
                 default:

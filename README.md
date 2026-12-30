@@ -159,7 +159,7 @@ If Windows is encrypted with BitLocker, Linux can't read it at startup: open its
 
 ## Android app features
 
-The phone app's **Features** section gives each capability its own on/off switch:
+The phone app's **Settings** tab gives each capability its own on/off switch:
 
 | Category | Feature | What it does |
 |---|---|---|
