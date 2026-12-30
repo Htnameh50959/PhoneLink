@@ -90,7 +90,7 @@ def scenario():
 
     ask(top_bar.ITEM, "org.kde.StatusNotifierItem", "Activate", GLib.Variant("(ii)", (0, 0)), None)
     until(lambda: opened)
-    assert opened == [("phone_notify_app.py",)]
+    assert opened[0][0] == "quick_panel.py" and abs(time.time() - float(opened[0][1])) < 5
     ask(top_bar.MENU, menu, "Event", GLib.Variant("(isvu)", (4, "clicked", GLib.Variant("i", 0), 0)), None)
     until(lambda: len(opened) == 2)
     assert opened[1] == ("top_bar.py", "--send-files")

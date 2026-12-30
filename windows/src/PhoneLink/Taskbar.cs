@@ -42,7 +42,7 @@ static class Taskbar
     public static string? Take()
     {
         if (!File.Exists(Waiting)) return null; string? name = null;
-        AppHost.Try("taskbar menu", () => { bool old = DateTime.UtcNow - File.GetLastWriteTimeUtc(Waiting) > TimeSpan.FromSeconds(30); name = File.ReadAllText(Waiting); File.Delete(Waiting); if (old || !Tasks.Any(t => t.Name == name)) name = null; });
+        AppHost.Try("taskbar menu", () => { bool old = DateTime.UtcNow - File.GetLastWriteTimeUtc(Waiting) > TimeSpan.FromSeconds(30); name = File.ReadAllText(Waiting); File.Delete(Waiting); if (old || name != "panel" && !Tasks.Any(t => t.Name == name)) name = null; });
         return name;
     }
 }

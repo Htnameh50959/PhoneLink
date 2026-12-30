@@ -86,6 +86,13 @@ if ($text -match 'BTPAIR2\|([^|]+)\|[^|]+\|([0-9a-f]{64})') {
   $icon = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('ExecutablePath') -eq $exe }
   if ($icon) { for ($i = 0; $i -lt 10 -and $icon.GetValue('IsPromoted') -ne 1; $i++) { Start-Sleep 1; $icon = Get-Item $icon.PSPath }; Check ($icon.GetValue('IsPromoted') -eq 1) 'its icon is next to the clock' } else { Write-Host 'this Windows keeps no list of icons' }
   Shot 'taskbar'
+  Start-Process $exe '--do panel' -Wait; Start-Sleep 3; Shot 'panel'
+  $panel = Windows $app.Id | Where-Object { $_.Current.Name -eq 'PhoneLink panel' }; $text = if ($panel) { Text $panel } else { '' }
+  Check ($text -match 'Test phone' -and $text -match 'Send files' -and $text -match 'Phone media') 'the quick panel shows the phone, the tiles and its media'
+  if ($panel) {
+    $tile = $panel.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), 'Find phone'))
+    $tile.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Check ($null -ne (Hear 'ring')) 'and its tiles reach the phone'; $out.Write('{"type":"ring_state","on":false}' + "`n")
+  }
   Set-Clipboard 'Copied on the laptop'; Check ((Hear 'clipboard').text -eq 'Copied on the laptop') 'text copied on this computer goes to the phone'
   $pic = New-Object System.Drawing.Bitmap 60, 40; [System.Windows.Forms.Clipboard]::SetImage($pic); Check ((Hear 'clipboard_image').mime -eq 'image/png') 'so do pictures'
   Set-Clipboard 'Tr0ub4dor&3x'; Start-Sleep 1; Set-Clipboard 'After it'; Check ((Hear 'clipboard').text -eq 'After it') 'but nothing that looks like a password'

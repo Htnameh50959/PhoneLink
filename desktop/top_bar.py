@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 
 from gi.repository import Gio, GLib
 
@@ -91,7 +92,7 @@ class TopBar:
         self.bus, self.watch, self.names, self.revision = None, 0, [], 1
         self.items = {
             1: (self.state, None), 2: (None, None),
-            3: ("Open PhoneLink", self.open),
+            3: ("Open PhoneLink", lambda: launch("phone_notify_app.py")),
             4: ("Send files…", lambda: launch("top_bar.py", "--send-files")),
             5: ("Continue what I copied on the phone", lambda: self.ask("continue")),
             6: ("Show phone screen", lambda: self.ask("phone_screen")),
@@ -105,8 +106,9 @@ class TopBar:
         return "Connected: " + ", ".join(self.names) if self.names else "Waiting for your phone"
 
     @staticmethod
-    def open():
-        launch("phone_notify_app.py")
+    def panel():
+        """What a click opens: the same panel as the GNOME extension's."""
+        launch("quick_panel.py", str(time.time()))
 
     def ask(self, command):
         try:
@@ -175,7 +177,7 @@ class TopBar:
 
     def _item_call(self, _bus, _sender, _path, _interface, method, _args, call):
         if method == "Activate":
-            self.click(3)
+            threading.Thread(target=self.panel, name="top-bar", daemon=True).start()
         call.return_value(None)
 
     def properties(self, number):

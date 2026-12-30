@@ -135,7 +135,7 @@ GLEAMOS = {
         "there once; it is remembered.",
         "⌘ Cmd and Option on the phone are GleamOS's own keys: Cmd+C copies, Cmd+Tab switches windows, Cmd+Q quits.",
         "The Shortcuts row has GleamOS's own: Overview, snap left and right, full screen, screenshot, clipboard history.",
-        "PhoneLink's icon is in the top bar: click it to open PhoneLink, right-click for its menu.",
+        "PhoneLink's icon is in the top bar: click it for the quick panel (battery, find phone, send files, media), right-click for its menu.",
         "Not on GleamOS: the phone as a second screen, and turning only the display off.",
         "Nothing moves? Log out and back in once after installing PhoneLink.",
         "Choose what the phone may do on the computer's Remote PC page.",
@@ -144,7 +144,7 @@ GLEAMOS = {
 
 WINDOWS = [
     ("Getting started", [
-        "On the computer, install PhoneLink-Setup.exe and open PhoneLink. It starts with Windows; its icon is next to the clock.",
+        "On the computer, install PhoneLink-Setup.exe and open PhoneLink. It starts with Windows; click its icon next to the clock for the quick panel.",
         "On the computer choose Pair a phone: a QR code appears. On the phone: Choose computer › Add by QR code.",
         "Accept the Bluetooth pairing on both.",
         "Allow notification access. If Android calls it a \"restricted setting\": Settings › Apps › PhoneLink › ⋮ › "
