@@ -14,14 +14,14 @@ Set up the computer first, then the phone.
 | | Linux | Windows | Phone |
 |---|---|---|---|
 | Needs | Ubuntu 24.04, Mint 22, Debian 13, GleamOS or newer, with Bluetooth | Windows 10 (2004) or 11, 64-bit, with Bluetooth | Android 8 or newer |
-| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.5.1/phonelink_1.5.1_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.5.1/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.5.1/NotifyBridge.apk) |
+| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.6.0/phonelink_1.6.0_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.6.0/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.6.0/NotifyBridge.apk) |
 
 ### Linux
 
 1. Download the .deb package, open a terminal in the folder it's in and run:
 
    ```sh
-   sudo apt install ./phonelink_1.5.1_all.deb
+   sudo apt install ./phonelink_1.6.0_all.deb
    ```
 2. In GNOME, log out and back in for the top-bar menu.
 3. Open **PhoneLink** from the app menu.
@@ -72,7 +72,7 @@ For using the computer from the phone when it isn't nearby. It needs a free Clou
 
 ## Install
 
-**One file for Windows and Linux:** [Install-PhoneLink.cmd](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.5.1/Install-PhoneLink.cmd) finds the newest version for the computer it runs on, checks it and installs it. In Windows double-click it. In Linux (Ubuntu, Mint, Debian, GleamOS) run `bash Install-PhoneLink.cmd` in its folder.
+**One file for Windows and Linux:** [Install-PhoneLink.cmd](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.6.0/Install-PhoneLink.cmd) finds the newest version for the computer it runs on, checks it and installs it. In Windows double-click it. In Linux (Ubuntu, Mint, Debian, GleamOS) run `bash Install-PhoneLink.cmd` in its folder.
 
 From this folder, **quickest:** pair the phone and the PC in Bluetooth settings, plug the phone in over USB (USB debugging on), then run:
 
@@ -85,7 +85,7 @@ It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the miss
 
 ### As a .deb package (Ubuntu 24.04, Mint 22, Debian 13 and newer)
 
-**[⬇ Download phonelink_1.5.1_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.5.1/phonelink_1.5.1_all.deb)**, then `sudo apt install ./phonelink_1.5.1_all.deb` in the folder it's in. Or build it yourself:
+**[⬇ Download phonelink_1.6.0_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.6.0/phonelink_1.6.0_all.deb)**, then `sudo apt install ./phonelink_1.6.0_all.deb` in the folder it's in. Or build it yourself:
 
 ```sh
 packaging/build-deb.sh          # makes dist/phonelink_VERSION_all.deb
@@ -309,6 +309,16 @@ PhoneLink's icon is next to the clock: click it for the quick panel (battery, ca
 - **Quick Settings tiles:** pull down Quick Settings, edit them, and add **Lock PC**, **Send clipboard** and **PC touchpad**.
 - **Battery alerts:** each side says once when the other's battery is low (20%) or full. Both have a switch.
 
+## Voice typing, sound, waking and the other system
+
+These need PhoneLink 1.6 on the computer and phone app 1.10.
+
+- **Voice typing:** Remote control → **🎤 Speak**, over the keys. The phone's own voice typing listens, and the words are typed on the computer.
+- **The computer's sound on the phone:** Remote control → **Media → Listen here**. It plays on the phone or its headphones until you tap **Stop**, also with the screen off. It needs the same Wi-Fi (or Wi-Fi Direct) and doesn't go over the internet. The computer keeps playing too: mute it there if you don't want both. Privacy mode and turning Media off on the computer stop it.
+- **Restart in the other system:** on a computer with Linux and Windows, Remote control → **Power → Restart in Windows** (or Linux). Set it up once in each system: PhoneLink → **Remote PC → From the phone**. It asks for your password or Windows' approval once. It needs UEFI, and it only changes the next start: after that the computer starts as usual.
+- **Wake from sleep:** turn on **Wake from the phone** on the same page. On the phone, **Wake from sleep** then appears on the home page while the computer isn't connected. The phone must be on the network the computer sleeps in. It works from sleep, not when the computer is shut down, and not every network card or router supports it: with a cable it works most often.
+- **Text from a picture:** share a picture to **Text from picture**, or use ⋮ in the app. Correct the text, then copy it or send it to the computer's clipboard. The picture is read on the phone by Google Play services, which downloads its reader the first time. Only Latin letters.
+
 ## Names
 
 - **⋮ › Rename computer** in the phone app: what the computer is called on the phone.
@@ -447,7 +457,7 @@ sudo rm -r /etc/systemd/system/notifybridge-p2p.service /usr/local/lib/notifybri
 
 ## Privacy
 
-Notifications, files, the clipboard and remote control go straight between your phone and your PC, over Bluetooth, your own Wi-Fi or a private Wi-Fi Direct link. Nothing goes over the internet unless you set up internet access, and then it is encrypted between the two. Pointer, keys and commands only come over the paired Bluetooth link or a link encrypted with the key given over it. The screen is only sent to a request carrying a one-time token the phone sent over that link first. The Wi-Fi Direct link uses WPA2 with a fresh password each time, and the PC only accepts connections carrying the one-time token it sent over Bluetooth.
+Notifications, files, the clipboard and remote control go straight between your phone and your PC, over Bluetooth, your own Wi-Fi or a private Wi-Fi Direct link. Nothing goes over the internet unless you set up internet access, and then it is encrypted between the two. Pointer, keys and commands only come over the paired Bluetooth link or a link encrypted with the key given over it. The screen is only sent to a request carrying a one-time token the phone sent over that link first. Two things on the phone use Google's own services: **Speak** is the phone's voice typing, which may send your voice to its maker, and **Text from a picture** is read on the phone, but Google Play services may report how it's used to Google. "Wake from sleep" is a plain signal on the local network with the computer's network address in it. The Wi-Fi Direct link uses WPA2 with a fresh password each time, and the PC only accepts connections carrying the one-time token it sent over Bluetooth.
 
 ## Rebuild the phone app
 

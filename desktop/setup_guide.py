@@ -38,6 +38,7 @@ SECTIONS = [
     ], [("Notification rules", "pc:page:notifications"), ("Calls", "pc:page:calls")]),
     ("Clipboard", "edit-paste-symbolic", [
         "Copy on one device and paste on the other. Turn it on or off in the phone app's Settings.",
+        "The text in a picture: share the picture to Text from picture.",
         "Phone → computer by itself (Android 10+ hides copies from apps in the background) needs "
         "a one-time setup over USB with the phone connected (USB debugging on):",
         "adb shell pm grant com.notifybridge android.permission.READ_LOGS",
@@ -67,6 +68,10 @@ SECTIONS = [
         "Keyboard types on the computer.",
         "Screen: the computer's screen, live, with touch control (same Wi-Fi or Wi-Fi Direct).",
         "Media: play/pause, skip, volume, brightness. Slides: a presentation clicker.",
+        "Speak (over the keys): what you say is typed on the computer.",
+        "Media › Listen here: the computer's sound on the phone or its headphones, on the same Wi-Fi.",
+        "Wake from sleep: turn it on once in the computer's Remote PC page. The button is on the phone's home page "
+        "while the computer isn't connected.",
         "Power: screen off, lock, sleep, restart, shut down, sign out, and your own commands "
         "from ~/.config/phone-notify/commands.json.",
         "The phone's screen stays on only on the Screen and Slides tabs. Elsewhere it locks as usual.",
@@ -110,6 +115,8 @@ SECTIONS = [
         "Restart, not Shut down.",
         "Start Linux. The phone connects in both from now on.",
         "Scan PhoneLink's QR code once in Linux and once in Windows.",
+        "Restart in the other system from the phone: Remote control › Power. Set it up once in each: in Linux with "
+        "Set up here, in Windows on PhoneLink's Remote PC page.",
         "Windows encrypted with BitLocker? Open its drive in Files first, then click Set up.",
     ], [("Set up", "pc:dualboot")]),
     ("If something isn't working", "help-browser-symbolic", [
@@ -163,6 +170,7 @@ WINDOWS = [
     ], []),
     ("Clipboard", [
         "Copy on one device and paste on the other. Win+V on the computer shows what came.",
+        "The text in a picture: share the picture to Text from picture.",
         "Phone → computer by itself (Android 10+ hides copies from apps in the background) needs a one-time setup "
         "over USB, with USB debugging on:",
         "adb shell pm grant com.notifybridge android.permission.READ_LOGS",
@@ -180,6 +188,10 @@ WINDOWS = [
         "Explorer, snipping, emoji.",
         "Touchpad: one finger moves, tap clicks, two-finger tap right-clicks, two fingers scroll, pinch zooms.",
         "Screen: the computer's screen, live, with touch control.",
+        "Speak (over the keys): what you say is typed on the computer.",
+        "Media › Listen here: the computer's sound on the phone or its headphones, on the same Wi-Fi.",
+        "Wake from sleep: turn it on once in PhoneLink's Remote PC page on the computer. The button is on the phone's "
+        "home page while the computer isn't connected.",
         "Terminal is Windows' Command Prompt: dir, cd, ipconfig. Type powershell for PowerShell.",
         "Your own commands: %LOCALAPPDATA%\\PhoneLink\\commands.json.",
         "Windows doesn't let any app control its administrator questions and its lock screen: do those at the computer.",

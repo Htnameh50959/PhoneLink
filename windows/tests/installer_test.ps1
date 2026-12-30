@@ -172,7 +172,13 @@ public static class PhoneEar {
   } else { Write-Host 'SKIP  this machine has no firmware list to try the other system with' }
   if ($made) { bcdedit /delete $made | Out-Null }
   try { Get-CimInstance -Namespace root/StandardCimv2 MSFT_NetAdapterPowerManagementSettingData | ForEach-Object { Write-Host "wake: $($_.InterfaceDescription) $($_.WakeOnMagicPacket)" } } catch { Write-Host "wake: $_" }
-  Start-Process $exe '--page remote'; Start-Sleep 3; Shot 'remote'
+  # its page for the phone: waking and the other system
+  foreach ($name in 'Done', 'Remote PC') {
+    $hit = Windows $app.Id | ForEach-Object { $_.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name), (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty), $true))) } | Select-Object -First 1
+    if ($hit) { $hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 } else { Write-Host "no button: $name" }
+  }
+  Shot 'remote'; $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"
+  Check ($text -match 'Wake from the phone' -and $text -match 'Restart in Linux') 'Remote PC has waking and the other system'
   $tcp.Close(); Start-Sleep 1
 } else { Check $false 'a phone pairs with the code' }
 

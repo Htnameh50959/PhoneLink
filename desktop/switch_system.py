@@ -30,8 +30,12 @@ def windows_entry(text):
     return None
 
 
+def _tool():
+    return shutil.which("efibootmgr", path="/usr/sbin:/usr/bin:/sbin:/bin")
+
+
 def _efibootmgr(*args):
-    tool = shutil.which("efibootmgr", path="/usr/sbin:/usr/bin:/sbin:/bin")
+    tool = _tool()
     if not tool or not os.path.isdir("/sys/firmware/efi"):
         return None
     try:
@@ -42,14 +46,14 @@ def _efibootmgr(*args):
 
 
 def allowed():
-    """Is the root part here?"""
-    return any(os.path.exists(os.path.join(place, UNIT.format(""))) for place in UNIT_PLACES)
+    """Is the root part here, and what it needs?"""
+    return bool(_tool()) and any(os.path.exists(os.path.join(place, UNIT.format(""))) for place in UNIT_PLACES)
 
 
 def other():
     """For the phone: {"to": "Windows", "ready": bool}, or None on a computer without Windows."""
     global _known
-    if _known is None:      # the list changes only when a system is installed
+    if _known is None and _tool():      # the list changes only when a system is installed
         _known = bool(windows_entry(_efibootmgr() or ""))
     return {"to": "Windows", "ready": allowed()} if _known else None
 

@@ -59,6 +59,7 @@ change(lib / "desktop/setup_guide.py",
        ("app menu and starts the receiver at every login (no sudo).", "app menu, and its receiver starts at every login."),
        ("sudo desktop/install-wifi-direct.sh", f"sudo {AT}/install-wifi-direct.sh"),
        ("./setup.sh remote", "phonelink-setup remote"))
+change(lib / "desktop/switch_system.py", ("sudo desktop/install-dualboot.sh", f"sudo {AT}/install-dualboot.sh"))
 change(lib / "desktop/remote_access.py", ("./setup.sh remote", "phonelink-setup remote"))
 change(lib / "desktop/remote.py", ("run ./setup.sh control in the PhoneLink folder on the computer.",
                                    "install PhoneLink's .deb package again on the computer, then restart it."))

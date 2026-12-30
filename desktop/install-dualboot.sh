@@ -18,10 +18,10 @@ if [[ "${1:-}" == --remove ]]; then
     exit 0
 fi
 # Restarting in Windows. The .deb package brings its own copy of these files.
+if ! command -v efibootmgr >/dev/null && command -v apt-get >/dev/null; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y efibootmgr >/dev/null || echo "Restarting in Windows needs the package efibootmgr" >&2
+fi
 if [[ -f "$HERE/../packaging/phonelink-switch@.service" && ! -e /usr/lib/systemd/system/phonelink-switch@.service ]]; then
-    if ! command -v efibootmgr >/dev/null && command -v apt-get >/dev/null; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y efibootmgr >/dev/null || echo "Restarting in Windows needs the package efibootmgr" >&2
-    fi
     install -D -m 0644 "$HERE/switch_system.py" "$LIB/switch_system.py"     # only root can change it: it runs as root
     sed "s|@DIR@|$LIB|" "$HERE/../packaging/phonelink-switch@.service" >"$SWITCH"
     install -D -m 0644 "$HERE/../packaging/60-phonelink-switch.rules" "$RULE"
