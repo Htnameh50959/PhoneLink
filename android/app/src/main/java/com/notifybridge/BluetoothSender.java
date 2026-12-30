@@ -128,6 +128,12 @@ final class BluetoothSender {
     boolean bluetoothReady() { return bluetoothUp() && linkUp() && open(); }
     /** The person tapped Disconnect (or the computer refused us): stay away until asked. */
     boolean suppressed() { return reconnectSuppressed; }
+    /** The link that just came up is the computer calling, not our own attempt. */
+    boolean called() {
+        return Delivery.called(connecting != null,
+                attemptedAt == 0 ? Long.MAX_VALUE : android.os.SystemClock.elapsedRealtime() - attemptedAt);
+    }
+    private volatile long attemptedAt;      // our last attempt began or ended
     /** Wi-Fi or the internet just came up: send what is waiting. */
     void routeUp() {
         if (!RemoteLink.get(ctx).overInternet()) releaseHeld();
@@ -631,6 +637,7 @@ final class BluetoothSender {
         state = State.CONNECTING;
         BluetoothDevice device = adapter.getRemoteDevice(address);
         BluetoothSocket s = device.createRfcommSocketToServiceRecord(SERVICE_UUID);
+        attemptedAt = android.os.SystemClock.elapsedRealtime();
         connecting = s;
         try {
             s.connect();
@@ -642,6 +649,7 @@ final class BluetoothSender {
             }
             throw e;
         } finally {
+            attemptedAt = android.os.SystemClock.elapsedRealtime();
             connecting = null;
         }
         socket = s;

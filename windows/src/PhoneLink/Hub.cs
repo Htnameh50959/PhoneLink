@@ -612,12 +612,13 @@ sealed class ClipboardWatch
     {
         _copied = copied; _picture = picture;
         var h = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("PhoneLink clipboard") { ParentWindow = -3 });
-        h.AddHook((nint _, int msg, nint _, nint _, ref bool _) => { if (msg == 0x031D) Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Background, Look); return 0; });
+        h.AddHook((nint _, int msg, nint _, nint _, ref bool _) => { if (msg == 0x031D) { var n = ++_change; Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Look(n, 5)); } return 0; });
         AddClipboardFormatListener(h.Handle); _keep = h;
     }
-    readonly object _keep;
+    readonly object _keep; int _change;
 
-    void Look()
+    /// <summary>Another program may hold the clipboard just now: try again, unless something newer was copied.</summary>
+    async void Look(int change, int tries)
     {
         try
         {
@@ -631,7 +632,13 @@ sealed class ClipboardWatch
             var t = d.GetData(DataFormats.UnicodeText) as string ?? ""; if (t == _ours) return;
             _ours = null; _copied(t);
         }
-        catch (Exception e) when (e is ExternalException or OutOfMemoryException) { }
+        catch (OutOfMemoryException) { }
+        catch (ExternalException e)
+        {
+            if (tries <= 1) { AppHost.Log($"clipboard: couldn't read a copy: {e.Message}"); return; }
+            await Task.Delay(200);
+            if (change == _change) Look(change, tries - 1);
+        }
     }
 
     /// <param name="secret">Keeps it out of Windows' clipboard history and cloud clipboard.</param>

@@ -16,6 +16,14 @@ final class Delivery {
         return computerCalls && !inUse && aloneMs >= 90_000;
     }
 
+    /**
+     * The Bluetooth link to the computer came up: did the computer call? Our own attempts raise it
+     * too, even when PhoneLink isn't running there, and must not wake us or start the next attempt.
+     */
+    static boolean called(boolean connecting, long sinceAttemptMs) {
+        return !connecting && sinceAttemptMs >= 3000;
+    }
+
     /** Phone notifications don't go over the internet: they wait for Bluetooth or the same Wi-Fi. */
     static boolean waitsForBluetooth(boolean notification, boolean test, boolean internet, boolean bluetooth) {
         return notification && !test && internet && !bluetooth;

@@ -56,7 +56,7 @@ public final class BluetoothWatcher extends BroadcastReceiver {
             BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
             String ours = Prefs.deviceAddress(app);
             if (d != null && ours != null && ours.equalsIgnoreCase(d.getAddress())) {
-                // Our own attempts bring the link up as well: only the first call counts
+                if (!BluetoothSender.get(app).called()) return;     // our own attempt raised it
                 if (Presence.resting()) Presence.active(app);
                 else NotificationForwarder.requestRebind(app);      // Android closed us meanwhile
                 register(app);

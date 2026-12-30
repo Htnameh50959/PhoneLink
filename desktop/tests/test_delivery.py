@@ -20,6 +20,11 @@ CASES = {
     "rest(true, false, 60000)": False,
     "rest(true, true, 900000)": False,
     "rest(false, false, 900000)": False,
+    # connecting ourselves, since our last attempt: our own attempt isn't the computer calling
+    "called(true, 60000)": False,
+    "called(false, 200)": False,
+    "called(false, 3000)": True,
+    "called(false, Long.MAX_VALUE)": True,
     # notification, test, internet, bluetooth
     "waitsForBluetooth(true, false, true, false)": True,
     "waitsForBluetooth(true, false, true, true)": False,
