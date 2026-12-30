@@ -1359,7 +1359,7 @@ class RemotePage(Page):
         cards = wake.cards()
         if not cards:
             return "This computer's network cards can't wake it"
-        if any(card["on"] for card in cards):
+        if wake.for_phone():
             return "Ready: the phone can wake it from sleep on the same network"
         return "From sleep, on the same Wi-Fi or cable network. Connect to the network again once after turning it on"
 

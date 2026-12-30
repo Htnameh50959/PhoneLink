@@ -56,7 +56,7 @@ class MessagesPage(Page):
         super().__init__(window, "Messages", "Read and answer your phone's SMS here.")
         self.threads, self.open, self.shown = [], None, None
         self.loaded_at, self.loading, self.sending = 0, False, False
-        self.of = None
+        self.of = self.client = None
 
         left = theme.panel(vexpand=True, width=320)
         bar = Gtk.Box(spacing=6)
@@ -111,7 +111,9 @@ class MessagesPage(Page):
     def _client(self):
         import phone_client
         phone = self.phone()
-        return phone_client.PhoneClient(phone) if phone else None
+        if self.client is None or self.client[0] != phone:      # it remembers how it reached the phone
+            self.client = (phone, phone_client.PhoneClient(phone) if phone else None)
+        return self.client[1]
 
     def _load(self):
         phone = self.phone()

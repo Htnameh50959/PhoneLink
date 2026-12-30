@@ -136,6 +136,13 @@ def test_the_phone_sends_what_a_network_card_waits_for(tmp_path):
     assert out.stdout.split() == ["ff" * 6 + "aabbcc000eff" * 16, "null", "null"]
 
 
+def test_turned_off_here_the_phone_gets_no_address(monkeypatch):
+    monkeypatch.setattr(wake, "cards", lambda: [{"mac": "aa:bb:cc:dd:ee:01", "wifi": False, "on": True}])
+    for on, macs in ((True, ["aa:bb:cc:dd:ee:01"]), (False, [])):
+        monkeypatch.setattr(wake, "load_settings", lambda on=on: {"wake_from_phone": on})
+        assert wake.for_phone() == macs
+
+
 # ----------------------------------------------------------------- sound --
 
 def test_who_may_listen():
@@ -192,4 +199,37 @@ def test_what_plays_here_reaches_the_phone(silent_output, monkeypatch):
         assert 430 < crossings < 450                       # the 440 Hz tone, whole
     finally:
         go[0] = False
+        server.shutdown()
+
+
+def test_the_sound_goes_on_after_remote_control_is_closed(silent_output, monkeypatch):
+    """The phone leaves the page (or its screen goes off) and goes on listening; Screen viewing isn't needed."""
+    monkeypatch.setattr(pc_sound, "default_sink", lambda: silent_output)
+    answers = []
+    r = remote.Remote(log=lambda _m: None, send=lambda *a, **_k: answers.append(a) or True, touch=lambda: None, set_clipboard=lambda _t: None)
+    policy = {**remote_policy({}), "screen": False}
+    monkeypatch.setattr(r, "policy", lambda: policy)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            r.serve_sound(self, {"token": self.path[1:]}, "192.168.1.5")
+
+        def log_message(self, *_args):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        r._command({"cmd": "screen", "token": "ab" * 32})
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=5)
+        connection.request("GET", "/" + "ab" * 32)
+        answer = connection.getresponse()
+        assert answer.status == 200
+        r.leave()
+        data = answer.read(48000 * 4 * 2)
+        assert len(data) == 48000 * 4 * 2 and any(data[-4000:])
+        assert not r.remote_status()["session_open"]
+        policy["privacy"] = True        # and privacy mode ends it at once
+        assert len(answer.read()) < 48000 * 4
+    finally:
+        policy["privacy"] = True
         server.shutdown()

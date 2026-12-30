@@ -11,13 +11,16 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 13
+        // The picture reader is native code: phones only (an emulator needs -Pabi=x86_64)
+        ndk { abiFilters = project.hasProperty('abi') ? [project.property('abi')] : ['arm64-v8a', 'armeabi-v7a'] }
         versionName = '1.11.0'
     }
 
     dependencies {
         implementation 'com.google.zxing:core:3.5.3'
-        // Text in pictures; the reader itself lives in Google Play services, not in this app
-        implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.2'
+        // Text in pictures, with its reader inside: Play services may never fetch the other kind
+        // for an app that isn't from the Play Store
+        implementation 'com.google.mlkit:text-recognition:16.0.1'
     }
 
     // The second APK, with SMS chats: ./gradlew assembleDebug -Psms (src/sms/AndroidManifest.xml says why)

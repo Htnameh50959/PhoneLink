@@ -17,7 +17,6 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.google.mlkit.common.MlKitException;
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
@@ -28,11 +27,11 @@ import java.util.Set;
 
 /**
  * The text in a picture, to copy or put on the computer's clipboard. The picture is read on this
- * phone (Google Play services does it, and fetches what it needs the first time).
+ * phone (Google's ML Kit, inside this app) and doesn't leave it.
  */
 public class TextActivity extends Activity {
 
-    private static final int PICK = 1, TRIES = 12;
+    private static final int PICK = 1;
     private TextRecognizer reader;
     private TextView note;
     private EditText words;
@@ -126,29 +125,19 @@ public class TextActivity extends Activity {
         try {
             InputImage image = InputImage.fromFilePath(this, picture);
             if (reader == null) reader = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
-            read(image, 1);
+            read(image);
         } catch (IOException | RuntimeException e) {
             busy("That picture can't be opened.");
         }
     }
 
-    private void read(InputImage image, int attempt) {
+    private void read(InputImage image) {
         reader.process(image).addOnSuccessListener(found -> {
             if (closed) return;
             if (found.getText().trim().isEmpty()) busy("No text was found in this picture. Only Latin letters can be read.");
             else show(found.getText());
         }).addOnFailureListener(e -> {
-            if (closed) return;
-            boolean fetching = e instanceof MlKitException && ((MlKitException) e).getErrorCode() == MlKitException.UNAVAILABLE;
-            if (fetching && attempt < TRIES) {
-                busy("Google Play services is getting what it needs to read text. This happens once and needs the internet…");
-                note.postDelayed(() -> {
-                    if (!closed) read(image, attempt + 1);
-                }, 5000);
-            } else {
-                busy(fetching ? "Google Play services isn't ready to read text yet. Try again in a few minutes, with the internet on."
-                        : "The text couldn't be read: " + e.getMessage());
-            }
+            if (!closed) busy("The text couldn't be read: " + e.getMessage());
         });
     }
 

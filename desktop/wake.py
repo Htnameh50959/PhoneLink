@@ -7,6 +7,8 @@ fully off only some computers with a cable do."""
 import os
 import subprocess
 
+from notification_policy import load_settings
+
 NET = "/sys/class/net"
 SETTING = {"802-11-wireless": ("802-11-wireless.wake-on-wlan", "magic", "default"),
            "802-3-ethernet": ("802-3-ethernet.wake-on-lan", "magic", "default")}
@@ -37,7 +39,9 @@ def cards(net=NET):
 
 
 def for_phone():
-    """The addresses that work now, for pc_hello."""
+    """The addresses that work now, for pc_hello. Turned off here: none, whatever the card would do."""
+    if not load_settings().get("wake_from_phone"):
+        return []
     return [card["mac"] for card in cards() if card["on"]]
 
 

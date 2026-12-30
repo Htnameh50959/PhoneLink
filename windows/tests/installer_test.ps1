@@ -125,8 +125,7 @@ public static class PhoneCam {
 "@
   $token = 'ab' * 32; $out.Write('{"type":"remote","cmd":"screen","token":"' + $token + '"}' + "`n"); Start-Sleep 1
   try { [PhoneCam]::Start("$env:TEMP\cam.h264", $token) } catch { Write-Host "camera: $_" }
-  Check ([PhoneCam]::Answer -match ' 200 ') 'the phone can send its camera'; Start-Sleep 9; Shot 'camera'
-  $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"
+  Check ([PhoneCam]::Answer -match ' 200 ') 'the phone can send its camera'; for ($i = 0; $i -lt 12; $i++) { Start-Sleep 1; $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"; if ($text -match '1280.720 . [1-9]') { break } }; Shot 'camera'
   Check ($text -match '1280.720 . [1-9][0-9.]* fps') 'and the picture shows, although only the first one is whole'
   # Read as another app would, by the camera's name.
   $shot = "$env:TEMP\cam.rgb"; $cam = Start-Process $ff '-y -loglevel error -f dshow -i "video=PhoneLink Camera" -vf select=gte(n\,20),scale=16:16 -frames:v 1 -pix_fmt rgb24 -f rawvideo', "`"$shot`"" -PassThru -NoNewWindow; if (-not $cam.WaitForExit(20000)) { $cam.Kill() }
@@ -174,8 +173,9 @@ public static class PhoneEar {
   try { Get-CimInstance -Namespace root/StandardCimv2 MSFT_NetAdapterPowerManagementSettingData | ForEach-Object { Write-Host "wake: $($_.InterfaceDescription) $($_.WakeOnMagicPacket)" } } catch { Write-Host "wake: $_" }
   # its page for the phone: waking and the other system
   function Press($names) { foreach ($name in $names) {
-    $hit = Windows $app.Id | ForEach-Object { $_.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name), (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty), $true))) } | Select-Object -First 1
-    if ($hit) { $hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 } else { Write-Host "no button: $name" }
+    $hit = Windows $app.Id | ForEach-Object { $_.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name), (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsOffscreenProperty), $false))) } | Select-Object -First 1
+    $go = $null
+    if ($hit -and $hit.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$go)) { $go.Invoke(); Start-Sleep 2 } elseif ($hit -and $hit.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$go)) { $go.Select(); Start-Sleep 2 } else { Write-Host "no button: $name" }
   } }
   Press 'Done', 'Remote PC'
   Shot 'remote'; $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"
