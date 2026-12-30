@@ -59,6 +59,7 @@ Is(lq.Now(0).Label, "Measuring…", "no rating before the first answer"); Pings(
 // ---- the Wi-Fi link (1.4)
 WifiLinkTests.Vectors((ok, what) => Is(ok, true, "Wi-Fi link, " + what));
 
+foreach (var (t, w) in new[] { ("Radio types supported : 802.11b 802.11g 802.11n 802.11ac 802.11ax", true), ("802.11a 802.11g", true), ("Unterstützte Funktypen : 802.11b 802.11g 802.11n", false), ("", true) }) Is(WifiBands.Has5Ghz(t), w, $"5 GHz or not: {t}");
 // ---- calling phones that aren't here
 {
     const string A = "AA:AA:AA:AA:AA:AA"; var here = new HashSet<string>(); var calls = new List<long>(); bool answers = false, comes = false; long now = 0;

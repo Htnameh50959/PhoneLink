@@ -12,6 +12,16 @@ namespace PhoneLinkApp;
 public static class Wifi
 {
     const string Direct = "PhoneLink Direct";
+    /// <summary>Whether this computer's Wi-Fi can use 5 GHz, which is several times faster.</summary>
+    public static bool Has5Ghz()
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("netsh", "wlan show drivers") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+            var said = p.StandardOutput.ReadToEndAsync(); if (!said.Wait(4000)) { p.Kill(); return true; } return PhoneLink.Core.WifiBands.Has5Ghz(said.Result);
+        }
+        catch (Exception) { return true; }
+    }
     /// <summary>The Wi-Fi in use, or null: none, no Wi-Fi card, or Windows doesn't tell (it wants location access for that).</summary>
     public static string? Profile() => Use((h, card) => WlanQueryInterface(h, ref card, 7, 0, out _, out nint p, 0) == 0 ? Freed(p, () => Marshal.PtrToStringUni(p + 8)) : null);
     public static List<string> Saved() => Use((h, card) =>

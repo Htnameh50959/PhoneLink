@@ -7,6 +7,13 @@ using System.Text.Json.Nodes;
 
 namespace PhoneLink.Core;
 
+public static class WifiBands
+{
+    /// <summary>Whether a Wi-Fi card knows 5 GHz, from what "netsh wlan show drivers" says. The standards' names are the
+    /// same in every language. True when it doesn't say: 2.4 GHz is still tried after it.</summary>
+    public static bool Has5Ghz(string drivers) => !drivers.Contains("802.11") || System.Text.RegularExpressions.Regex.IsMatch(drivers, @"802\.11(a|ac)\b");
+}
+
 /// <summary>Frames on a TCP connection (desktop/wifi_link.py describes them): a 4-byte length, then that many bytes; encrypted once Box is set.</summary>
 public sealed class LanWire(TcpClient tcp) : IDisposable
 {

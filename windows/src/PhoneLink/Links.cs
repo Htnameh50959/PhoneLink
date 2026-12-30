@@ -49,7 +49,7 @@ public sealed partial class Hub
         {
             _directUsed = DateTime.UtcNow; if (_group?.Phone == p.Address && await Files.Find(p.Fingerprint, p.Name, p.Ips, p.Port) is { } there) return there;
             string error = ""; var began = DateTime.UtcNow; string? back = _group?.Back ?? await Task.Run(Wifi.Profile); bool left = false;
-            foreach (var band in new[] { "auto", "2g" })        // 5 GHz if the phone picks it, else 2.4, which every card can join
+            foreach (var band in await Task.Run(Wifi.Has5Ghz) ? new[] { "auto", "2g" } : ["2g"])        // 5 GHz where both can, else 2.4, which every card can join
             {
                 if (band != "auto" && DateTime.UtcNow - began > TimeSpan.FromSeconds(50)) break;
                 try
