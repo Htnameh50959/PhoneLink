@@ -2,17 +2,20 @@
 
 import os
 import subprocess
+import threading
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
 import discovery  # noqa: E402
 import hub  # noqa: E402
 import plain_session  # noqa: E402
+import switch_system  # noqa: E402
 import theme  # noqa: E402
+import wake  # noqa: E402
 from device_window import duration_text, mirror_line  # noqa: E402
 from workspaces import (  # noqa: E402
     Page, capability_group, confirm, connect_db, iso_now, list_row, run_quiet, stat_strip,
@@ -1228,7 +1231,7 @@ class RemotePage(Page):
                     "video-display-symbolic"),
                    ("media", "Media, volume and brightness", "Playback and sound",
                     "audio-volume-high-symbolic"),
-                   ("power", "Power", "Lock, sleep, restart, shut down, sign out",
+                   ("power", "Power", "Lock, sleep, restart (also in Windows), shut down, sign out",
                     "system-shutdown-symbolic"),
                    ("links", "Open links", "Web pages the phone continues here open in the browser",
                     "web-browser-symbolic"),
@@ -1319,6 +1322,23 @@ class RemotePage(Page):
             form2.add(row)
         privacy.append(form2)
         right.append(privacy)
+        away = Adw.PreferencesGroup(margin_start=12, margin_end=12, margin_bottom=12)
+        self.wake_row = Adw.SwitchRow(title="Wake from the phone", subtitle=self._wake_text())
+        self.wake_row.set_active(bool(load_settings().get("wake_from_phone")))
+        self.wake_row.set_sensitive(bool(wake.cards()))
+        self.wake_row.connect("notify::active", self._wake)
+        away.add(self.wake_row)
+        if hub.has_windows() or switch_system.other():
+            row = Adw.ActionRow(title="Restart in Windows", subtitle=(
+                "The phone can do it: Remote PC › Power" if switch_system.allowed() else
+                "Lets the phone restart this computer in Windows. Asks for your password once"))
+            if not switch_system.allowed():
+                row.add_suffix(theme.button("Set up", css="pl-soft", on_click=lambda _b: self.window.set_up_dualboot()))
+            away.add(row)
+        panel = theme.panel()
+        panel.append(theme.panel_header("From the phone"))
+        panel.append(away)
+        right.append(panel)
         right.append(capability_group(
             "This session", "What remote control relies on",
             (("Pointer and keyboard", lambda: (
@@ -1333,6 +1353,33 @@ class RemotePage(Page):
         columns.append(right)
         self.body.append(columns)
         self.on_tick(hub.status())
+
+    @staticmethod
+    def _wake_text():
+        cards = wake.cards()
+        if not cards:
+            return "This computer's network cards can't wake it"
+        if any(card["on"] for card in cards):
+            return "Ready: the phone can wake it from sleep on the same network"
+        return "From sleep, on the same Wi-Fi or cable network. Connect to the network again once after turning it on"
+
+    def _wake(self, row, _param):
+        on = row.get_active()
+        try:
+            _save_setting("wake_from_phone", on)
+        except OSError as error:
+            self.toast(f"Could not save: {error.strerror}")
+            return
+
+        def work():
+            try:
+                changed = wake.switch(on)
+                text = f"Connect to {changed[0]} again once: it counts from then on" if changed and on else None
+            except RuntimeError as error:
+                text = f"Couldn't change it: {error}"
+            if text:
+                GLib.idle_add(self.toast, text)
+        threading.Thread(target=work, name="wake", daemon=True).start()
 
     def _save(self):
         self.policy.update({key: row.get_active() for key, row in self.switches.items()})

@@ -58,6 +58,7 @@ import quality
 import session as sessions
 from store import load_trusted, save_trusted
 from url_utils import only_link, validate_http_url
+import wake
 import webcam
 
 HELPER_SOCKET = "/run/notifybridge-p2p.sock"
@@ -250,6 +251,7 @@ class Bridge:
         self.stay_awake = screen_lock.StayAwake(log)
         self.remote.name_for = self._alias_for
         self.node.routes[("GET", API + "/screen")] = self.remote.serve_screen
+        self.node.routes[("GET", API + "/sound")] = self.remote.serve_sound
         self.node.routes[("POST", API + "/mirror")] = self.remote.serve_mirror
         self.node.routes[("POST", API + "/camera")] = self.remote.serve_camera
         self.calls = Calls(log=log, send=self._bt_send, remote=self.remote)
@@ -330,7 +332,7 @@ class Bridge:
                        "auth": "hmac-sha256", "fingerprint": self.node.me.fingerprint,
                        "port": self.node.me.port, "alias": self.node.me.alias,
                        "capabilities": list(PC_CAPABILITIES), **desktop_session.system(),
-                       "ips": ips if ips is not None else local_ips()})
+                       "ips": ips if ips is not None else local_ips(), "wake": wake.for_phone()})
         except OSError:
             pass
 
@@ -357,6 +359,17 @@ class Bridge:
                 self.log(f"Network changed ({', '.join(now) or 'no address'}): telling the phone")
             for link in links:
                 self._send_hello(link, now)
+            self._keep_wakeable()
+
+    def _keep_wakeable(self):
+        """"Wake from the phone" is on: also on the network this computer has just joined."""
+        if not load_settings().get("wake_from_phone"):
+            return
+        try:
+            if wake.switch(True):
+                self.log("Wake from the phone: on for this network from its next connection")
+        except RuntimeError as error:
+            self.log(f"Wake from the phone: {error}")
 
     def _learn_hotspot(self, phones):
         def answers(device, gateway):

@@ -1,0 +1,8 @@
+[Unit]
+Description=PhoneLink: start Windows next time (%i)
+Documentation=https://github.com/Htnameh50959/PhoneLink
+ConditionPathIsDirectory=/sys/firmware/efi
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I @DIR@/switch_system.py --%i

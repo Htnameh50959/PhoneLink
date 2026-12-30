@@ -42,10 +42,12 @@ from concurrent.futures import ThreadPoolExecutor
 import gi
 from gi.repository import Gio, GLib
 import desktop_session
+import pc_sound
 import plain_session
 from mirror_sessions import MirrorSessions
 import screen_lock
 from screen_quality import MAX_FPS, ScreenQuality
+import switch_system
 from url_utils import validate_http_url
 import webcam
 
@@ -100,8 +102,8 @@ INPUT_PERMISSION = {"move": "pointer", "abs": "pointer", "button": "pointer", "s
                     "key": "keyboard", "text": "keyboard"}
 COMMAND_PERMISSION = {"media": "media", "volume": "media", "brightness": "media",
                       "power": "power", "run": "commands"}
-CONFIRM_POWER = ("logout", "suspend", "poweroff", "reboot")
-POWER_WORDS = {"logout": "Sign out", "suspend": "Sleep", "poweroff": "Shut down", "reboot": "Restart",
+CONFIRM_POWER = ("logout", "suspend", "poweroff", "reboot", "switch_system")
+POWER_WORDS = {"logout": "Sign out", "suspend": "Sleep", "poweroff": "Shut down", "reboot": "Restart", "switch_system": "Restart in the other system",
                "lock": "Lock", "unlock": "Unlock",  # only older phone apps send that one
                "screen_off": "Screen off", "screen_on": "Screen on",
                "screen_toggle": "Screen off/on", "open-url": "Open link", "bluetooth": "Bluetooth"}
@@ -290,6 +292,7 @@ class Remote:
         self.last_input = 0.0
         self.viewers = 0
         self.viewer_gen = 0
+        self.listener_gen = 0               # who listens to this computer's sound
         self.tokens = {}                    # screen token → expiry
         self.tokens_changed = threading.Condition()
         self.screen_off = False             # we turned the display off ("Screen off" on the phone)
@@ -648,7 +651,7 @@ class Remote:
             return
         try:
             self._power(action, value)
-        except (GLib.Error, OSError, ValueError, subprocess.SubprocessError) as e:
+        except (GLib.Error, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as e:
             self.log(f"Remote power {action}: {e}")
             self._tell(phone, error=f"{name} didn't work: {_brief(e)}")
 
@@ -659,6 +662,7 @@ class Remote:
                 "commands": [c["name"] for c in self._commands()],
                 "control": self.can_control(),
                 "screen": Gst is not None and self.can_screen(), "display_on": self._display_is_on(),
+                "sound": pc_sound.available(), "switch": switch_system.other(),
                 "locked": screen_lock.is_locked(), "gestures": self._active_gestures()}
 
     # media ---------------------------------------------------------------
@@ -831,7 +835,8 @@ class Remote:
     def _confirm_here(self, action):
         """Ask on this computer before the phone shuts it down (Remote PC setting)."""
         words = {"logout": "sign you out", "suspend": "put this computer to sleep",
-                 "poweroff": "shut down this computer", "reboot": "restart this computer"}[action]
+                 "poweroff": "shut down this computer", "reboot": "restart this computer",
+                 "switch_system": "restart this computer in Windows"}[action]
         if not shutil.which("zenity"):
             try:
                 answer = subprocess.run(["notify-send", "--app-name", "PhoneLink", "--urgency", "critical",
@@ -871,6 +876,13 @@ class Remote:
         elif action == "logout":
             self.bus.call_sync("org.gnome.SessionManager", "/org/gnome/SessionManager",
                                "org.gnome.SessionManager", "Logout", _v("(u)", 1), None, 0, 5000, None)
+        elif action == "switch_system":
+            switch_system.choose()
+            try:
+                self._power("reboot")
+            except GLib.Error:
+                switch_system.choose(cancel=True)       # or some later restart would end up there
+                raise
         elif action in ("suspend", "poweroff", "reboot"):
             method = {"suspend": "Suspend", "poweroff": "PowerOff", "reboot": "Reboot"}[action]
             self.system.call_sync("org.freedesktop.login1", "/org/freedesktop/login1",
@@ -1087,6 +1099,23 @@ class Remote:
             if virtual:
                 self._close_extension(s)
             self.log(f"Screen: {ip} stopped watching ({frames} frames)")
+
+    def serve_sound(self, h, q, ip):
+        """GET /sound: what the speakers play, on the phone, until it hangs up."""
+        if not self._token_ok(q.get("token")):
+            return self._refuse(h, 403, "Not allowed")
+        no = pc_sound.why_not(self.policy(), ip)
+        if no:
+            return self._refuse(h, *no)
+        with self.lock:
+            self.listener_gen += 1      # a new listener takes over from the old one
+            gen = self.listener_gen
+        try:
+            pc_sound.stream(h, lambda: gen == self.listener_gen and pc_sound.why_not(self.policy(), ip) is None,
+                            self.touch, self.log, ip)
+        except (RuntimeError, GLib.Error) as e:
+            self.log(f"Sound: {_brief(e)}")
+            self._refuse(h, 503, f"The computer's sound can't be recorded: {_brief(e)}")
 
     # --------------------------------------------------- screen extension --
     def _open_extension(self, size):

@@ -86,6 +86,12 @@ change(lib / "cloudflare/deploy.sh",
         'WORK="$(mktemp -d)"; trap \'rm -rf "$WORK"\' EXIT\ncp "$DIR"/relay-worker/* "$WORK/"\ncd "$WORK"\n'))
 PY
 
+# Restarting in Windows from the phone: the one step that needs root
+install -d "$ROOT/usr/lib/systemd/system"
+sed 's|@DIR@|/usr/share/phonelink/desktop|' "$HERE/phonelink-switch@.service" >"$ROOT/usr/lib/systemd/system/phonelink-switch@.service"
+chmod 644 "$ROOT/usr/lib/systemd/system/phonelink-switch@.service"
+install -D -m 644 -t "$ROOT/usr/share/polkit-1/rules.d" "$HERE/60-phonelink-switch.rules"
+
 mkdir -p "$ROOT/usr/bin" "$ROOT/usr/share/applications" "$ROOT/etc/xdg/autostart" "$ROOT/usr/lib/systemd/user" "$ROOT/DEBIAN"
 cat >"$ROOT/usr/bin/phonelink" <<EOF
 #!/bin/sh
@@ -124,7 +130,7 @@ Section: utils
 Priority: optional
 Homepage: https://github.com/Htnameh50959/PhoneLink
 Depends: python3, python3-gi, python3-gi-cairo, python3-dbus, python3-qrcode, python3-cryptography, python3-websockets, bluez, libnotify-bin, gir1.2-gtk-3.0, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-secret-1, libglib2.0-bin, xdg-utils, wl-clipboard | xclip, gir1.2-gstreamer-1.0, gir1.2-gst-plugins-base-1.0, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, gstreamer1.0-pipewire, python3-evdev, libxkbcommon0
-Recommends: gstreamer1.0-tools, gstreamer1.0-plugins-ugly, adb, network-manager, avahi-daemon, avahi-utils, dnsmasq-base, iw, iproute2, wl-clipboard, xclip, playerctl, pulseaudio-utils, zenity, pkexec, gnome-keyring | kwalletmanager
+Recommends: efibootmgr, gstreamer1.0-tools, gstreamer1.0-plugins-ugly, adb, network-manager, avahi-daemon, avahi-utils, dnsmasq-base, iw, iproute2, wl-clipboard, xclip, playerctl, pulseaudio-utils, zenity, pkexec, gnome-keyring | kwalletmanager
 Suggests: gnome-shell, v4l2loopback-dkms, python3-hivex
 Description: Android phone's notifications, files and clipboard on this computer
  Connects an Android phone over Bluetooth and Wi-Fi: notifications, calls,
@@ -153,6 +159,7 @@ if ! command -v gnome-shell >/dev/null 2>&1 || command -v cutefish-compositor >/
 else
     rm -f "$RULE" /etc/modules-load.d/phonelink-uinput.conf
 fi
+[ ! -d /run/systemd/system ] || systemctl daemon-reload || true
 # An update: receivers that are running take the new version
 if [ -n "$2" ] && [ -d /run/systemd/system ]; then
     for uid in $(loginctl list-users --no-legend 2>/dev/null | awk '{print $1}'); do

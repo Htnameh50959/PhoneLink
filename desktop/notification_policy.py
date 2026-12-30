@@ -25,6 +25,8 @@ DEFAULTS = {
     "battery_alerts": True,
     # PhoneLink's icon in the top bar or tray, on desktops other than GNOME (top_bar.py).
     "top_bar_icon": True,
+    # Opt-in: the phone may wake this computer from sleep over Wi-Fi or cable (wake.py).
+    "wake_from_phone": False,
     # Opt-in: reach this computer over the internet through a Cloudflare Worker
     # (remote_access.py), and don't idle-sleep meanwhile (only on mains power).
     "remote_access": False,
