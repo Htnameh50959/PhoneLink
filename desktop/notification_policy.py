@@ -21,6 +21,10 @@ DEFAULTS = {
     # so the phone stays connected (and can unlock it) when the screen locks. Off: the
     # computer sleeps as usual and the phone reconnects when it wakes.
     "stay_awake_with_phone": False,
+    # Say it here when the phone's battery is low or full.
+    "battery_alerts": True,
+    # PhoneLink's icon in the top bar or tray, on desktops other than GNOME (top_bar.py).
+    "top_bar_icon": True,
     # Opt-in: reach this computer over the internet through a Cloudflare Worker
     # (remote_access.py), and don't idle-sleep meanwhile (only on mains power).
     "remote_access": False,

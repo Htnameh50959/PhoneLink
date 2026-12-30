@@ -476,6 +476,10 @@ class Bridge:
                 except OSError:
                     pass
 
+    def phone_names(self):
+        with self.lock:
+            return [str(d.get("alias") or "Phone") for d in self.phone_devices.values()]
+
     def _phone_battery(self, msg, phone_id, name):
         """Say it here when the phone's battery is low or full (setting)."""
         event = self.phone_batteries.setdefault(phone_id, BatteryRule()).next(msg.get("battery"), bool(msg.get("charging")))

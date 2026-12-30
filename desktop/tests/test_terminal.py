@@ -68,9 +68,13 @@ def test_real_shell_keeps_its_directory_and_stops_on_ctrl_c():
                                policy=lambda: {})
     terms.handle({"action": "open", "cols": 80, "rows": 24}, "phone")
     try:
-        terms.handle({"action": "input", "data": "cd /\n"}, "phone")
+        terms.handle({"action": "input", "data": "cd /; echo ready-$((1+1))\n"}, "phone")
+        # Ctrl+C throws away what a shell that is still starting hasn't read yet
+        deadline = time.time() + 20
+        while time.time() < deadline and "ready-2" not in "".join(m.get("data", "") for m in sent):
+            time.sleep(0.05)
         terms.handle({"action": "input", "data": "sleep 20\n"}, "phone")
-        time.sleep(0.5)
+        time.sleep(1)
         terms.handle({"action": "input", "data": "\x03"}, "phone")
         terms.handle({"action": "input", "data": "echo at-$(pwd)-ok\n"}, "phone")
         deadline = time.time() + 8

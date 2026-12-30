@@ -53,7 +53,7 @@ ask() {
 # What the computer side uses. Without the first group PhoneLink doesn't start or connect;
 # each package in the second is for one feature.
 NEEDED=(python3 python3-gi python3-gi-cairo python3-dbus python3-qrcode python3-cryptography python3-websockets
-        bluez libnotify-bin gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1 gir1.2-ayatanaappindicator3-0.1
+        bluez libnotify-bin gir1.2-gtk-3.0 gir1.2-gtk-4.0 gir1.2-adw-1
         gir1.2-secret-1 libglib2.0-bin xdg-utils)
 EXTRAS=(gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-tools gstreamer1.0-libav
         gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly

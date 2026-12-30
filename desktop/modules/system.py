@@ -10,6 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
+import desktop_session  # noqa: E402
 import hub  # noqa: E402
 import session as session_layer  # noqa: E402
 import setup_guide  # noqa: E402
@@ -423,7 +424,7 @@ class SettingsPage(Page):
     # ---------------------------------------------------------------- lock
     def _lock_group(self):
         group = Adw.PreferencesGroup(
-            title="Lock and battery",
+            title="Lock, battery and top bar",
             description="The phone's home screen and Remote control › Power can lock this computer")
         settings = load_settings()
         self.awake_row = Adw.SwitchRow(
@@ -445,6 +446,13 @@ class SettingsPage(Page):
         self.battery_row.set_active(bool(settings.get("battery_alerts", True)))
         self.battery_row.connect("notify::active", self._save_lock_settings)
         group.add(self.battery_row)
+        self.top_bar_row = Adw.SwitchRow(
+            title="Icon in the top bar",
+            subtitle="Click it to open PhoneLink, right-click for its menu")
+        self.top_bar_row.set_active(bool(settings.get("top_bar_icon", True)))
+        self.top_bar_row.set_visible(desktop_session.is_cutefish() or "gnome" not in desktop_session.name().lower())
+        self.top_bar_row.connect("notify::active", self._save_lock_settings)
+        group.add(self.top_bar_row)
         return group
 
     def _save_lock_settings(self, *_args):
@@ -452,6 +460,7 @@ class SettingsPage(Page):
         settings["stay_awake_with_phone"] = self.awake_row.get_active()
         settings["lock_on_disconnect"] = self.walk_away_row.get_active()
         settings["battery_alerts"] = self.battery_row.get_active()
+        settings["top_bar_icon"] = self.top_bar_row.get_active()
         try:
             save_settings(settings)
         except OSError as error:

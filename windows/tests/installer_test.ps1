@@ -81,6 +81,11 @@ if ($text -match 'BTPAIR2\|([^|]+)\|[^|]+\|([0-9a-f]{64})') {
   $out.Write('{"type":"notification","key":"refused","app":"Chat","title":"Not on the island","text":"Hi"}' + "`n")
   if ($came.Wait(5000)) { $ir = New-Object System.IO.StreamReader $isle; $ir.ReadLine() | Out-Null; $b = [Text.Encoding]::UTF8.GetBytes("no`n"); $isle.Write($b, 0, $b.Length); $isle.Flush() }
   Start-Sleep 2; $isle.Dispose(); Check ((Toasts) -match 'Not on the island') 'an island that shows none leaves it to Windows'
+  # The menu of the taskbar button, and the icon next to the clock
+  Start-Process $exe '--do screen' -Wait; Check ($null -ne (Hear 'mirror_request')) 'the taskbar menu reaches the PhoneLink that is running'
+  $icon = Get-ChildItem 'HKCU:\Control Panel\NotifyIconSettings' -ErrorAction SilentlyContinue | Where-Object { $_.GetValue('ExecutablePath') -eq $exe }
+  if ($icon) { for ($i = 0; $i -lt 10 -and $icon.GetValue('IsPromoted') -ne 1; $i++) { Start-Sleep 1; $icon = Get-Item $icon.PSPath }; Check ($icon.GetValue('IsPromoted') -eq 1) 'its icon is next to the clock' } else { Write-Host 'this Windows keeps no list of icons' }
+  Shot 'taskbar'
   Set-Clipboard 'Copied on the laptop'; Check ((Hear 'clipboard').text -eq 'Copied on the laptop') 'text copied on this computer goes to the phone'
   $pic = New-Object System.Drawing.Bitmap 60, 40; [System.Windows.Forms.Clipboard]::SetImage($pic); Check ((Hear 'clipboard_image').mime -eq 'image/png') 'so do pictures'
   Set-Clipboard 'Tr0ub4dor&3x'; Start-Sleep 1; Set-Clipboard 'After it'; Check ((Hear 'clipboard').text -eq 'After it') 'but nothing that looks like a password'

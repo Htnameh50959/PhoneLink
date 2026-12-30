@@ -652,6 +652,9 @@ def main():
         lambda: [a for a in (getattr(l, "address", None) for l in tuple(bridge.live_links)
                              if not getattr(l, "internet", False)) if a], log).start()
 
+    import top_bar
+    top_bar.start(bridge.phone_names, bridge._notify, log)
+
     write_state()
     log(f"Waiting for your phone on RFCOMM channel {args.channel}… (Ctrl+C to stop)")
     log(f"Log file: {LOG_PATH}")

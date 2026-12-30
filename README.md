@@ -14,14 +14,14 @@ Set up the computer first, then the phone.
 | | Linux | Windows | Phone |
 |---|---|---|---|
 | Needs | Ubuntu 24.04, Mint 22, Debian 13, GleamOS or newer, with Bluetooth | Windows 10 (2004) or 11, 64-bit, with Bluetooth | Android 8 or newer |
-| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.4.1/phonelink_1.4.1_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.4.1/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.4.1/NotifyBridge.apk) |
+| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.5.0/phonelink_1.5.0_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.5.0/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.5.0/NotifyBridge.apk) |
 
 ### Linux
 
 1. Download the .deb package, open a terminal in the folder it's in and run:
 
    ```sh
-   sudo apt install ./phonelink_1.4.1_all.deb
+   sudo apt install ./phonelink_1.5.0_all.deb
    ```
 2. In GNOME, log out and back in for the top-bar menu.
 3. Open **PhoneLink** from the app menu.
@@ -65,14 +65,14 @@ For using the computer from the phone when it isn't nearby. It needs a free Clou
 - On the PC: BlueZ, Python 3 with `dbus` and GObject, and `notify-send`. On Ubuntu:
 
   ```sh
-  sudo apt install bluez python3-dbus python3-gi python3-qrcode gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 gir1.2-secret-1 libnotify-bin
+  sudo apt install bluez python3-dbus python3-gi python3-qrcode gir1.2-gtk-3.0 gir1.2-secret-1 libnotify-bin
   ```
 
   The PhoneLink window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer. Some sidebar pages use optional tools: `sudo apt install playerctl` for **Media**, `sudo apt install wl-clipboard` for clipboard history on Wayland (`xclip` on X11), `sudo apt install avahi-utils` so the receiver can advertise `_phonelink._tcp` for **Find computers on this network**, and `sudo apt install android-tools-adb` to list USB-attached phones (detection only).
 
 ## Install
 
-**One file for Windows and Linux:** [Install-PhoneLink.cmd](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.4.1/Install-PhoneLink.cmd) finds the newest version for the computer it runs on, checks it and installs it. In Windows double-click it. In Linux (Ubuntu, Mint, Debian, GleamOS) run `bash Install-PhoneLink.cmd` in its folder.
+**One file for Windows and Linux:** [Install-PhoneLink.cmd](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.5.0/Install-PhoneLink.cmd) finds the newest version for the computer it runs on, checks it and installs it. In Windows double-click it. In Linux (Ubuntu, Mint, Debian, GleamOS) run `bash Install-PhoneLink.cmd` in its folder.
 
 From this folder, **quickest:** pair the phone and the PC in Bluetooth settings, plug the phone in over USB (USB debugging on), then run:
 
@@ -85,7 +85,7 @@ It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the miss
 
 ### As a .deb package (Ubuntu 24.04, Mint 22, Debian 13 and newer)
 
-**[⬇ Download phonelink_1.4.1_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.4.1/phonelink_1.4.1_all.deb)**, then `sudo apt install ./phonelink_1.4.1_all.deb` in the folder it's in. Or build it yourself:
+**[⬇ Download phonelink_1.5.0_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.5.0/phonelink_1.5.0_all.deb)**, then `sudo apt install ./phonelink_1.5.0_all.deb` in the folder it's in. Or build it yourself:
 
 ```sh
 packaging/build-deb.sh          # makes dist/phonelink_VERSION_all.deb
@@ -288,14 +288,26 @@ PhoneLink runs on GleamOS (the Cutefish desktop) too. Notifications, codes, call
 - **Touchpad and keyboard** use a virtual mouse and keyboard. The .deb package, or `./setup.sh control` in the project folder, gives the person at the computer access to `/dev/uinput` for that, on computers without GNOME and on GleamOS. Any program that person runs can then do the same. Nothing is typed or clicked while the screen is locked.
 - **Screen:** the first time you open **Screen** on the phone, the computer asks whether PhoneLink may show it. Click **Share**. It remembers that; if you stop the sharing on the computer, it asks again.
 
+- **The icon in the top bar** (or tray, in KDE, Cinnamon and Xfce): click it to open PhoneLink, right-click for sending files, the phone's screen and ringing it. Turn it off under **Settings › Lock, battery and top bar**.
+
 What does need GNOME:
 
 - **The second screen.** Other desktops don't let PhoneLink add a monitor.
 - **The touchpad gestures of Laptop Gestures**, made on the phone.
 - **Hearing of each copy.** With automatic computer-to-phone clipboard sync on, PhoneLink looks at the clipboard every two seconds there instead, while a phone is connected and the screen is unlocked. Of several copies within two seconds only the last is sent.
-- **The top-bar menu and its shortcuts.** For "Continue on phone", give this command a shortcut in the keyboard settings: `python3 /usr/share/phonelink/desktop/phone_send.py --continue`.
+- **The top-bar menu of the GNOME extension and its shortcuts.** Other desktops get a simpler icon (below). For "Continue on phone", give this command a shortcut in the keyboard settings: `python3 /usr/share/phonelink/desktop/phone_send.py --continue`.
 
 GleamOS doesn't install a package's recommended packages. For everything optional too: `sudo apt install --install-recommends ./phonelink_*_all.deb`.
+
+## Taskbar in Windows
+
+PhoneLink's icon is next to the clock: click it to open PhoneLink, right-click for its menu. In Windows 11 PhoneLink takes it out from behind the arrow once; in Windows 10 drag it there. For a button on the taskbar too, open PhoneLink, right-click its button and choose **Pin to taskbar** (Windows lets no program do that itself). A right-click on that button sends files, shows the phone's screen or rings it.
+
+## On the phone: fixing the connection, tiles and batteries
+
+- **⋮ › Fix connection** finds out why the computer can't be reached over Bluetooth, and offers what helps.
+- **Quick Settings tiles:** pull down Quick Settings, edit them, and add **Lock PC**, **Send clipboard** and **PC touchpad**.
+- **Battery alerts:** each side says once when the other's battery is low (20%) or full. Both have a switch.
 
 ## Names
 
