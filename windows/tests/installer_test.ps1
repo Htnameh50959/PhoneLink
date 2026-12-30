@@ -99,7 +99,7 @@ public static class PhoneCam {
   static void Packet(Stream s, int kind, byte[] d, int at, int n) { var h = new byte[] { (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n, (byte)kind }; s.Write(h, 0, 5); s.Write(d, at, n); s.Flush(); }
   public static string Answer = ""; static TcpClient c;
   public static void Start(string file, string token) {
-    var d = File.ReadAllBytes(file); c = new TcpClient("127.0.0.1", 53318); var s = c.GetStream();
+    var d = File.ReadAllBytes(file); c = new TcpClient("127.0.0.1", 54318); var s = c.GetStream();
     var q = Encoding.ASCII.GetBytes("POST /api/notifybridge/v1/camera?token=" + token + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); s.Write(q, 0, q.Length);
     var b = new byte[512]; Answer = Encoding.ASCII.GetString(b, 0, s.Read(b, 0, b.Length));
     new Thread(() => { try {
@@ -117,7 +117,6 @@ public static class PhoneCam {
   $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"
   Check ($text -match '1280.720 . [1-9][0-9.]* fps') 'and the picture shows, although only the first one is whole'
   # Read as another app would, by the camera's name.
-  & $ff -hide_banner -list_devices true -f dshow -i dummy 2>&1 | Out-String | Write-Host
   $shot = "$env:TEMP\cam.rgb"; $cam = Start-Process $ff '-y -loglevel error -f dshow -i "video=PhoneLink Camera" -vf select=gte(n\,20),scale=16:16 -frames:v 1 -pix_fmt rgb24 -f rawvideo', "`"$shot`"" -PassThru -NoNewWindow; if (-not $cam.WaitForExit(20000)) { $cam.Kill() }
   $rgb = if (Test-Path $shot) { [IO.File]::ReadAllBytes($shot) } else { @() }; $mid = 3 * (8 * 16 + 8)
   Check ($rgb.Length -eq 768 -and $rgb[$mid] -gt 180 -and $rgb[$mid + 1] -lt 70) "other apps get it from the virtual camera ($($rgb.Length) bytes, $($rgb[$mid]) $($rgb[$mid + 1]) $($rgb[$mid + 2]))"
