@@ -60,11 +60,11 @@ public sealed class QuickPanel : Window
             var b = Bare(Ui.Col(0, disc, text), label, run, disc); _tiles[id] = (b, disc, text); grid.Children.Add(b);
         }
         void Then(Action run) { Leave(); run(); }
-        Tile("ring", "Find phone", "applets-screenshooter", _hub.Ring); Tile("hotspot", "Turn on hotspot", "network-wireless-hotspot", () => { _hotspotWanted = !_hub.Hotspot; _hotspotUntil = Environment.TickCount64 + 25_000; _hub.SetHotspot(!_hub.Hotspot); Now(); });
+        Tile("ring", "Find phone", "find-location", _hub.Ring); Tile("hotspot", "Turn on hotspot", "network-wireless-hotspot", () => { _hotspotWanted = !_hub.Hotspot; _hotspotUntil = Environment.TickCount64 + 25_000; _hub.SetHotspot(!_hub.Hotspot); Now(); });
         Tile("mirror", "Mirror", "phone", () => Then(_hub.ShowPhoneScreen)); Tile("files", "Send files", "document-send", () => Then(pickFiles));
         Tile("calls", "Calls", "call-start", () => Go("calls")); Tile("mouse", "Share mouse", "input-mouse", () => Then(_hub.Collab.Switch)); Tile("camera", "Camera & Mic", "camera-photo", () => Go("camera")); Tile("browse", "Phone files", "folder", () => Go("files"));
         Tile("link", "Open link", "insert-link", () => { _linkBox!.Show(true); _link.Focus(); }); Tile("clipboard", "Clipboard", "edit-paste", () => _hub.SendClipboard()); Tile("continue", "Continue", "mail-send", _hub.ContinueCopied);
-        Tile("mute", "Mute alerts", "preferences-system-notifications", () => { var r = _hub.Settings.Rules; r.MuteUntil = DateTime.Now < r.MuteUntil ? default : DateTime.Now.AddHours(1); _hub.Settings.Save(); _hub.Touch(); }); Tile("received", "Received", "folder-download", () => Then(() => { Directory.CreateDirectory(_hub.Settings.Folder); AppHost.Open(_hub.Settings.Folder); }));
+        Tile("mute", "Mute alerts", "notifications-disabled", () => { var r = _hub.Settings.Rules; r.MuteUntil = DateTime.Now < r.MuteUntil ? default : DateTime.Now.AddHours(1); _hub.Settings.Save(); _hub.Touch(); }); Tile("received", "Received", "folder-download", () => Then(() => { Directory.CreateDirectory(_hub.Settings.Folder); AppHost.Open(_hub.Settings.Folder); }));
         var tiles = Box(grid); tiles.Padding = new Thickness(6, 14, 6, 4); all.Children.Add(tiles);
 
         _link.Background = Brushes.Transparent; _link.BorderThickness = new Thickness(0); _link.Foreground = _link.CaretBrush = Brushes.White; _link.FontSize = 14; Ui.SetHint(_link, "Web address to open on the phone"); System.Windows.Automation.AutomationProperties.SetName(_link, "Web address to open on the phone");
@@ -89,7 +89,7 @@ public sealed class QuickPanel : Window
     void Now()
     {
         if (_leaving) return; var p = _hub.Phone; bool on = p != null; _badge.Background = on ? Blue : Quiet; _name.Text = p?.Name ?? "No phone connected";
-        var parts = new List<string>(); if (p != null) { parts.Add(Hub.Route(p)); if (_hub.Battery is { } n) parts.Add($"{n}%{(_hub.Charging ? " · charging" : "")}"); if (_hub.Quality is { Score: not null } q) parts.Add($"{q.Label.ToLowerInvariant()} link"); }
+        var parts = new List<string>(); if (p != null) { parts.Add(p.Lan ? "Wi-Fi" : p.Internet ? "Internet" : "Bluetooth"); if (_hub.Battery is { } n) parts.Add($"{n}%{(_hub.Charging ? " · charging" : "")}"); if (_hub.Quality is { Score: not null } q) parts.Add($"{q.Label.ToLowerInvariant()} link"); }
         _detail.Text = on ? string.Join(" · ", parts) : "Open PhoneLink on your phone, or pair one"; ((TextBlock)((Border)_openIt.Content).Child).Text = on ? "Open" : "Connect";
         var c = _hub.Call; _call.Show(c != null);
         if (c != null) { _caller.Text = c.Ringing ? $"{c.Name} is calling" : $"On a call with {c.Name}"; _callText.Text = c.Detail; _silence.Show(c.Ringing && c.CanSilence && !c.Silenced); _decline.Show(c.Ringing && c.CanDecline); _answer.Show(c.Ringing && c.CanAnswer); _hangup.Show(!c.Ringing); }

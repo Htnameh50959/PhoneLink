@@ -17,7 +17,7 @@ media-record media-skip-backward media-skip-forward network-offline network-wire
 network-wireless-offline network-workgroup emblem-synchronizing microphone-disabled preferences-desktop-display object-flip-horizontal dialog-password pan-down phone power-profile-performance preferences-system-notifications
 process-stop security-high selection-mode system-lock-screen system-run system-shutdown text-x-generic user-trash
 utilities-terminal video-display video-x-generic view-app-grid view-fullscreen view-grid view-list view-more view-refresh
-window-close window-new x-office-calendar x-office-document object-rotate-right""".split()
+window-close window-new x-office-calendar x-office-document object-rotate-right find-location notifications-disabled""".split()
 ROOTS = [*sys.argv[1:], "/usr/share/icons/Adwaita/symbolic", "/usr/share/icons/Adwaita/scalable", "/usr/share/icons/hicolor", "/usr/share/icons/Yaru/scalable"]
 ARGS = dict(M=2, L=2, H=1, V=1, C=6, S=4, Q=4, T=2, A=7, Z=0)
 NUM = re.compile(r"[\s,]*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)")
