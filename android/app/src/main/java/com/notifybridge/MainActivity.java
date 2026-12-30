@@ -94,9 +94,10 @@ public class MainActivity extends Activity {
         final TextView badge, title, subtitle;
         final Button action;
         final int number;
+        final View row, line;
 
         Step(int number, String titleText, View.OnClickListener onClick) {
-            View row = LayoutInflater.from(MainActivity.this).inflate(R.layout.row_step, steps, false);
+            row = LayoutInflater.from(MainActivity.this).inflate(R.layout.row_step, steps, false);
             this.number = number;
             badge = row.findViewById(R.id.badge);
             title = row.findViewById(R.id.title);
@@ -104,11 +105,15 @@ public class MainActivity extends Activity {
             action = row.findViewById(R.id.action);
             title.setText(titleText);
             action.setOnClickListener(onClick);
-            if (steps.getChildCount() > 0) steps.addView(divider());
+            line = steps.getChildCount() > 0 ? divider() : null;
+            if (line != null) steps.addView(line);
             steps.addView(row);
         }
 
         void set(boolean done, String sub, String doneAction, String todoAction) {
+            // Only what's still missing: finished steps would push the page down.
+            row.setVisibility(done ? View.GONE : View.VISIBLE);
+            if (line != null) line.setVisibility(View.GONE);
             subtitle.setText(sub);
             badge.setText(done ? "✓" : String.valueOf(number));
             badge.setTextColor(color(done ? R.color.on_hue : R.color.on_accent));
@@ -149,8 +154,9 @@ public class MainActivity extends Activity {
                 top = insets.getSystemWindowInsetTop();
                 bottom = insets.getSystemWindowInsetBottom();
             }
-            content.setPadding(content.getPaddingLeft(), baseTop + top,
+            content.setPadding(content.getPaddingLeft(), baseTop,
                     content.getPaddingRight(), baseBottom);
+            findViewById(R.id.root).setPadding(0, top, 0, 0);
             findViewById(R.id.nav).setPadding(0, 0, 0, bottom);
             return insets;
         });

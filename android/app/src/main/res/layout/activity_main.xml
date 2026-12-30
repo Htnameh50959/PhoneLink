@@ -174,42 +174,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <!-- Setup only while something is missing -->
-        <LinearLayout
-            android:id="@+id/setupSection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <TextView style="@style/SectionLabel" android:text="Setup" />
-
-            <LinearLayout android:id="@+id/steps" style="@style/Group" />
-
-            <LinearLayout
-                android:id="@+id/restrictedHelp"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:background="@drawable/help_card"
-                android:orientation="vertical"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:lineSpacingExtra="2dp"
-                    android:text="Android may say notification access is a restricted setting. Open App info › ⋮ › Allow restricted settings, then try again."
-                    android:textColor="@color/help_text"
-                    android:textSize="14sp" />
-
-                <Button
-                    android:id="@+id/btnAppInfo"
-                    style="@style/RowButton"
-                    android:layout_marginTop="12dp"
-                    android:text="Open App info" />
-            </LinearLayout>
-        </LinearLayout>
-
         <!-- What people open PhoneLink for -->
         <LinearLayout
             android:layout_width="match_parent"
@@ -418,6 +382,42 @@
                     android:layout_weight="1"
                     android:layout_marginStart="10dp"
                     android:text="Accept" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Setup only while something is missing -->
+        <LinearLayout
+            android:id="@+id/setupSection"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/SectionLabel" android:text="Setup" />
+
+            <LinearLayout android:id="@+id/steps" style="@style/Group" />
+
+            <LinearLayout
+                android:id="@+id/restrictedHelp"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/help_card"
+                android:orientation="vertical"
+                android:padding="16dp">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:lineSpacingExtra="2dp"
+                    android:text="Android may say notification access is a restricted setting. Open App info › ⋮ › Allow restricted settings, then try again."
+                    android:textColor="@color/help_text"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btnAppInfo"
+                    style="@style/RowButton"
+                    android:layout_marginTop="12dp"
+                    android:text="Open App info" />
             </LinearLayout>
         </LinearLayout>
 
