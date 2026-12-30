@@ -83,7 +83,10 @@ if ($text -match 'BTPAIR2\|([^|]+)\|[^|]+\|([0-9a-f]{64})') {
   Start-Sleep 2; $isle.Dispose(); Check ((Toasts) -match 'Not on the island') 'an island that shows none leaves it to Windows'
   Set-Clipboard 'Copied on the laptop'; Check ((Hear 'clipboard').text -eq 'Copied on the laptop') 'text copied on this computer goes to the phone'
   $pic = New-Object System.Drawing.Bitmap 60, 40; [System.Windows.Forms.Clipboard]::SetImage($pic); Check ((Hear 'clipboard_image').mime -eq 'image/png') 'so do pictures'
-  Set-Clipboard 'Tr0ub4dor&3x'; Set-Clipboard 'After it'; Check ((Hear 'clipboard').text -eq 'After it') 'but nothing that looks like a password'
+  Set-Clipboard 'Tr0ub4dor&3x'; Start-Sleep 1; Set-Clipboard 'After it'; Check ((Hear 'clipboard').text -eq 'After it') 'but nothing that looks like a password'
+  # This program offers a copy and then doesn't answer (Thread.Sleep, unlike Start-Sleep, answers nobody).
+  [System.Windows.Forms.Clipboard]::SetDataObject('From a busy program', $false); [Threading.Thread]::Sleep(3000); $app.Refresh()
+  Check $app.Responding 'a copy from a program that hangs does not freeze PhoneLink'; Set-Clipboard 'Later on'
   $tcp.Close(); Start-Sleep 1
 } else { Check $false 'a phone pairs with the code' }
 

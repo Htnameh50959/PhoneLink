@@ -612,34 +612,46 @@ sealed class ClipboardWatch
     {
         _copied = copied; _picture = picture;
         var h = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("PhoneLink clipboard") { ParentWindow = -3 });
-        _hook = (nint _, int msg, nint _, nint _, ref bool _) => { if (msg == 0x031D) { var n = ++_change; Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Look(n, 5)); } return 0; };
-        h.AddHook(_hook);
+        h.AddHook((nint _, int msg, nint _, nint _, ref bool _) => { if (msg == 0x031D) { var n = ++_change; Application.Current.Dispatcher.BeginInvoke(DispatcherPriority.Normal, () => Look(n, 5)); } return 0; });
         AddClipboardFormatListener(h.Handle); _keep = h;
     }
     readonly object _keep; int _change;
-    readonly System.Windows.Interop.HwndSourceHook _hook;     // kept here: WPF may hold it only weakly
 
-    /// <summary>Another program may hold the clipboard just now: try again, unless something newer was copied.</summary>
+    /// <summary>
+    /// Reads a new copy, not at once and not on the window's thread: while the other program is still handing it
+    /// over, reading waits for that program, and if it is busy PhoneLink would freeze with it.
+    /// </summary>
     async void Look(int change, int tries)
     {
+        await Task.Delay(150); if (change != _change) return;       // something newer was copied: that has its own turn
         try
         {
-            var d = Clipboard.GetDataObject(); if (d == null) return;
-            if (d.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing") || d.GetDataPresent("Clipboard Viewer Ignore")) return;       // a password manager's
-            if (!d.GetDataPresent(DataFormats.UnicodeText))
-            {
-                if (Environment.TickCount64 - _oursPicture > 3000 && !d.GetDataPresent(DataFormats.FileDrop) && d.GetDataPresent(DataFormats.Bitmap) && Clipboard.GetImage() is { } pic) _picture(pic);
-                return;
-            }
-            var t = d.GetData(DataFormats.UnicodeText) as string ?? ""; if (t == _ours) return;
+            var (t, pic) = await Read(); if (change != _change) return;
+            if (pic != null) { if (Environment.TickCount64 - _oursPicture > 3000) _picture(pic); return; }
+            if (t == null || t == _ours) return;
             _ours = null; _copied(t);
         }
         catch (OutOfMemoryException) { }
-        catch (ExternalException e)
+        catch (ExternalException e) { if (tries > 1) Look(change, tries - 1); else AppHost.Log($"clipboard: couldn't read a copy: {e.Message}"); }
+    }
+
+    static Task<(string?, BitmapSource?)> Read()
+    {
+        var done = new TaskCompletionSource<(string?, BitmapSource?)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new Thread(() =>
         {
-            if (tries <= 1) { AppHost.Log($"clipboard: couldn't read a copy: {e.Message}"); return; }
-            await Task.Delay(200);
-            if (change == _change) Look(change, tries - 1);
+            try { done.SetResult(Now()); } catch (Exception e) { done.SetException(e); }
+            Dispatcher.CurrentDispatcher.InvokeShutdown();
+        }) { IsBackground = true, Name = "clipboard" };
+        reader.SetApartmentState(ApartmentState.STA); reader.Start(); return done.Task;
+
+        static (string?, BitmapSource?) Now()
+        {
+            var d = Clipboard.GetDataObject(); if (d == null) return default;
+            if (d.GetDataPresent("ExcludeClipboardContentFromMonitorProcessing") || d.GetDataPresent("Clipboard Viewer Ignore")) return default;       // a password manager's
+            if (d.GetDataPresent(DataFormats.UnicodeText)) return (d.GetData(DataFormats.UnicodeText) as string ?? "", null);
+            if (d.GetDataPresent(DataFormats.FileDrop) || !d.GetDataPresent(DataFormats.Bitmap) || Clipboard.GetImage() is not { } pic) return default;
+            var own = new WriteableBitmap(pic); own.Freeze(); return (null, own);        // frozen: for the window's thread
         }
     }
 
