@@ -46,7 +46,7 @@ public static class Features
         ("Create", [new("gallery", "Gallery", "emblem-photos", "green", "Photos from your phone"), new("camera", "Camera & Mic", "camera-photo", "red", "For Zoom, Meet and more"), new("calendar", "Calendar", "x-office-calendar", "orange", "Your schedule")]),
         ("Control",
         [
-            new("calls", "Calls", "call-start", "green", "Answer, reply or dial"), new("notifications", "Notifications", "preferences-system-notifications", "pink", "Alerts and calls"), new("remote", "Remote PC", "input-mouse", "teal", "Drive this computer"),
+            new("calls", "Calls", "call-start", "green", "Answer, reply or dial"), new("messages", "Messages", "mail-unread", "blue", "Read and answer SMS"), new("notifications", "Notifications", "preferences-system-notifications", "pink", "Alerts and calls"), new("remote", "Remote PC", "input-mouse", "teal", "Drive this computer"),
             new("media", "Media", "audio-x-generic", "purple", "Playback and volume"), new("settings", "Settings", "emblem-system", "cyan", "Preferences and privacy"),
         ]),
     ];
@@ -135,7 +135,7 @@ public sealed class MainWindow : Window
     void Back() { if (_past.Count == 0) return; var id = _past[^1]; _past.RemoveAt(_past.Count - 1); Go(id, true); }
     Page Make(string id) => id switch
     {
-        "home" => new HomePage(this), "apps" => new AppsPage(this), "mirror" => new MirrorPage(this), "files" => new FilesPage(this), "clipboard" => new ClipboardPage(this), "notifications" => new NotificationsPage(this), "calls" => new CallsPage(this), "gallery" => new GalleryPage(this),
+        "home" => new HomePage(this), "apps" => new AppsPage(this), "mirror" => new MirrorPage(this), "files" => new FilesPage(this), "clipboard" => new ClipboardPage(this), "notifications" => new NotificationsPage(this), "calls" => new CallsPage(this), "messages" => new MessagesPage(this), "gallery" => new GalleryPage(this),
         "devices" => new DevicesPage(this), "remote" => new RemotePage(this), "media" => new MediaPage(this), "handoff" => new HandoffPage(this), "calendar" => new CalendarPage(this), "settings" => new SettingsPage(this), "camera" => new CameraPage(this), "extension" => new ExtensionPage(this), "infinite" => new InfinitePage(this), _ => throw new ArgumentException(id),
     };
 

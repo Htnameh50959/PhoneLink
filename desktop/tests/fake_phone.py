@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -20,7 +21,8 @@ class FakePhone:
         self.root = os.path.realpath(root)
         self.events = []
         self.media = []         # {"id","kind","name","album","size","taken","data"}
-        self.permissions = {"files": True, "media": True, "calendar": True}
+        self.permissions = {"files": True, "media": True, "calendar": True, "sms": True}
+        self.sms = []           # {"thread", "address", "name", "text", "date", "mine"}
         self.requests = []
         handler = self._handler()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -76,7 +78,7 @@ class FakePhone:
                 if q.get("key") != KEY:
                     return self._reply(403, {"message": "Not allowed"})
                 area = route.split("/")[0]
-                need = {"files": "files", "media": "media", "calendar": "calendar"}.get(area)
+                need = {"files": "files", "media": "media", "calendar": "calendar", "sms": "sms"}.get(area)
                 if need and not phone.permissions.get(need):
                     self._body()
                     return self._reply(403, {"message": "Permission", "permission": need})
@@ -200,6 +202,27 @@ class FakePhone:
                 offset = int(q.get("offset") or 0)
                 self._reply(200, raw=item["data"][offset:],
                             extra={"X-Size": str(len(item["data"])), "X-Offset": str(offset)})
+
+            # messages
+            def r_sms_threads(self, q):
+                newest = {}
+                for m in sorted(phone.sms, key=lambda m: m["date"]):
+                    newest[m["thread"]] = {"id": m["thread"], "address": m["address"], "name": m["name"], "text": m["text"],
+                                           "date": m["date"], "mine": m["mine"], "unread": m.get("unread", 0)}
+                self._reply(200, {"threads": sorted(newest.values(), key=lambda t: -t["date"])})
+
+            def r_sms_messages(self, q):
+                self._reply(200, {"messages": [
+                    {"id": i, "text": m["text"], "date": m["date"], "mine": m["mine"], "failed": False}
+                    for i, m in enumerate(phone.sms) if str(m["thread"]) == q.get("thread")]})
+
+            def r_sms_send(self, q):
+                m = json.loads(self._body() or b"{}")
+                known = next((s for s in phone.sms if s["address"] == m["address"]), None)
+                phone.sms.append({"thread": known["thread"] if known else 99, "address": m["address"],
+                                  "name": known["name"] if known else "", "text": m["text"],
+                                  "date": int(time.time() * 1000), "mine": True})
+                self._reply(200, {"ok": True})
 
             # calendar
             def r_calendar_events(self, q):

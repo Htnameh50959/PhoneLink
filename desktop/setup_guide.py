@@ -29,6 +29,8 @@ SECTIONS = [
       ("Battery: no limits", "phone:app_settings"), ("Pair a phone", "pc:pair")]),
     ("Notifications and calls", "preferences-system-notifications-symbolic", [
         "Phone notifications appear on the computer. Open, Dismiss and Reply act on the phone.",
+        "SMS chats: the Messages page reads and answers them. It needs NotifyBridge-messages.apk from the releases page, "
+        "installed over the normal phone app, and Computer access › Messages.",
         "When the phone rings, the computer shows the caller with Answer and Decline, and pauses "
         "music. The call itself stays on the phone.",
         "Choose which apps and keywords pass, and set quiet hours, on the computer's Notifications page.",
@@ -165,6 +167,8 @@ WINDOWS = [
     ("Notifications and calls", [
         "Phone notifications appear as Windows notifications (or in Custom Island). Open, Dismiss and Reply act on the phone.",
         "Nothing appears? Turn off Do not disturb in Windows, and check the Notifications page in PhoneLink.",
+        "SMS chats: the Messages page reads and answers them. It needs NotifyBridge-messages.apk from the releases page, "
+        "installed over the normal phone app, and Computer access › Messages.",
         "When the phone rings, the computer shows the caller with Answer and Decline. The call itself stays on the phone.",
         "Ongoing notifications (music, downloads) are off until you turn them on in the phone app's Settings.",
     ], []),

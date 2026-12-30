@@ -88,6 +88,12 @@ public final class AccessActivity extends Activity {
         row(R.drawable.ic_calendar, Ui.Hue.RED, "Calendar", "See and edit phone calendar events on the computer",
                 granted(this, Manifest.permission.READ_CALENDAR) && granted(this, Manifest.permission.WRITE_CALENDAR),
                 () -> request(new String[]{Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR}));
+        if (SmsStore.inThisApk(this)) {
+            row(R.drawable.ic_bell, Ui.Hue.TEAL, "Messages", "Read and answer SMS chats on the computer",
+                    SmsStore.allowed(this),
+                    () -> request(new String[]{Manifest.permission.READ_SMS, Manifest.permission.SEND_SMS,
+                            Manifest.permission.READ_CONTACTS}));
+        }
         row(R.drawable.ic_camera, Ui.Hue.PURPLE, "Camera", "Use the phone as the computer's webcam",
                 granted(this, Manifest.permission.CAMERA),
                 () -> request(new String[]{Manifest.permission.CAMERA}));
@@ -189,6 +195,7 @@ public final class AccessActivity extends Activity {
             case "files": label = "your files"; break;
             case "media": label = "your photos and videos"; break;
             case "calendar": label = "your calendar"; break;
+            case "sms": label = "your SMS messages"; break;
             case "camera": label = "the camera"; break;
             case "rotate": label = "screen rotation"; break;
             case "hotspot": label = "the hotspot (Modify system settings)"; break;

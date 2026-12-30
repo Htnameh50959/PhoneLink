@@ -173,12 +173,42 @@ public static class PhoneEar {
   if ($made) { bcdedit /delete $made | Out-Null }
   try { Get-CimInstance -Namespace root/StandardCimv2 MSFT_NetAdapterPowerManagementSettingData | ForEach-Object { Write-Host "wake: $($_.InterfaceDescription) $($_.WakeOnMagicPacket)" } } catch { Write-Host "wake: $_" }
   # its page for the phone: waking and the other system
-  foreach ($name in 'Done', 'Remote PC') {
+  function Press($names) { foreach ($name in $names) {
     $hit = Windows $app.Id | ForEach-Object { $_.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.AndCondition (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), $name), (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::IsInvokePatternAvailableProperty), $true))) } | Select-Object -First 1
     if ($hit) { $hit.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep 2 } else { Write-Host "no button: $name" }
-  }
+  } }
+  Press 'Done', 'Remote PC'
   Shot 'remote'; $text = (Windows $app.Id | ForEach-Object { Text $_ }) -join "`n"
   Check ($text -match 'Wake from the phone' -and $text -match 'Restart in Linux') 'Remote PC has waking and the other system'
+  # the phone's SMS chats, with a pretend phone that answers over the message link
+  Press 'All', 'Messages'; $sent = $null; $end = (Get-Date).AddSeconds(25); $pressed = $false
+  $now = [DateTimeOffset]::Now.ToUnixTimeMilliseconds()
+  while ((Get-Date) -lt $end -and -not ($pressed -and $sent)) {
+    if (-not $s.DataAvailable -and $in.Peek() -lt 0) {
+      if (-not $pressed -and (Get-Date) -gt $end.AddSeconds(-17)) {
+        Press 'Asha'; $pressed = $true
+      } else { Start-Sleep -Milliseconds 100 }
+      if ($shown -and -not $typed) {
+        Start-Sleep 1; Shot 'messages'; $typed = $true
+        $box = Windows $app.Id | ForEach-Object { $_.FindFirst([System.Windows.Automation.TreeScope]::Descendants, (New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), 'Text message')) } | Select-Object -First 1
+        if ($box) { $box.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('On my way'); Press 'Send' } else { Write-Host 'no box' }
+      }
+      continue
+    }
+    $m = $in.ReadLine() | ConvertFrom-Json
+    if ($m.type -eq 'api_key_request') { $out.Write('{"type":"api_key","key":"' + ('k' * 64) + '","port":1,"ips":[]}' + "`n") }
+    if ($m.type -ne 'phone_api_call') { continue }
+    $code = '200 OK'
+    $json = switch ($m.route) {
+      'sms/threads' { '{"threads":[{"id":4,"address":"+919800000001","name":"Asha","text":"Bring the laptop please","date":' + $now + ',"mine":false,"unread":1},{"id":5,"address":"AD-BANK","name":"","text":"Rs 500 paid","date":' + ($now - 90000000) + ',"mine":false,"unread":0}]}' }
+      'sms/messages' { $shown = $true; '{"messages":[{"id":1,"text":"Are you coming to the meeting tomorrow? We start at 10:30 and it should take about an hour.","date":' + ($now - 90000000) + ',"mine":false,"failed":false},{"id":2,"text":"Yes, I will be there","date":' + ($now - 80000000) + ',"mine":true,"failed":false},{"id":3,"text":"Bring the laptop please","date":' + $now + ',"mine":false,"failed":false}]}' }
+      'sms/send' { $sent = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($m.body)); '{"ok":true}' }
+      default { $code = '404 Not Found'; '{"message":"Unknown request"}' }
+    }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($json); $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $code`r`nContent-Type: application/json`r`nContent-Length: $($bytes.Length)`r`n`r`n")
+    $out.Write('{"type":"phone_api_reply","id":' + $m.id + ',"seq":0,"last":true,"data":"' + [Convert]::ToBase64String($head + $bytes) + '"}' + "`n")
+  }
+  Write-Host "chats: $sent"; Check ($sent -match '\+919800000001' -and $sent -match 'On my way') 'an SMS chat opens and is answered from here'
   $tcp.Close(); Start-Sleep 1
 } else { Check $false 'a phone pairs with the code' }
 

@@ -1666,7 +1666,7 @@ class Bridge:
                         resp = {"ok": True}
                     elif cmd == "request_permission":
                         name = str(req.get("name") or "")
-                        if name not in ("files", "media", "calendar", "camera", "rotate"):
+                        if name not in ("files", "media", "calendar", "camera", "rotate", "sms"):
                             raise ValueError("Unknown permission")
                         if not self._bt_send({"type": "request_permission", "name": name},
                                              req.get("phone")):

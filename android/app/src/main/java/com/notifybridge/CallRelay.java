@@ -235,7 +235,7 @@ final class CallRelay {
     }
 
     /** The caller's name from the phone's contacts, or null. */
-    private static String contactName(Context ctx, String number) {
+    static String contactName(Context ctx, String number) {
         if (number == null || number.isEmpty()
                 || ctx.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
             return null;
