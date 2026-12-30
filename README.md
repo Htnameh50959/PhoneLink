@@ -5,7 +5,55 @@ Your Android phone's notifications on your Linux or Windows PC, over Bluetooth. 
 - **`android/`**: the **PhoneLink** phone app. It reads your notifications and sends them to the PC.
 - **`desktop/`**: the **PhoneLink** receiver for the PC. It shows each notification as a desktop pop-up, and has a small window showing the connection and recent notifications.
 - **`NotifyBridge.apk`**: the ready-built phone app.
-- **`windows/`**: the PC side for Windows. Download `PhoneLink-Setup.exe` from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases). The rest of this page is about the Linux version.
+- **`windows/`**: the PC side for Windows. Download `PhoneLink-Setup.exe` from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases). From [What you need](#what-you-need) on, this page is mostly about the Linux version.
+
+## Setup
+
+Set up the computer first, then the phone.
+
+| | Linux | Windows | Phone |
+|---|---|---|---|
+| Needs | Ubuntu 24.04, Mint 22, Debian 13, GleamOS or newer, with Bluetooth | Windows 10 (2004) or 11, 64-bit, with Bluetooth | Android 8 or newer |
+| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.3.1/phonelink_1.3.1_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.3.1/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.3.1/NotifyBridge.apk) |
+
+### Linux
+
+1. Download the .deb package, open a terminal in the folder it's in and run:
+
+   ```sh
+   sudo apt install ./phonelink_1.3.1_all.deb
+   ```
+2. In GNOME, log out and back in for the top-bar menu.
+3. Open **PhoneLink** from the app menu.
+4. Optional extras (Wi-Fi Direct, webcam, control over the internet): run `phonelink-setup` in a terminal. It asks before each one.
+
+* **Update:** PhoneLink offers new versions itself, or install the newer .deb.
+* **Remove:** `sudo apt remove phonelink`
+* **From this folder instead:** `./setup.sh`, see [Install](#install).
+
+### Windows
+
+1. Download and open **PhoneLink-Setup.exe**.
+2. If Windows shows "Windows protected your PC", click **More info → Run anyway**. The program has no paid signature.
+3. Open **PhoneLink** from the Start menu.
+
+* **Update:** open a newer PhoneLink-Setup.exe.
+* **Remove:** Windows **Settings → Apps**.
+* **PhoneLink, Island and Laptop Gestures together:** [AllApps-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/all-windows-v1.0.0/AllApps-Setup.exe)
+
+### Phone app
+
+1. Pair the phone and the computer in the Bluetooth settings of both.
+2. Open the NotifyBridge.apk link on the phone, open the file and allow installing from your browser when Android asks.
+3. Open **PhoneLink** on the phone and follow its steps: notification access, Bluetooth, your computer. If Android says "restricted setting": **Settings → Apps → PhoneLink → ⋮ → Allow restricted settings**.
+4. On the computer, show the QR code in PhoneLink and scan it with the phone app.
+5. Tap **Send test message**. It should pop up on the computer.
+
+* **Update:** install a newer APK over the old one. Don't uninstall first, or you have to pair again.
+
+### Control over the internet (optional)
+
+For using the computer from the phone when it isn't nearby. It needs a free Cloudflare account and Node.js 22.19 or newer. On Linux run `./setup.sh remote` (package: `phonelink-setup remote`), then open PhoneLink on the phone once near the computer.
 
 ## What you need
 

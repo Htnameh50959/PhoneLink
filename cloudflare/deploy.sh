@@ -2,12 +2,16 @@
 # Deploys the relay Worker (relay-worker/worker.js) to the Cloudflare account
 # wrangler is logged in to, and saves its address and a fresh token in
 # ~/.local/share/phone-notify/remote.json. Free plan, no domain needed.
-# Log in first: npx wrangler login
+# Not logged in yet: opens Cloudflare's page in the browser, where you press Allow once.
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")" && pwd)"
 export WRANGLER_HIDE_BANNER=true WRANGLER_SEND_METRICS=false
 WRANGLER="npx --yes wrangler@4.176.2"
 cd "$DIR/relay-worker"
+if [ -z "${CLOUDFLARE_API_TOKEN:-}" ] && $WRANGLER whoami 2>&1 | grep -qi 'not authenticated'; then
+    echo "Cloudflare's page opens in your browser: log in (or make a free account) and press Allow."
+    $WRANGLER login || { echo "The Cloudflare login wasn't finished" >&2; exit 1; }
+fi
 OUT="$($WRANGLER deploy 2>&1)" || { echo "$OUT" >&2; exit 1; }
 URL="$(grep -oE 'https://phonelink-relay\.[a-z0-9-]+\.workers\.dev' <<<"$OUT" | head -1)"
 [ -n "$URL" ] || { echo "$OUT" >&2; echo "No workers.dev address in the output above" >&2; exit 1; }

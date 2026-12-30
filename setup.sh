@@ -15,7 +15,7 @@
 #   wifi       Wi-Fi Direct helper for fast file transfers (sudo)
 #   webcam     phone as webcam: virtual camera device (sudo)
 #   remote     reach this computer over the internet (free Cloudflare account, no sudo or domain;
-#              log in first: npx wrangler login)
+#              its login page opens in the browser)
 #
 # Every step can run again safely. All but deps and control are also buttons in PhoneLink ›
 # Settings › Setup guide (computer) and Setup guide (phone).
@@ -206,10 +206,10 @@ step_remote() {
         # Ubuntu's own Node.js is too old for Cloudflare's tool, so it isn't installed from apt.
         node -e 'const [a, b] = process.versions.node.split("."); process.exit(a > 22 || (a == 22 && b >= 19) ? 0 : 1)' 2>/dev/null \
             && command -v npx >/dev/null || {
-            warn "Needs Node.js 22.19 or newer (https://nodejs.org), then: npx wrangler login, and ./setup.sh remote"
+            warn "Needs Node.js 22.19 or newer (https://nodejs.org), then: ./setup.sh remote"
             note "remote: needs Node.js 22.19+"; return; }
         bash "$DIR/cloudflare/deploy.sh" || {
-            warn "Couldn't set up the relay. Log in with: npx wrangler login, then ./setup.sh remote"
+            warn "Couldn't set up the relay (see above). Try again: ./setup.sh remote"
             note "remote: FAILED"; return; }
     fi
     /usr/bin/python3 - "$DIR/desktop" <<'PY' || { note "remote: FAILED"; return; }

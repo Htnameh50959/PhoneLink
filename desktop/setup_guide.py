@@ -94,8 +94,8 @@ SECTIONS = [
     ("Reach the computer from anywhere", "network-wireless-symbolic", [
         "PhoneLink stays connected over the internet when the phone is out of Bluetooth range, even "
         "with the app closed. Phone notifications and Wi-Fi Direct wait until it's nearby again.",
-        "One-time setup in a terminal on the computer: npx wrangler login (a free Cloudflare account, "
-        "no domain needed), then ./setup.sh remote",
+        "One-time setup in a terminal on the computer: ./setup.sh remote. Cloudflare's page "
+        "opens in the browser: log in (a free account, no domain needed) and press Allow",
         "Open PhoneLink on the phone once near the computer: it gets its key over Bluetooth.",
         "The computer must be on, awake and online. Settings › Internet access can keep it awake "
         "while plugged in.",
