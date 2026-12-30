@@ -1388,16 +1388,14 @@ final class FastLink {
         java.security.SecureRandom random = new java.security.SecureRandom();
         String name = "DIRECT-" + alnum.charAt(random.nextInt(alnum.length()))
                 + alnum.charAt(random.nextInt(alnum.length())) + "-PhoneLink";
-        int band = "2g".equals(request.optString("band"))
-                ? WifiP2pConfig.GROUP_OWNER_BAND_2GHZ : WifiP2pConfig.GROUP_OWNER_BAND_AUTO;
-        WifiP2pConfig config;
+        boolean slow = "2g".equals(request.optString("band"));
+        String passphrase = FileTransfer.randomHex(8);
+        WifiP2pConfig config, spare;
         try {
-            config = new WifiP2pConfig.Builder()
-                    .setNetworkName(name)
-                    .setPassphrase(FileTransfer.randomHex(8))
-                    .setGroupOperatingBand(band)
-                    .enablePersistentMode(false)
-                    .build();
+            // 5 GHz is several times faster. Where this phone can't start one now, Android picks the band.
+            config = groupConfig(name, passphrase,
+                    slow ? WifiP2pConfig.GROUP_OWNER_BAND_2GHZ : WifiP2pConfig.GROUP_OWNER_BAND_5GHZ);
+            spare = slow ? null : groupConfig(name, passphrase, WifiP2pConfig.GROUP_OWNER_BAND_AUTO);
         } catch (IllegalArgumentException e) {
             hostFailed("Couldn't set up Wi-Fi Direct: " + e.getMessage());
             return;
@@ -1407,8 +1405,8 @@ final class FastLink {
             // Leave any old group first: a phone runs one at a time.
             p2p.removeGroup(channel, new WifiP2pManager.ActionListener() {
                 // The old group takes a moment to go; asking at once often gets BUSY.
-                @Override public void onSuccess() { main.postDelayed(() -> createGroup(config, 0), 500); }
-                @Override public void onFailure(int reason) { createGroup(config, 0); }
+                @Override public void onSuccess() { main.postDelayed(() -> createGroup(config, spare, 0), 500); }
+                @Override public void onFailure(int reason) { createGroup(config, spare, 0); }
             });
         } catch (SecurityException e) {
             hostFailed("Allow Nearby devices for PhoneLink on the phone");
@@ -1416,8 +1414,15 @@ final class FastLink {
     }
 
     @android.annotation.TargetApi(29)
+    private static WifiP2pConfig groupConfig(String name, String passphrase, int band) {
+        return new WifiP2pConfig.Builder().setNetworkName(name).setPassphrase(passphrase)
+                .setGroupOperatingBand(band).enablePersistentMode(false).build();
+    }
+
+    /** @param spare what to start instead when {@code config} isn't possible here, or null */
+    @android.annotation.TargetApi(29)
     @SuppressWarnings("MissingPermission")
-    private void createGroup(WifiP2pConfig config, int attempt) {
+    private void createGroup(WifiP2pConfig config, WifiP2pConfig spare, int attempt) {
         try {
             p2p.createGroup(channel, config, new WifiP2pManager.ActionListener() {
                 @Override public void onSuccess() { main.postDelayed(() -> reportGroup(0), 300); }
@@ -1433,6 +1438,10 @@ final class FastLink {
                         hostFailed("Turn on the phone's Wi-Fi (it doesn't need to join a network) and try again");
                         return;
                     }
+                    if (spare != null && (reason == WifiP2pManager.ERROR || attempt >= 1)) {
+                        main.postDelayed(() -> createGroup(spare, null, 0), 600);
+                        return;
+                    }
                     // BUSY / ERROR: a scan, an old group or the hotspot still holds Wi-Fi Direct. Retry.
                     if (attempt < 4) {
                         if (attempt == 1) {
@@ -1443,7 +1452,7 @@ final class FastLink {
                             } catch (SecurityException ignored) {
                             }
                         }
-                        main.postDelayed(() -> createGroup(config, attempt + 1), 1200L * (attempt + 1));
+                        main.postDelayed(() -> createGroup(config, spare, attempt + 1), 1200L * (attempt + 1));
                         return;
                     }
                     hostFailed(reason == WifiP2pManager.BUSY

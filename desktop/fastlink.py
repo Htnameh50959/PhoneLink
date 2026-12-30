@@ -1145,8 +1145,8 @@ class Bridge:
                 return True
             error = None
             started = time.time()
-            # "auto" lets the phone pick 5 GHz (faster); 2.4 GHz is the fallback every card can join.
-            for band in ("auto", "2g"):
+            # "auto" is 5 GHz where the phone can (faster); 2.4 GHz is the fallback every card can join.
+            for band in (("auto", "2g") if self.phone_group.has_5ghz() else ("2g",)):
                 if band != "auto" and time.time() - started > 50:
                     break  # the phone stops waiting at 110 s
                 try:

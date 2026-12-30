@@ -263,14 +263,15 @@ def test_picks_up_when_a_phone_calls(relay, monkeypatch):
     seen = {}
     call = "ab" * 16
 
-    async def worker(ws, path):
+    async def worker(ws, path=None):
+        path = path or getattr(ws, "path", None) or ws.request.path      # the last: websockets 14 and newer
         if path == "/pc":
             seen["rooms"] = json.loads(await ws.recv())["rooms"]
             await ws.send(json.dumps({"open": call}))
             await asyncio.sleep(3)
         else:
             seen["path"] = path
-            seen["token"] = ws.request_headers["Authorization"]
+            seen["token"] = (getattr(ws, "request_headers", None) or ws.request.headers)["Authorization"]
     port = free_port()
 
     async def serve():

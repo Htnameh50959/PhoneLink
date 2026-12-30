@@ -118,8 +118,16 @@ def on_change(callback):
         pass
 
 
+def _logind_inhibit(what, why):
+    """logind's own "don't sleep": an open file, and closing it ends it."""
+    reply, files = _system().call_with_unix_fd_list_sync(
+        LOGIN1, "/org/freedesktop/login1", LOGIN1 + ".Manager", "Inhibit",
+        GLib.Variant("(ssss)", (what, "PhoneLink", why, "block")), GLib.VariantType("(h)"), 0, 3000, None, None)
+    return os.fdopen(files.get(reply.unpack()[0]), "rb")
+
+
 class StayAwake:
-    """Holds a GNOME "don't suspend" inhibitor while wanted."""
+    """Holds a "don't suspend" inhibitor (GNOME's, else logind's) while wanted."""
 
     def __init__(self, log, flags=GSM_INHIBIT_SUSPEND, what="Keeping the computer awake while the phone is connected"):
         self.log = log
@@ -140,9 +148,16 @@ class StayAwake:
                         GLib.VariantType("(u)"), 0, 3000, None).unpack()
                     self.log(self.what)
                 except GLib.Error as error:
-                    self.log(f"Couldn't keep the computer awake: {error.message}")
+                    try:        # no GNOME session, as on GleamOS: logind holds it as long as this file is open
+                        self.cookie = _logind_inhibit("idle:sleep" if self.flags & GSM_INHIBIT_IDLE else "sleep", reason)
+                        self.log(self.what)
+                    except GLib.Error:
+                        self.log(f"Couldn't keep the computer awake: {error.message}")
             elif not wanted and self.cookie is not None:
                 cookie, self.cookie = self.cookie, None
+                if not isinstance(cookie, int):
+                    cookie.close()
+                    return
                 try:
                     _session_bus().call_sync("org.gnome.SessionManager", "/org/gnome/SessionManager",
                                              "org.gnome.SessionManager", "Uninhibit",

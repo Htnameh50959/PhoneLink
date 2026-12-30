@@ -22,6 +22,7 @@ import argparse
 import json
 import os
 import pwd
+import re
 import signal
 import socket
 import subprocess
@@ -114,6 +115,40 @@ def station_freq(p2p_dev_name):
     return None
 
 
+def usable_channels():
+    """Frequencies (MHz) this Wi-Fi may start a network on: not off, not "no IR", no radar check."""
+    out = set()
+    for line in run("iw", "list").stdout.splitlines():
+        match = re.match(r"\s*\* (\d+)(?:\.\d+)? MHz \[\d+\](.*)", line)
+        if match and not re.search(r"disabled|no IR|radar", match.group(2)):
+            out.add(int(match.group(1)))
+    return out
+
+
+def group_freqs(station, usable):
+    """The channels to try, best first: 5 GHz where this computer may use it, as it is several times
+    faster. The normal Wi-Fi's own channel leads in its band: many cards can only be on one at a time."""
+    five = [f for f in (5180, 5745) if f in usable]
+    two = [2437, 2412, 2462]
+    if station and station < 3000:
+        two = [station] + [f for f in two if f != station]
+    elif station and station < 5900:
+        if station in usable:
+            five = [station] + [f for f in five if f != station]
+        else:
+            two.append(station)     # the driver may still allow it next to the normal Wi-Fi
+    return five + two
+
+
+def allow_fast_modes(b, dev_path):
+    """Wide 5 GHz channels for the group. Older versions of wpa_supplicant don't have all of these."""
+    for name in ("P2pGoHt40", "P2pGoVht", "P2pGoHe"):
+        try:
+            b.get_object(WPAS, dev_path).Set(IFACE, name, dbus.String("1"), dbus_interface=PROPS)
+        except dbus.DBusException:
+            pass
+
+
 def find_group(b):
     """(object path, ifname) of a group interface where we are the owner, if one is up."""
     for path, name in interfaces(b):
@@ -147,14 +182,8 @@ def start_group(b):
     except dbus.DBusException:
         pass
 
-    # Many laptops may not start a network on 5 GHz ("no IR" until the Wi-Fi
-    # knows its country), so the group goes on 2.4 GHz: the normal Wi-Fi's own
-    # channel if it's there (no channel switching), else channels 6, 1, 11.
-    freqs = []
-    sta = station_freq(dev_name)
-    if sta and sta < 3000:
-        freqs.append(sta)
-    freqs += [f for f in (2437, 2412, 2462) if f not in freqs]
+    allow_fast_modes(b, dev_path)
+    freqs = group_freqs(station_freq(dev_name), usable_channels())
     attempts = [{"persistent": dbus.Boolean(False), "frequency": dbus.Int32(f)} for f in freqs]
     last_error = None
     for args in attempts:
@@ -162,6 +191,7 @@ def start_group(b):
             dev.GroupAdd(dbus.Dictionary(args, signature="sv"))
         except dbus.DBusException as e:
             last_error = e.get_dbus_message()
+            log(f"{args['frequency']} MHz refused: {last_error}")
             continue
         deadline = time.time() + 10
         while time.time() < deadline:

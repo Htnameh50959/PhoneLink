@@ -50,3 +50,17 @@ def test_stay_awake_reads_wanted_state_under_its_lock(monkeypatch):
     awake.update(wanted)
     assert seen == [True]
     assert isinstance(awake.lock, type(threading.Lock()))
+
+
+def test_stay_awake_uses_logind_without_gnome(monkeypatch, tmp_path):
+    class NoGnome:
+        def call_sync(self, *_args):
+            raise screen_lock.GLib.Error("no such service")
+    held = open(tmp_path / "held", "wb")
+    monkeypatch.setattr(screen_lock, "_session_bus", lambda: NoGnome())
+    monkeypatch.setattr(screen_lock, "_logind_inhibit", lambda what, why: held)
+    awake = screen_lock.StayAwake(log=lambda message: None)
+    awake.update(lambda: True)
+    assert awake.cookie is held and not held.closed
+    awake.update(lambda: False)
+    assert held.closed and awake.cookie is None

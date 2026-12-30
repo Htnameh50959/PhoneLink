@@ -56,6 +56,12 @@ class PhoneGroup:
                 return parts[0], parts[1].replace("\0", ":")
         return None
 
+    def has_5ghz(self):
+        """Whether this computer's Wi-Fi knows 5 GHz; True when NetworkManager doesn't say."""
+        device = self.wifi_device()
+        said = self.run("-g", "WIFI-PROPERTIES.5GHZ", "device", "show", device) if device else None
+        return said is None or (said.stdout or "").strip() != "no"
+
     def join(self, ssid, passphrase, timeout=25):
         """Connect to the phone's group; returns this computer's address on it."""
         if not ssid or not passphrase:

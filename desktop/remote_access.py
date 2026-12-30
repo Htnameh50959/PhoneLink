@@ -167,6 +167,11 @@ class Store:
         return relay.get("url"), relay.get("token")
 
 
+def _headers_option(websockets):
+    """What connect() calls the request headers: renamed in websockets 14 (Debian 13 has 15, Ubuntu 24.04 has 10)."""
+    return "additional_headers" if int(websockets.__version__.split(".")[0]) >= 14 else "extra_headers"
+
+
 class InternetLink:
     """One phone's control connection, used like fastlink.BtLink. send() may be
     called from any thread. ``phone_id`` is set by the bridge when the phone says hello.
@@ -354,13 +359,12 @@ class RemoteAccess:
         if not url or not token:
             raise OSError("Not set up. Run ./setup.sh remote")
         return websockets.connect(
-            "wss://" + url.split("://", 1)[1] + path, extra_headers={"Authorization": f"Bearer {token}"},
+            "wss://" + url.split("://", 1)[1] + path, **{_headers_option(websockets): {"Authorization": f"Bearer {token}"}},
             compression=None, max_size=MAX_FRAME + 64, max_queue=8, write_limit=CHUNK,
             open_timeout=10, close_timeout=2, ping_interval=15, ping_timeout=12)
 
     async def _keep_line(self):
         """Stay connected to the Worker's switchboard and pick up when a phone calls."""
-        from websockets import exceptions
         pause = 2
         while True:
             watch = None
@@ -375,7 +379,7 @@ class RemoteAccess:
                         asyncio.ensure_future(self._pick_up(call))
             except asyncio.CancelledError:
                 raise
-            except (OSError, ValueError, asyncio.TimeoutError, exceptions.WebSocketException) as error:
+            except Exception as error:  # noqa: BLE001 - whatever it is, say so and keep trying
                 if self.online or not self.problem:
                     self.log(f"Internet: not reachable right now ({error or 'timed out'})")
                 self.problem = str(error) or "Timed out"
@@ -416,7 +420,7 @@ class RemoteAccess:
                 ws = await asyncio.wait_for(self._connect(f"/pc/{call}"), 10 if last else 4)
                 break
             except (OSError, asyncio.TimeoutError, exceptions.WebSocketException) as error:
-                if last or isinstance(error, exceptions.InvalidStatusCode):   # it hung up
+                if last or type(error).__name__ in ("InvalidStatus", "InvalidStatusCode"):   # it hung up
                     self.log(f"Internet: a call failed ({error or 'timed out'})")
                     return
         try:
