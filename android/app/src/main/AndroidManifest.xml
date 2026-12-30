@@ -245,6 +245,38 @@
                 android:resource="@xml/phone_control" />
         </service>
 
+        <!-- Quick Settings tiles -->
+        <service
+            android:name=".PcTile$Lock"
+            android:exported="true"
+            android:icon="@drawable/ic_lock"
+            android:label="Lock PC"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".PcTile$Clipboard"
+            android:exported="true"
+            android:icon="@drawable/ic_clipboard"
+            android:label="Send clipboard"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".PcTile$Touchpad"
+            android:exported="true"
+            android:icon="@drawable/ic_mouse"
+            android:label="PC touchpad"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Webcam for the computer -->
         <activity
             android:name=".CameraActivity"

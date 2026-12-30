@@ -299,6 +299,7 @@ public class MainActivity extends Activity {
                 menu.getMenu().add("Rename computer");
                 menu.getMenu().add("Forget computer");
             }
+            menu.getMenu().add("Fix connection");
             menu.getMenu().add("Rename this phone");
             menu.getMenu().add("Error log");
             menu.setOnMenuItemClickListener(item -> {
@@ -307,6 +308,7 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(this, ErrorLogActivity.class));
                     return true;
                 }
+                if ("Fix connection".equals(label)) fixConnection();
                 if ("Computer runs…".equals(label)) chooseSystem();
                 if ("Rename computer".equals(label)) renameComputer();
                 if ("Rename this phone".equals(label)) renamePhone();
@@ -430,6 +432,8 @@ public class MainActivity extends Activity {
                 (button, on) -> Prefs.setPhoneMedia(this, on));
         bindFeatureSwitch(R.id.swPhoneLinks, Prefs.phoneLinks(this),
                 (button, on) -> Prefs.setPhoneLinks(this, on));
+        bindFeatureSwitch(R.id.swBatteryAlerts, Prefs.batteryAlerts(this),
+                (button, on) -> Prefs.setBatteryAlerts(this, on));
         bindFeatureSwitch(R.id.swPhoneStatus, Prefs.phoneStatus(this), (button, on) -> {
             Prefs.setPhoneStatus(this, on);
             if (on) {
@@ -1506,8 +1510,7 @@ public class MainActivity extends Activity {
         String address = Prefs.deviceAddress(this);
         new AlertDialog.Builder(this)
                 .setTitle("Pair with " + name + "?")
-                .setMessage("Scanning the QR code added this computer, but Android Bluetooth pairing "
-                        + "is still needed. Continue, then approve the pairing request on your phone "
+                .setMessage("This phone and the computer still have to be paired in Bluetooth. Continue, then approve the pairing request on your phone "
                         + "and computer.")
                 .setPositiveButton("Pair", (dialog, which) -> {
                     pendingBondAddress = address;
@@ -1556,11 +1559,142 @@ public class MainActivity extends Activity {
                             + "is running on it.")
                     .setNegativeButton("Error log",
                             (dialog, which) -> startActivity(new Intent(this, ErrorLogActivity.class)))
-                    .setNeutralButton("Bluetooth settings",
-                            (dialog, which) -> startActivity(
-                                    new Intent(Settings.ACTION_BLUETOOTH_SETTINGS)));
+                    .setNeutralButton("Fix connection", (dialog, which) -> fixConnection());
         }
         result.show();
+    }
+
+    // ------------------------------------------------------ fix connection --
+    private static final int CHECK_MS = 15_000;
+
+    /** Finds out why the computer can't be reached over Bluetooth, and offers what helps. */
+    private void fixConnection() {
+        BluetoothManager manager = getSystemService(BluetoothManager.class);
+        BluetoothAdapter adapter = manager == null ? null : manager.getAdapter();
+        String address = Prefs.deviceAddress(this);
+        boolean allowed = hasBluetoothPermission();
+        BluetoothDevice device = null;
+        boolean on = adapter != null && adapter.isEnabled(), paired = false;
+        try {
+            if (address != null && allowed && on) {
+                device = adapter.getRemoteDevice(address);
+                paired = device.getBondState() == BluetoothDevice.BOND_BONDED;
+            }
+        } catch (IllegalArgumentException | SecurityException e) {
+            allowed = !(e instanceof SecurityException) && allowed;
+        }
+        ConnectionCheck.Verdict now = ConnectionCheck.before(address != null, allowed, on, paired);
+        if (now != null) {
+            offerFix(now, null);
+            return;
+        }
+        if (BluetoothSender.get(this).bluetoothReady()) {
+            toast("Connected to " + Prefs.deviceName(this) + ": nothing to fix");
+            return;
+        }
+        new Check(device).start();
+    }
+
+    /** Connects; when that fails, asks the computer which services it has, which needs no pairing. */
+    private final class Check extends BroadcastReceiver {
+        private final BluetoothDevice device;
+        private AlertDialog wait;
+        private String error;
+        private boolean reached, asking, over;
+
+        Check(BluetoothDevice device) {
+            this.device = device;
+        }
+
+        void start() {
+            wait = new AlertDialog.Builder(MainActivity.this).setTitle("Checking the connection…")
+                    .setMessage("Trying to reach " + Prefs.deviceName(MainActivity.this) + ". This takes up to half a minute.")
+                    .setNegativeButton("Cancel", null).setOnDismissListener(d -> end()).show();
+            IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED);
+            filter.addAction(BluetoothDevice.ACTION_UUID);
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(this, filter, Context.RECEIVER_EXPORTED);
+            else registerReceiver(this, filter);
+            BluetoothSender.get(MainActivity.this).connectNow(failed -> handler.post(() -> tried(failed)));
+        }
+
+        private void tried(String failed) {
+            if (over) return;
+            if (failed == null) {
+                wait.dismiss();
+                toast("Connected to " + Prefs.deviceName(MainActivity.this));
+                refresh();
+                return;
+            }
+            error = failed;
+            if (ConnectionCheck.wrongKey(failed)) {
+                answer(false);
+                return;
+            }
+            asking = true;
+            try {
+                if (!device.fetchUuidsWithSdp()) {
+                    answer(false);
+                    return;
+                }
+            } catch (SecurityException e) {
+                answer(false);
+                return;
+            }
+            handler.postDelayed(() -> answer(false), CHECK_MS);
+        }
+
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            BluetoothDevice from = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+            if (over || from == null || !from.getAddress().equals(device.getAddress())) return;
+            if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(intent.getAction())) {
+                reached = true;
+                return;
+            }
+            if (!asking) return;
+            boolean ours = false;
+            android.os.Parcelable[] all = intent.getParcelableArrayExtra(BluetoothDevice.EXTRA_UUID);
+            if (all != null) for (android.os.Parcelable one : all) ours |= BluetoothSender.SERVICE_UUID.toString().equalsIgnoreCase(String.valueOf(one));
+            answer(ours);
+        }
+
+        private void answer(boolean lists) {
+            if (over) return;
+            wait.dismiss();
+            offerFix(ConnectionCheck.after(error, reached, lists), device);
+        }
+
+        private void end() {
+            if (over) return;
+            over = true;
+            unregisterReceiver(this);
+        }
+    }
+
+    private void offerFix(ConnectionCheck.Verdict v, BluetoothDevice device) {
+        if (isFinishing() || isDestroyed()) return;
+        ErrorLog.add(this, "Fix connection: " + ConnectionCheck.title(v));
+        new AlertDialog.Builder(this)
+                .setTitle(ConnectionCheck.title(v))
+                .setMessage(ConnectionCheck.text(v, Prefs.deviceName(this)))
+                .setPositiveButton(ConnectionCheck.button(v), (d, w) -> {
+                    switch (v) {
+                        case NO_COMPUTER: chooseDevice(); break;
+                        case NO_PERMISSION: requestBluetoothPermission(); break;
+                        case BLUETOOTH_OFF:
+                            startActivity(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE));
+                            break;
+                        case NOT_PAIRED: connectToSavedComputer(); break;
+                        case WRONG_KEY: showQrAddOptions(); break;
+                        case OLD_PAIRING:
+                            if (unpair(device.getAddress())) handler.postDelayed(() -> { if (!isDestroyed()) promptToPair(device); }, 1500);
+                            else startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
+                            break;
+                        default: fixConnection();
+                    }
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void sendTest() {

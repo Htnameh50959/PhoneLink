@@ -70,6 +70,7 @@ final class FastLink {
     private static final String CONNECTION_CHANNEL = "connection";
     private static final int REQUEST_ID = 3999;
     static final int CONNECTION_ID = 4300;
+    private static final int BATTERY_ID = 4310;
     static final String ACTION_ACCEPT = "com.notifybridge.ACCEPT";
     static final String ACTION_DECLINE = "com.notifybridge.DECLINE";
     static final String ACTION_KEEP_CONNECTION = "com.notifybridge.KEEP_CONNECTION";
@@ -1038,6 +1039,9 @@ final class FastLink {
             case "remote_status":
                 RemoteControl.get(ctx).onStatus(msg);
                 break;
+            case "pc_battery":
+                batteryNotice(msg.optString("event"), msg.optInt("percent"));
+                break;
             case "mirror_request":   // "Phone screen" on the computer
                 MirrorService.configure(msg.optJSONObject("quality"));
                 main.post(() -> MirrorService.ask(ctx));
@@ -1950,6 +1954,22 @@ final class FastLink {
             status.put("disabled", true);
             BluetoothSender.get(ctx).sendNow(status);
         } catch (JSONException ignored) { }
+    }
+
+    /** The computer's battery is low or full. */
+    private void batteryNotice(String event, int percent) {
+        NotificationManager nm = ctx.getSystemService(NotificationManager.class);
+        if (nm == null || !Prefs.batteryAlerts(ctx)) return;
+        boolean low = "low".equals(event);
+        if (!low && !"full".equals(event)) return;
+        nm.createNotificationChannel(new NotificationChannel("pc_battery", "Computer's battery", NotificationManager.IMPORTANCE_DEFAULT));
+        nm.notify(BATTERY_ID, new Notification.Builder(ctx, "pc_battery")
+                .setSmallIcon(R.drawable.ic_laptop)
+                .setContentTitle(low ? Prefs.deviceName(ctx) + ": battery low" : Prefs.deviceName(ctx) + " is charged")
+                .setContentText(low ? percent + "% left. Plug it in." : "You can unplug it.")
+                .setAutoCancel(true)
+                .setContentIntent(PendingIntent.getActivity(ctx, 8, new Intent(ctx, MainActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .build());
     }
 
     void disablePhoneRing() {

@@ -51,6 +51,8 @@ public sealed class Settings
     public bool Backup { get; set; } public bool BackupVideos { get; set; }
     public string BackupFolder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "PhoneLink Backup");
     public bool AwakeWithPhone { get; set; }
+    /// <summary>Say it here when the phone's battery is low or full.</summary>
+    public bool BatteryAlerts { get; set; } = true;
     // reaching this computer over the internet, through the user's own Cloudflare Worker
     public bool Internet { get; set; }
     /// <summary>Phones may connect on the same Wi-Fi while Bluetooth isn't there.</summary>

@@ -423,7 +423,7 @@ class SettingsPage(Page):
     # ---------------------------------------------------------------- lock
     def _lock_group(self):
         group = Adw.PreferencesGroup(
-            title="Lock",
+            title="Lock and battery",
             description="The phone's home screen and Remote control › Power can lock this computer")
         settings = load_settings()
         self.awake_row = Adw.SwitchRow(
@@ -439,12 +439,19 @@ class SettingsPage(Page):
         self.walk_away_row.set_active(bool(settings.get("lock_on_disconnect")))
         self.walk_away_row.connect("notify::active", self._save_lock_settings)
         group.add(self.walk_away_row)
+        self.battery_row = Adw.SwitchRow(
+            title="Phone battery alerts",
+            subtitle="Tell me here when the phone's battery is low or full")
+        self.battery_row.set_active(bool(settings.get("battery_alerts", True)))
+        self.battery_row.connect("notify::active", self._save_lock_settings)
+        group.add(self.battery_row)
         return group
 
     def _save_lock_settings(self, *_args):
         settings = load_settings()
         settings["stay_awake_with_phone"] = self.awake_row.get_active()
         settings["lock_on_disconnect"] = self.walk_away_row.get_active()
+        settings["battery_alerts"] = self.battery_row.get_active()
         try:
             save_settings(settings)
         except OSError as error:

@@ -481,6 +481,10 @@ final class Prefs {
     static boolean phoneStatus(Context c) { return sp(c).getBoolean("phone_status", true); }
     static void setPhoneStatus(Context c, boolean on) { sp(c).edit().putBoolean("phone_status", on).apply(); }
 
+    /** Tell me here when the computer's battery is low or full. */
+    static boolean batteryAlerts(Context c) { return sp(c).getBoolean("battery_alerts", true); }
+    static void setBatteryAlerts(Context c, boolean on) { sp(c).edit().putBoolean("battery_alerts", on).apply(); }
+
     static boolean lockOnDisconnect(Context c) { return sp(c).getBoolean("lock_on_disconnect", false); }
     static boolean hasLockOnDisconnectSetting(Context c) { return sp(c).contains("lock_on_disconnect"); }
     static void setLockOnDisconnect(Context c, boolean on) { sp(c).edit().putBoolean("lock_on_disconnect", on).apply(); }

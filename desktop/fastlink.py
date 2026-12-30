@@ -47,6 +47,7 @@ from remote import Remote, open_url
 from terminal import Terminals
 from pc_files import PcFiles
 import api_tunnel
+from battery_rule import BatteryRule
 import arrival
 import clipboard_filter
 import desktop_session
@@ -201,6 +202,7 @@ class BtLink:
 class Bridge:
     internet = None       # remote_access.RemoteAccess
     bt_links = {}
+    phone_batteries = {}  # phone id: BatteryRule
     live_links = ()       # every open link; bt_links only has the one in use per phone
 
     def __init__(self, show_note, set_clipboard, log, record_event=None):
@@ -236,6 +238,8 @@ class Bridge:
         self.remote_clip = ("", 0.0)       # last text from the phone, so it isn't echoed back
         self.remote_image = None
         self.phone_status = {}             # battery/charging/signal reported by the phone
+        self.phone_batteries = {}
+        self.own_battery = BatteryRule()
         self.node = TransferNode(log=log, notify=self._notify_received,
                                  is_partner=lambda fp: bool(fp) and any(
                                      d.get("fingerprint") == fp for d in self.phone_devices.values()),
@@ -261,6 +265,7 @@ class Bridge:
         threading.Thread(target=self._watch_image_clipboard, name="image-clipboard", daemon=True).start()
         threading.Thread(target=self._watch_text_clipboard, name="text-clipboard", daemon=True).start()
         threading.Thread(target=self._ping_loop, name="link-ping", daemon=True).start()
+        threading.Thread(target=self._battery_loop, name="battery", daemon=True).start()
         threading.Thread(target=self._watch_ips, name="ip-watch", daemon=True).start()
 
     def _touch(self):
@@ -471,6 +476,37 @@ class Bridge:
                 except OSError:
                     pass
 
+    def _phone_battery(self, msg, phone_id, name):
+        """Say it here when the phone's battery is low or full (setting)."""
+        event = self.phone_batteries.setdefault(phone_id, BatteryRule()).next(msg.get("battery"), bool(msg.get("charging")))
+        if not event or not load_settings().get("battery_alerts", True):
+            return
+        if event == "low":
+            self._notify(f"{name}: battery low", f"{msg['battery']}% left. Charge the phone.")
+        else:
+            self._notify(f"{name} is charged", "You can unplug it.")
+
+    def _battery_loop(self):
+        """Tell the phones when this computer's battery is low or full."""
+        while True:
+            time.sleep(60)
+            try:
+                self._tell_battery(self.remote._battery())
+            except Exception as error:  # noqa: BLE001 - no battery service must not end the thread
+                self.log(f"Battery: {error}")
+
+    def _tell_battery(self, now):
+        with self.lock:
+            links = [d.get("link") for d in self.phone_devices.values() if d.get("link")]
+        if not now or not links:
+            return              # asked again once a phone is here
+        event = self.own_battery.next(now["percent"], now["charging"])
+        for link in links if event else ():
+            try:
+                link.send({"type": "pc_battery", "event": event, "percent": now["percent"]})
+            except OSError:
+                pass
+
     def _alias_for(self, phone):
         with self.lock:
             device = self.phone_devices.get(str(phone or ""))
@@ -626,6 +662,7 @@ class Bridge:
                 }
             if msg.get("hotspot"):
                 self.hotspot.is_on(phone_id or phone)
+            self._phone_battery(msg, phone_id or phone, phone)
         elif t == "ring_state":
             if not msg.get("on"):
                 self.ringing.ended(phone_id or phone)

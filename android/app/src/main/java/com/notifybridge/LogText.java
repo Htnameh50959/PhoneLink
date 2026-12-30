@@ -51,8 +51,9 @@ final class LogText {
     static String explain(String error) {
         String e = error == null ? "" : error.toLowerCase(java.util.Locale.ROOT);
         if (e.contains("read failed") || e.contains("socket might closed")) {
-            return "The computer didn't open the Bluetooth connection. PhoneLink isn't running there, it is off or "
-                    + "too far away, or the Bluetooth pairing no longer matches: then unpair on both and pair again.";
+            return "The computer didn't open the Bluetooth connection. It may be off or too far away, PhoneLink may not be "
+                    + "running there, or the pairing no longer matches: then unpair on both and pair again. "
+                    + "\u22ee \u203a Fix connection finds out which.";
         }
         return "";
     }

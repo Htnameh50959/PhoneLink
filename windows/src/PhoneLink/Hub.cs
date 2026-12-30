@@ -112,7 +112,7 @@ public sealed partial class Hub : IDisposable
     public void Touch() => Changed?.Invoke();
 
     void On(Action a) => _ui.BeginInvoke(() => { try { a(); } catch (Exception e) { AppHost.Log($"{e}"); } });
-    public void Start() { _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => Ping(); _ping.Start(); if (Settings.WifiLink) try { _door.Start(System.Net.IPAddress.Any, 53321, 53322, 53323, 0); Files.Link = _door.Port; } catch (IOException e) { AppHost.Log($"Wi-Fi link: {e.Message}"); } _bt.Start(); CallPhones(); ApplyInternet(); }
+    public void Start() { _ips = string.Join(",", Transfer.LocalIps()); _ipTimer.Start(); _ping.Tick += (_, _) => { Ping(); TellBattery(); }; _ping.Start(); if (Settings.WifiLink) try { _door.Start(System.Net.IPAddress.Any, 53321, 53322, 53323, 0); Files.Link = _door.Port; } catch (IOException e) { AppHost.Log($"Wi-Fi link: {e.Message}"); } _bt.Start(); CallPhones(); ApplyInternet(); }
 
     volatile string[] _near = [];
     /// <summary>Calls phones that aren't here (PhoneCaller). The phone app only relies on it, and rests meanwhile, once a call has reached a phone from this PC.</summary>
@@ -199,6 +199,22 @@ public sealed partial class Hub : IDisposable
     public LinkQuality.Verdict? QualityOf(PhoneConnection? p) => p != null && _quality.TryGetValue(p, out var q) ? q.Now(DropsOf(p.Address)) : null;
     void Ping() { foreach (var (p, q) in _quality) if (p.Can.Contains("ping")) p.Send(new() { ["type"] = "ping", ["seq"] = q.Sent() }); }
 
+    readonly Dictionary<string, BatteryRule> _batteries = []; readonly BatteryRule _own = new(); long _batteryAt;
+    void PhoneBattery(PhoneConnection p, JsonObject m)
+    {
+        if (m["battery"] == null) return; if (!_batteries.TryGetValue(p.Address, out var rule)) _batteries[p.Address] = rule = new();
+        int now = m.Int("battery", -1); var what = rule.Next(now, m.Bool("charging")); if (what == null || !Settings.BatteryAlerts) return;
+        if (what == "low") Cards.Tell($"{p.Name}: battery low", $"{now}% left. Charge the phone."); else Cards.Tell($"{p.Name} is charged", "You can unplug it.");
+    }
+    /// <summary>Tells the phones when this computer's battery is low or full.</summary>
+    void TellBattery()
+    {
+        if (_links.Count == 0 || Environment.TickCount64 - _batteryAt < 60_000) return; _batteryAt = Environment.TickCount64;
+        var s = System.Windows.Forms.SystemInformation.PowerStatus; if ((s.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) != 0 || s.BatteryLifePercent > 1) return;
+        int now = (int)Math.Round(s.BatteryLifePercent * 100); if (_own.Next(now, s.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online) is not { } what) return;
+        foreach (var l in _links) l.Send(new() { ["type"] = "pc_battery", ["event"] = what, ["percent"] = now });
+    }
+
     /// <summary>"The phone is ringing", with a way to stop it, as long as it rings.</summary>
     void RingCard(bool on) { _ringCard?.Close(); _ringCard = null; if (on) _ringCard = Cards.Show($"{Phone?.Name ?? "The phone"} is ringing", "Found it? Stop it here or on the phone.", 21, ("Stop ringing", Ring)); }
     Card? _ringCard;
@@ -228,7 +244,7 @@ public sealed partial class Hub : IDisposable
             case "clipboard_image": ImageFromPhone(m); break;
             case "transfer_pause": Files.Paused = m.Bool("paused"); break;
             case "p2p_request": GoDirect(p, m.Str("reason") == "files"); break; case "p2p_hosted" or "p2p_host_failed": _hosted?.TrySetResult(m); break; case "p2p_failed": AppHost.Log($"Wi-Fi Direct: {m.Str("error")}"); break;
-            case "phone_status": if (!m.ContainsKey("hotspot") && StatusOf(p)?["hotspot"] is { } was) m["hotspot"] = was.DeepClone(); _status[p] = m; if (m.Bool("hotspot")) _hotspotOn = p.Address; Changed?.Invoke(); break;
+            case "phone_status": if (!m.ContainsKey("hotspot") && StatusOf(p)?["hotspot"] is { } was) m["hotspot"] = was.DeepClone(); _status[p] = m; PhoneBattery(p, m); if (m.Bool("hotspot")) _hotspotOn = p.Address; Changed?.Invoke(); break;
             case "pong": if (_quality.TryGetValue(p, out var lq)) lq.Answered((long)m.Num("seq")); break;
             case "phone_api_reply": _tunnel.Reply(m); break;
             case "ring_state": if (Phone == p) RingCard(m.Bool("on")); Ringing = m.Bool("on"); if (m.Str("error") is { Length: > 0 } e) Said?.Invoke($"The phone didn't ring: {e}"); Changed?.Invoke(); break;

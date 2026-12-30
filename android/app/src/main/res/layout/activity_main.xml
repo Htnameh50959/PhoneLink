@@ -1088,6 +1088,19 @@
                         style="@style/RowSwitch"
                         android:contentDescription="Share phone status" />
                 </LinearLayout>
+
+                <View style="@style/Divider.Full" />
+
+                <LinearLayout style="@style/Row">
+                    <LinearLayout style="@style/RowText">
+                        <TextView style="@style/RowTitle" android:text="Computer battery alerts" />
+                        <TextView style="@style/RowSub" android:text="Tell me here when its battery is low or full" />
+                    </LinearLayout>
+                    <Switch
+                        android:id="@+id/swBatteryAlerts"
+                        style="@style/RowSwitch"
+                        android:contentDescription="Computer battery alerts" />
+                </LinearLayout>
             </LinearLayout>
 
             <View style="@style/Divider" />
