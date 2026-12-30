@@ -208,7 +208,7 @@ public static class PhoneEar {
     $bytes = [Text.Encoding]::UTF8.GetBytes($json); $head = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $code`r`nContent-Type: application/json`r`nContent-Length: $($bytes.Length)`r`n`r`n")
     $out.Write('{"type":"phone_api_reply","id":' + $m.id + ',"seq":0,"last":true,"data":"' + [Convert]::ToBase64String($head + $bytes) + '"}' + "`n")
   }
-  if (-not $sent) { Shot 'messages-failed' }; Write-Host "chats: listed $listed; $sent"; Check ($sent -match '\+919800000001' -and $sent -match 'On my way') 'an SMS chat opens and is answered from here'
+  if (-not $sent) { Shot 'messages-failed' }; Write-Host "chats: listed $listed; $sent"; $said = if ($sent) { $sent | ConvertFrom-Json }; Check ($said.address -eq '+919800000001' -and $said.text -eq 'On my way') 'an SMS chat opens and is answered from here'
   $tcp.Close(); Start-Sleep 1
 } else { Check $false 'a phone pairs with the code' }
 
