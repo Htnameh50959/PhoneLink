@@ -133,14 +133,31 @@ public static class PhoneCam {
   $rgb = if (Test-Path $shot) { [IO.File]::ReadAllBytes($shot) } else { @() }; $mid = 3 * (8 * 16 + 8)
   Check ($rgb.Length -eq 768 -and $rgb[$mid] -gt 180 -and $rgb[$mid + 1] -lt 70) "other apps get it from the virtual camera ($($rgb.Length) bytes, $($rgb[$mid]) $($rgb[$mid + 1]) $($rgb[$mid + 2]))"
   [PhoneCam]::Stop(); Start-Sleep 5; Check ((Start-Process $exe '--camera off' -PassThru -Wait).ExitCode -eq 0) 'and the virtual camera can be taken out'
-  # this computer's sound on the phone
+  # this computer's sound on the phone: a 440 Hz tone, after a second of nothing
+  Add-Type @"
+using System; using System.IO; using System.Net.Sockets; using System.Text; using System.Threading;
+public static class PhoneEar {
+  public static string Head = "", Body = ""; public static int Rate, Bytes, Loudest, Crossings; public static double Seconds;
+  static void Tone(string file) { using (var w = new BinaryWriter(File.Create(file))) { int n = 48000 * 6; w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + n * 2); w.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(48000); w.Write(96000); w.Write((short)2); w.Write((short)16); w.Write(Encoding.ASCII.GetBytes("data")); w.Write(n * 2); for (int i = 0; i < n; i++) w.Write((short)(16000 * Math.Sin(2 * Math.PI * 440 * i / 48000))); } }
+  public static void Listen(string token, string wav) {
+    var c = new TcpClient("127.0.0.1", 54318); c.ReceiveTimeout = 8000; var s = c.GetStream(); var q = Encoding.ASCII.GetBytes("GET /api/notifybridge/v1/sound?token=" + token + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"); s.Write(q, 0, q.Length);
+    var h = new StringBuilder(); while (!h.ToString().EndsWith("\r\n\r\n")) { int x = s.ReadByte(); if (x < 0) break; h.Append((char)x); } Head = h.ToString(); var b = new byte[65536]; int n;
+    if (!Head.Contains(" 200 ")) { while ((n = s.Read(b, 0, b.Length)) > 0) Body += Encoding.UTF8.GetString(b, 0, n); return; }
+    Rate = int.Parse(System.Text.RegularExpressions.Regex.Match(Head, @"X-Sound-Rate: (\d+)").Groups[1].Value);
+    var all = new MemoryStream(); var t = System.Diagnostics.Stopwatch.StartNew(); bool playing = false; System.Media.SoundPlayer p = null;
+    while (all.Length < Rate * 4 * 4) { if (!playing && t.ElapsedMilliseconds > 1000) { playing = true; Tone(wav); p = new System.Media.SoundPlayer(wav); p.Play(); } n = s.Read(b, 0, b.Length); if (n <= 0) break; all.Write(b, 0, n); }
+    Seconds = t.Elapsed.TotalSeconds; Bytes = (int)all.Length; if (p != null) p.Stop(); c.Close(); var d = all.ToArray(); int from = Math.Max(0, d.Length - Rate * 4), was = 0;
+    for (int i = from / 4 * 4; i + 1 < d.Length; i += 4) { int v = BitConverter.ToInt16(d, i); Loudest = Math.Max(Loudest, v); if (was < 0 && v >= 0) Crossings++; was = v; }
+  }
+}
+"@
   $out.Write('{"type":"remote","cmd":"screen","token":"' + $token + '"}' + "`n"); Start-Sleep 1
-  $c = New-Object System.Net.Sockets.TcpClient('127.0.0.1', 54318); $c.ReceiveTimeout = 8000; $st = $c.GetStream()
-  $q = [Text.Encoding]::ASCII.GetBytes("GET /api/notifybridge/v1/sound?token=$token HTTP/1.1`r`nHost: x`r`nConnection: close`r`n`r`n"); $st.Write($q, 0, $q.Length)
-  $b = New-Object byte[] 65536; $n = 0; $all = 0; $first = ''; $end = (Get-Date).AddSeconds(4)
-  try { while ((Get-Date) -lt $end -and ($n = $st.Read($b, 0, $b.Length)) -gt 0) { if (-not $first) { $first = [Text.Encoding]::ASCII.GetString($b, 0, [Math]::Min($n, 400)) }; $all += $n } } catch { Write-Host "sound: $_" }
-  $c.Close(); Write-Host "sound: $all bytes, $(($first -split "`n")[0])"
-  Check (($first -match ' 200 ' -and $all -gt 400000) -or $first -match 'no speakers or headphones') 'the sound comes, also while nothing plays, or it says that there are no speakers'
+  try { [PhoneEar]::Listen($token, "$env:TEMP\tone.wav") } catch { Write-Host "sound: $_" }
+  Write-Host "sound: $(([PhoneEar]::Head -split "`n")[0]) $([PhoneEar]::Body) rate $([PhoneEar]::Rate), $([PhoneEar]::Bytes) bytes in $([PhoneEar]::Seconds) s, loudest $([PhoneEar]::Loudest), $([PhoneEar]::Crossings) Hz"
+  if ([PhoneEar]::Head -match ' 200 ') {
+    Check ([PhoneEar]::Seconds -gt 3 -and [PhoneEar]::Seconds -lt 6) 'the sound comes as it plays, also while nothing does'
+    Check ([PhoneEar]::Loudest -gt 3000 -and [Math]::Abs([PhoneEar]::Crossings - 440) -lt 12) 'and it is what this computer plays'
+  } else { Check ([PhoneEar]::Body -match 'no speakers or headphones') 'without speakers it says so' }
   # restarting in the other system: a pretend Linux in the firmware's list, chosen but never started
   Check ((Start-Process $exe '--switch on' -PassThru -Wait).ExitCode -eq 3) 'without a Linux nothing is set up'
   $made = [regex]::Match((bcdedit /copy '{bootmgr}' /d debian | Out-String), '\{[0-9a-f-]{36}\}').Value; Write-Host "firmware entry: $made"

@@ -66,6 +66,16 @@ final class Prefs {
         sp(c).edit().putString("pc_caps", android.text.TextUtils.join(",", names)).apply();
     }
 
+    /** The network cards that can wake this computer from sleep; empty when none, or it never said. */
+    static java.util.List<String> wakeCards(Context c) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String mac : sp(c).getString("pc_wake", "").split(",")) if (!mac.isEmpty()) out.add(mac);
+        return out;
+    }
+    static void setWakeCards(Context c, java.util.List<String> macs) {
+        sp(c).edit().putString("pc_wake", android.text.TextUtils.join(",", macs)).apply();
+    }
+
     /** Pictures and PDFs this computer sends with "Continue on phone" open by themselves (off unless chosen). */
     static boolean openArrivals(Context c) { return "1".equals(sp(c).getString("open_arrivals", "")); }
     static void setOpenArrivals(Context c, boolean on) {
@@ -92,7 +102,7 @@ final class Prefs {
 
     /** What belongs to one computer (and "pc_port", a number). The plain keys are the chosen one's. */
     private static final String[] PER_COMPUTER = {"pair_secret", "pair_others", "pc_fp", "pc_ips", "remote_key", "remote_relay",
-            "pc_caps", "open_arrivals", "pc_os", "os_pick", "pc_link", "pc_systems"};
+            "pc_caps", "open_arrivals", "pc_os", "os_pick", "pc_link", "pc_systems", "pc_wake"};
 
     /** Computers used before, by address. The chosen one is only added when another takes its place. */
     private static JSONObject stored(Context c) {

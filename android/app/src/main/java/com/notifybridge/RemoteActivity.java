@@ -600,6 +600,9 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         TextView kb = keyButton("⌨ Keyboard", true);
         kb.setOnClickListener(v -> keys.show());
         row.addView(kb);
+        TextView speak = keyButton("🎤 Speak", false);
+        speak.setOnClickListener(v -> speak());
+        row.addView(speak);
         for (String mod : system.modifiers()) {
             TextView t = keyButton(system.keyLabel(mod), false);
             t.setOnClickListener(v -> {
@@ -630,6 +633,34 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         lp.topMargin = dp(6);
         both.addView(scroll, lp);
         return both;
+    }
+
+    private static final int SPEECH = 41;
+
+    /** The phone's own voice typing; what it understood is typed on the computer. */
+    private void speak() {
+        try {
+            startActivityForResult(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                            android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Typed on " + Prefs.deviceName(this)), SPEECH);
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            toast("This phone has no voice typing. Install the Google app, or use the microphone on your keyboard");
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != SPEECH || result != RESULT_OK || data == null) return;
+        List<String> heard = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+        if (heard == null || heard.isEmpty() || heard.get(0).isEmpty()) return;
+        if (!rc.connected()) {
+            toast("Not connected to " + Prefs.deviceName(this));
+            return;
+        }
+        rc.clearSticky();       // spoken words are never a shortcut
+        rc.text(heard.get(0) + " ");
     }
 
     /** One tap for what this system's own shortcuts do. */
@@ -858,6 +889,25 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         vol.addView(volValue);
         col.addView(vol);
 
+        // the computer's sound on this phone
+        soundSection = new LinearLayout(this);
+        soundSection.setOrientation(LinearLayout.VERTICAL);
+        soundSection.addView(section("Sound on this phone"));
+        LinearLayout soundCard = card();
+        Ui.Row sound = new Ui.Row(this, R.drawable.ic_volume, Ui.Hue.GREEN, "Listen here", SOUND_HINT);
+        soundTitle = sound.title;
+        soundText = sound.sub;
+        sound.view.setOnClickListener(v -> {
+            if (SoundService.running()) SoundService.stop(this);
+            else SoundService.start(this);
+            handler.postDelayed(this::paintSound, 150);
+        });
+        soundCard.addView(sound.view);
+        soundSection.addView(soundCard);
+        soundSection.setVisibility(View.GONE);
+        col.addView(soundSection);
+        paintSound();
+
         // brightness
         LinearLayout bwrap = new LinearLayout(this);
         bwrap.setOrientation(LinearLayout.VERTICAL);
@@ -1042,6 +1092,9 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         lockRow = powerRow(power, "Lock", "Locks the screen", "lock_toggle", null);
         powerRow(power, "Sleep", "Suspends the computer", "suspend", "Put the computer to sleep?");
         powerRow(power, "Restart", "Unsaved work in open apps may be lost", "reboot", "Restart the computer?");
+        switchFrom = power.getChildCount();
+        switchRow = powerRow(power, "Restart in the other system", "Unsaved work in open apps may be lost", "switch_system", null);
+        switchTo = power.getChildCount();
         powerRow(power, "Shut down", "Unsaved work in open apps may be lost", "poweroff", "Shut the computer down?");
         powerRow(power, "Sign out", "Closes all your apps", "logout", "Sign out of the computer?");
         powerSection.addView(power);
@@ -1068,6 +1121,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
                         + "{\"name\": …, \"command\": …}. For anything else, use the Terminal tab."));
         col.addView(customCommandsSection);
         updatePowerFeatures();
+        paintSwitch(null);
         renderCommands(new ArrayList<>());
         return (View) col.getParent();
     }
@@ -1237,6 +1291,45 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         }
     }
 
+    private static final String SOUND_HINT = "Plays the computer's sound on this phone or its headphones, on the same Wi-Fi";
+    private LinearLayout soundSection;
+    private TextView soundTitle, soundText;
+    /** The row for a computer with two systems, and its place in the power card (with its line). */
+    private TextView[] switchRow;
+    private int switchFrom, switchTo;
+
+    private void paintSound() {
+        if (soundTitle == null) return;
+        boolean on = SoundService.running();
+        soundTitle.setText(on ? "Stop listening" : "Listen here");
+        soundText.setText(on ? SoundService.state() : SOUND_HINT);
+        if (on) soundSection.setVisibility(View.VISIBLE);
+    }
+
+    /** "Restart in Windows", only on a computer that has it too. */
+    private void paintSwitch(JSONObject other) {
+        LinearLayout card = (LinearLayout) switchRow[0].getParent().getParent().getParent();
+        for (int i = switchFrom; i < switchTo; i++) card.getChildAt(i).setVisibility(other == null ? View.GONE : View.VISIBLE);
+        if (other == null) return;
+        String to = other.optString("to", "the other system");
+        boolean ready = other.optBoolean("ready");
+        switchRow[0].setText("Restart in " + to);
+        switchRow[1].setText(ready ? "Unsaved work in open apps may be lost" : "Set it up once on the computer: PhoneLink › Remote PC");
+        ((View) switchRow[0].getParent().getParent()).setOnClickListener(v -> {
+            if (!ready) {
+                toast("Set it up once on the computer: PhoneLink › Remote PC");
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Restart the computer in " + to + "?")
+                    .setMessage("Unsaved work in open apps may be lost. PhoneLink connects again when " + to
+                            + " has started and you have signed in there.")
+                    .setPositiveButton("Restart", (d, w) -> sendPower("switch_system", "Restart in " + to))
+                    .setNegativeButton("Cancel", null)
+                    .show();
+        });
+    }
+
     /** Returns the row's title and subtitle, for rows whose text follows the computer's state. */
     private TextView[] powerRow(LinearLayout group, String title, String sub, String action, String confirm) {
         if (group.getChildCount() > 0) group.addView(divider(68));
@@ -1267,6 +1360,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             case "lock_toggle": return R.drawable.ic_lock;
             case "suspend": return R.drawable.ic_moon;
             case "reboot": return R.drawable.ic_refresh;
+            case "switch_system": return R.drawable.ic_swap;
             case "poweroff": return R.drawable.ic_power;
             case "logout": return R.drawable.ic_logout;
             case "open-url": return R.drawable.ic_link;
@@ -1280,6 +1374,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             case "lock_toggle": return Ui.Hue.GREEN;
             case "suspend": return Ui.Hue.INDIGO;
             case "reboot": return Ui.Hue.ORANGE;
+            case "switch_system": return Ui.Hue.TEAL;
             case "poweroff": return Ui.Hue.RED;
             case "logout": return Ui.Hue.PURPLE;
             case "open-url": return Ui.Hue.BLUE;
@@ -1389,6 +1484,7 @@ public class RemoteActivity extends Activity implements SensorEventListener {
         subtitle.setText(sub);
         subtitle.setTextColor(color(connected ? R.color.text2 : R.color.warn));
         paintMods();
+        paintSound();
         if (tab == SCREEN) screen.setStats(stream.stats());
         if (s != null && rc.statusVersion() != shownStatus) {
             shownStatus = rc.statusVersion();
@@ -1448,6 +1544,10 @@ public class RemoteActivity extends Activity implements SensorEventListener {
             pcLocked = s.optBoolean("locked");
             lockRow[0].setText(pcLocked ? "Locked" : "Lock");
             lockRow[1].setText(pcLocked ? "Unlock it at the computer" : "Locks the screen");
+        }
+        if (s.has("volume")) {      // a whole status, not a failed command's reply
+            soundSection.setVisibility(s.optBoolean("sound") || SoundService.running() ? View.VISIBLE : View.GONE);
+            paintSwitch(s.optJSONObject("switch"));
         }
         JSONObject bat = s.optJSONObject("battery");
         battery.setText(bat == null ? "Plugged in"

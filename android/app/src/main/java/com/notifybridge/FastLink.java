@@ -1268,6 +1268,14 @@ final class FastLink {
             if (names.optString(i).matches("[a-z0-9_]{1,40}")) can.add(names.optString(i));
         }
         Prefs.setPcCapabilities(ctx, can);   // none on computers before 1.3
+        JSONArray cards = msg.optJSONArray("wake");     // not said before 1.6, or not known yet
+        if (cards != null) {
+            List<String> macs = new ArrayList<>();
+            for (int i = 0; i < cards.length() && i < 8; i++) {
+                if (WakePacket.of(cards.optString(i)) != null) macs.add(cards.optString(i));
+            }
+            Prefs.setWakeCards(ctx, macs);
+        }
         ComputerSystem system = ComputerSystem.of(msg.optString("os"));   // not said before 1.3.1
         if (system != null) Prefs.setSystem(ctx, system);
         FileTransfer.get(ctx).start();

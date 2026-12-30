@@ -124,6 +124,18 @@ def test_only_what_differs_is_changed(monkeypatch):
     assert [a for a in asked if "modify" in a] == [("connection", "modify", "u1", "802-11-wireless.wake-on-wlan", "magic")]
 
 
+@pytest.mark.skipif(not shutil.which("javac"), reason="needs a JDK")
+def test_the_phone_sends_what_a_network_card_waits_for(tmp_path):
+    source = ROOT / "android/app/src/main/java/com/notifybridge/WakePacket.java"
+    main = tmp_path / "Ask.java"
+    main.write_text("package com.notifybridge; class Ask { public static void main(String[] a) { "
+                    'System.out.println(java.util.HexFormat.of().formatHex(WakePacket.of("aa:Bb:cc:00:0e:ff"))); '
+                    'System.out.println(WakePacket.of("aa:bb:cc:dd:ee")); System.out.println(WakePacket.of(null)); } }')
+    subprocess.run(["javac", "-d", tmp_path, source, main], check=True)
+    out = subprocess.run(["java", "-cp", tmp_path, "com.notifybridge.Ask"], check=True, capture_output=True, text=True)
+    assert out.stdout.split() == ["ff" * 6 + "aabbcc000eff" * 16, "null", "null"]
+
+
 # ----------------------------------------------------------------- sound --
 
 def test_who_may_listen():

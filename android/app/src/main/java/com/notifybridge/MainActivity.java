@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
 
     private View statusHalo, statusDot;
     private TextView statusTitle, statusDetail, statSent, statWaiting;
-    private Button btnConnect, btnAddDevice;
+    private Button btnConnect, btnWake, btnAddDevice;
     private LinearLayout steps, recentList;
     private View restrictedHelp, setupSection;
     private Step stepAccess, stepBluetooth, stepComputer, stepWifi, stepBackground;
@@ -177,6 +177,8 @@ public class MainActivity extends Activity {
         statSent = findViewById(R.id.statSent);
         statWaiting = findViewById(R.id.statWaiting);
         btnConnect = findViewById(R.id.btnConnect);
+        btnWake = findViewById(R.id.btnWake);
+        btnWake.setOnClickListener(v -> wakeComputer());
         steps = findViewById(R.id.steps);
         recentList = findViewById(R.id.recent);
         restrictedHelp = findViewById(R.id.restrictedHelp);
@@ -299,6 +301,7 @@ public class MainActivity extends Activity {
                 menu.getMenu().add("Rename computer");
                 menu.getMenu().add("Forget computer");
             }
+            menu.getMenu().add("Text from a picture");
             menu.getMenu().add("Fix connection");
             menu.getMenu().add("Rename this phone");
             menu.getMenu().add("Error log");
@@ -308,6 +311,7 @@ public class MainActivity extends Activity {
                     startActivity(new Intent(this, ErrorLogActivity.class));
                     return true;
                 }
+                if ("Text from a picture".equals(label)) startActivity(new Intent(this, TextActivity.class));
                 if ("Fix connection".equals(label)) fixConnection();
                 if ("Computer runs…".equals(label)) chooseSystem();
                 if ("Rename computer".equals(label)) renameComputer();
@@ -943,6 +947,26 @@ public class MainActivity extends Activity {
         statusDot.setBackground(dot);
         statusHalo.setBackground(Ui.round(this, (c & 0x00FFFFFF) | 0x24000000, 20));
         btnConnect.setVisibility(showConnect ? View.VISIBLE : View.GONE);
+        btnWake.setVisibility(showConnect && WakePc.possible(this) ? View.VISIBLE : View.GONE);
+    }
+
+    /** Only from sleep, and only on the network it sleeps in: nothing answers, so say what to expect. */
+    private void wakeComputer() {
+        String name = Prefs.deviceName(this);
+        btnWake.setEnabled(false);
+        new Thread(() -> {
+            int networks = WakePc.send(this);
+            runOnUiThread(() -> {
+                btnWake.setEnabled(true);
+                if (networks == 0) {
+                    toast("Connect this phone to the Wi-Fi " + name + " uses first");
+                    return;
+                }
+                toast("Asked " + name + " to wake up. It takes a few seconds, on the same network and only from sleep");
+                btnWake.postDelayed(() -> BluetoothSender.get(this).connectNow(), 6000);
+                btnWake.postDelayed(() -> BluetoothSender.get(this).connectNow(), 15_000);
+            });
+        }, "wake").start();
     }
 
     private static String friendly(String error, ComputerSystem system) {
