@@ -14,7 +14,7 @@ Set up the computer first, then the phone.
 | | Linux | Windows | Phone |
 |---|---|---|---|
 | Needs | Ubuntu 24.04, Mint 22, Debian 13, GleamOS or newer, with Bluetooth | Windows 10 (2004) or 11, 64-bit, with Bluetooth | Android 8 or newer |
-| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.4.1/phonelink_1.4.1_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.4.0/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.4.0/NotifyBridge.apk) |
+| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.4.1/phonelink_1.4.1_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.4.1/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.4.1/NotifyBridge.apk) |
 
 ### Linux
 
