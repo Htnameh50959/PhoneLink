@@ -505,3 +505,23 @@ def test_windows_leave_room_for_a_bar_and_a_dock(monkeypatch):
     assert theme.fit_screen(1440, 900) == (1326, 598)
     monkeypatch.setattr(theme.Gdk.Display, "get_default", staticmethod(lambda: None))
     assert theme.fit_screen(1440, 900) == (1440, 900)
+
+
+@pytest.mark.parametrize("shape", ["", ",pixel-aspect-ratio=1080/1", ",pixel-aspect-ratio=1/1080"])
+def test_the_picture_keeps_its_height_whatever_the_pixels_are_said_to_be(shape):
+    Gst = remote_module.Gst
+    if Gst is None:
+        pytest.skip("no GStreamer")
+    Gst.init(None)
+    pipe = Gst.parse_launch(
+        f"videotestsrc num-buffers=1 ! video/x-raw,format=BGRx,width=1920,height=1080{shape} "
+        f"! videoconvert ! {remote_module.SQUARE_PIXELS} ! videoscale "
+        "! video/x-raw,width=1280,pixel-aspect-ratio=1/1 ! appsink name=out sync=false")
+    pipe.set_state(Gst.State.PLAYING)
+    try:
+        sample = pipe.get_by_name("out").emit("try-pull-sample", 5 * Gst.SECOND)
+        assert sample is not None
+        picture = sample.get_caps().get_structure(0)
+        assert (picture.get_value("width"), picture.get_value("height")) == (1280, 720)
+    finally:
+        pipe.set_state(Gst.State.NULL)

@@ -147,6 +147,11 @@ def command_allowed(policy, command, action=None):
     return kind is None or bool(policy.get(kind))
 
 
+# Some desktops (GleamOS) describe their screen's pixels as anything but square. Only the width
+# is asked for, so videoscale would make the picture a line one pixel high.
+SQUARE_PIXELS = "capssetter caps=video/x-raw,pixel-aspect-ratio=1/1"
+
+
 def extension_size(query):
     """(width, height) for a Screen Extension request, or None for ordinary viewing."""
     if str(query.get("virtual") or "") != "1":
@@ -1008,7 +1013,7 @@ class Remote:
             # PipeWire's duration-less buffers and take the whole receiver down with it.
             # For a virtual monitor the caps also choose its size.
             f"{source} always-copy=true keepalive-time=1000 "
-            f"! {size_caps} ! videoconvert ! videoscale "
+            f"! {size_caps} ! videoconvert ! {SQUARE_PIXELS} ! videoscale "
             f"! capsfilter name=size caps={size_of(width)} ! videoconvert "
             # JPEG means full-range colours; without saying so, white arrives grey.
             f"! capsfilter name=colour caps=video/x-raw,format={chroma},colorimetry=1:4:7:1 ! jpegenc name=jpeg quality={quality} "
