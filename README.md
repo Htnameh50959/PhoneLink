@@ -14,14 +14,14 @@ Set up the computer first, then the phone.
 | | Linux | Windows | Phone |
 |---|---|---|---|
 | Needs | Ubuntu 24.04, Mint 22, Debian 13, GleamOS or newer, with Bluetooth | Windows 10 (2004) or 11, 64-bit, with Bluetooth | Android 8 or newer |
-| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.7.0/phonelink_1.7.0_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.7.0/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.7.0/NotifyBridge.apk) |
+| Download | [.deb package](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.7.1/phonelink_1.7.1_all.deb) | [PhoneLink-Setup.exe](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.7.1/PhoneLink-Setup.exe) | [NotifyBridge.apk](https://github.com/Htnameh50959/PhoneLink/releases/download/windows-v1.7.1/NotifyBridge.apk) |
 
 ### Linux
 
 1. Download the .deb package, open a terminal in the folder it's in and run:
 
    ```sh
-   sudo apt install ./phonelink_1.7.0_all.deb
+   sudo apt install ./phonelink_1.7.1_all.deb
    ```
 2. In GNOME, log out and back in for the top-bar menu.
 3. Open **PhoneLink** from the app menu.
@@ -72,7 +72,7 @@ For using the computer from the phone when it isn't nearby. It needs a free Clou
 
 ## Install
 
-**One file for Windows and Linux:** [Install-PhoneLink.cmd](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.7.0/Install-PhoneLink.cmd) finds the newest version for the computer it runs on, checks it and installs it. In Windows double-click it. In Linux (Ubuntu, Mint, Debian, GleamOS) run `bash Install-PhoneLink.cmd` in its folder.
+**One file for Windows and Linux:** [Install-PhoneLink.cmd](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.7.1/Install-PhoneLink.cmd) finds the newest version for the computer it runs on, checks it and installs it. In Windows double-click it. In Linux (Ubuntu, Mint, Debian, GleamOS) run `bash Install-PhoneLink.cmd` in its folder.
 
 From this folder, **quickest:** pair the phone and the PC in Bluetooth settings, plug the phone in over USB (USB debugging on), then run:
 
@@ -85,7 +85,7 @@ It installs the packages PhoneLink needs (Ubuntu, Mint and Debian; only the miss
 
 ### As a .deb package (Ubuntu 24.04, Mint 22, Debian 13 and newer)
 
-**[⬇ Download phonelink_1.7.0_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.7.0/phonelink_1.7.0_all.deb)**, then `sudo apt install ./phonelink_1.7.0_all.deb` in the folder it's in. Or build it yourself:
+**[⬇ Download phonelink_1.7.1_all.deb](https://github.com/Htnameh50959/PhoneLink/releases/download/linux-v1.7.1/phonelink_1.7.1_all.deb)**, then `sudo apt install ./phonelink_1.7.1_all.deb` in the folder it's in. Or build it yourself:
 
 ```sh
 packaging/build-deb.sh          # makes dist/phonelink_VERSION_all.deb
