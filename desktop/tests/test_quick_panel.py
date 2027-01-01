@@ -61,3 +61,16 @@ p.ask({"cmd": "ring"}); p.leave(); said = open(q.STATE).read()
 q.GLib.timeout_add(5000, lambda: print("stuck") or q.Gtk.main_quit())
 q.Gtk.main(); print(p.gone, not p.asked, open(q.STATE).read() == said, p.refresh())""")
     assert out.split() == ["True", "True", "True", "False"]
+
+
+@pytest.mark.skipif(not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")), reason="needs a screen")
+def test_it_keeps_its_width(tmp_path):
+    out = run(f"q.STATE = {str(tmp_path / 's')!r}" + """
+q.look()
+p = q.Panel(request=lambda r: {}, shown=False)
+p.sheet.show_all()
+for status, calls in ((None, []), ({"phones": []}, []), ({"phones": [{"name": "A very long name " * 9}]}, []),
+                      ({"phones": [{"name": "Y200"}]}, [{"name": "Somebody " * 20, "state": "ringing", "can_silence": True}])):
+    p.show_status(status, calls)
+    print(p.sheet.get_preferred_width()[1])""")
+    assert out.split() == ["372"] * 4

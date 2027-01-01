@@ -76,7 +76,7 @@ def describe(status, now):
     phones = status.get("phones") or []
     phone = next((p for p in phones if p.get("link")), phones[0] if phones else None)
     if phone is None:
-        return "No phone connected", "Open PhoneLink on your phone, or pair one", None
+        return "No phone connected", "Open the app on your phone", None
     parts = [{"internet": "Internet", "wifi": "Wi-Fi"}.get(phone.get("route"), "Bluetooth")]
     report = phone.get("status") or {}
     if isinstance(report.get("battery"), (int, float)):
@@ -121,7 +121,9 @@ class Panel(Gtk.Window):
 
     @staticmethod
     def _label(text, *names, **more):
-        return Panel._styled(Gtk.Label(label=text, xalign=0, ellipsize=Pango.EllipsizeMode.END, **more), *names)
+        # It asks for no room of its own: a long line would make the whole panel wider while it's open
+        return Panel._styled(Gtk.Label(label=text, xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=1,
+                                       hexpand=True, **more), *names)
 
     def _icon_button(self, icon, size, names, run, name):
         button = self._styled(Gtk.Button(valign=Gtk.Align.CENTER), *names)

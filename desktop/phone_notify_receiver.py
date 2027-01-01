@@ -28,6 +28,7 @@ import dbus.mainloop.glib
 import dbus.service
 from gi.repository import GLib
 
+import desktop_session
 import discovery
 import errorlog
 from fastlink import Bridge, BtLink
@@ -180,11 +181,9 @@ def show(note, phone):
 
 
 def _clipboard_backend():
-    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-copy") and shutil.which("wl-paste"):
-        return "wayland"
-    if os.environ.get("DISPLAY") and shutil.which("xclip"):
+    if desktop_session.x11_clipboard():         # first: wl-copy and wl-paste open a window
         return "x11"
-    return None
+    return "wayland" if desktop_session.wayland_clipboard() else None
 
 
 def copy_otp_for_one_minute(code):
@@ -258,11 +257,11 @@ def set_desktop_clipboard(text):
         log("Screen is locked: the phone's copy goes on the clipboard when it's unlocked")
         return
     try:
-        if shutil.which("wl-copy"):
-            subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
-        elif shutil.which("xclip"):
+        if desktop_session.x11_clipboard():
             subprocess.run(["xclip", "-selection", "clipboard", "-in"],
                            input=text, text=True, timeout=5, check=False)
+        elif shutil.which("wl-copy"):
+            subprocess.run(["wl-copy", "--", text], timeout=5, check=False)
     except (OSError, subprocess.TimeoutExpired) as error:
         log(f"Couldn't set the clipboard: {error}")
 

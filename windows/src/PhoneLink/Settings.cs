@@ -28,7 +28,7 @@ public sealed class Settings
     public string Folder { get; set; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "Phone");
     public NoteRules Rules { get; set; } = new();
     public string Scheme { get; set; } = "light";       // light, dark, system
-    public double Width { get; set; } = 1440; public double Height { get; set; } = 900;
+    public double Width { get; set; } = 1100; public double Height { get; set; } = 700;
     public bool RailNames { get; set; } = true;
     public DateTime NotesSeen { get; set; }
     public bool HideCodes { get; set; } = true;         // in the clipboard history

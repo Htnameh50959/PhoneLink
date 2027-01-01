@@ -106,6 +106,9 @@ def brand_image(pixel=30):
     return Gtk.Image(icon_name=APP_ID, pixel_size=pixel)
 
 
+FIRST_SIZE = 1100, 700      # until the person gives the window another size
+
+
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="PhoneLink")
@@ -941,16 +944,18 @@ class Window(Adw.ApplicationWindow):
 
     # ------------------------------------------------------------- persistence
     def _restore_geometry(self):
+        saved = preference(self.database, "window_size", "")
+        if saved == "1440x900":     # the first size up to 1.7, which filled most of a laptop's screen
+            saved = ""
         try:
-            width, height = (int(part) for part in
-                             preference(self.database, "window_size", "1440x900").split("x"))
+            width, height = (int(part) for part in saved.split("x"))
         except ValueError:
-            width, height = 1440, 900
+            width, height = FIRST_SIZE
         self.set_default_size(*theme.fit_screen(max(1100, width), max(560, height)))
 
     def _on_close(self, *_args):
-        width = self.get_width() or 1440
-        height = self.get_height() or 900
+        width = self.get_width() or FIRST_SIZE[0]
+        height = self.get_height() or FIRST_SIZE[1]
         set_preference(self.database, "window_size", f"{width}x{height}")
         set_preference(self.database, "last_module", self.current)
         return False

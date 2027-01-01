@@ -68,7 +68,7 @@ For using the computer from the phone when it isn't nearby. It needs a free Clou
   sudo apt install bluez python3-dbus python3-gi python3-qrcode gir1.2-gtk-3.0 gir1.2-secret-1 libnotify-bin
   ```
 
-  The PhoneLink window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer. Some sidebar pages use optional tools: `sudo apt install playerctl` for **Media**, `sudo apt install wl-clipboard` for clipboard history on Wayland (`xclip` on X11), `sudo apt install avahi-utils` so the receiver can advertise `_phonelink._tcp` for **Find computers on this network**, and `sudo apt install android-tools-adb` to list USB-attached phones (detection only).
+  The PhoneLink window also needs GTK 4 and libadwaita (`gir1.2-gtk-4.0 gir1.2-adw-1`), already installed on Ubuntu 24.04 and newer. Some sidebar pages use optional tools: `sudo apt install playerctl` for **Media**, `sudo apt install xclip` for the clipboard, `sudo apt install avahi-utils` so the receiver can advertise `_phonelink._tcp` for **Find computers on this network**, and `sudo apt install android-tools-adb` to list USB-attached phones (detection only).
 
 ## Install
 

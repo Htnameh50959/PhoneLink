@@ -69,6 +69,7 @@ public sealed class MainWindow : Window
     public MainWindow(Hub hub)
     {
         Hub = hub; Title = "PhoneLink"; Icon = BitmapFrame.Create(new Uri("pack://application:,,,/app.ico")); FontFamily = Ui.Font; FontSize = 14; AllowDrop = true; UseLayoutRounding = true; this.Fill("bg").Ink("text");
+        if (hub.Settings is { Width: 1440, Height: 900 }) (hub.Settings.Width, hub.Settings.Height) = (1100, 700);       // the first size up to 1.7.0, which filled most of a laptop's screen
         var area = SystemParameters.WorkArea; MinWidth = Math.Min(980, area.Width); MinHeight = Math.Min(600, area.Height); Width = Math.Clamp(hub.Settings.Width, MinWidth, area.Width); Height = Math.Clamp(hub.Settings.Height, MinHeight, area.Height); WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = 56, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false });
 

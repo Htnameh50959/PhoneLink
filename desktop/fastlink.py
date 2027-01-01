@@ -1475,6 +1475,9 @@ class Bridge:
                     "Watch mode requires" in problem or time.time() - started < 3):
                 break                           # it can't here: don't try again
             time.sleep(1)
+        if not desktop_session.x11_clipboard():     # each look with wl-paste would close open menus
+            self.log("Automatic clipboard sync needs xclip on this desktop: install it and restart PhoneLink")
+            return
         self.log(f"Automatic clipboard sync: looking every {CLIPBOARD_LOOK_S} seconds, "
                  "because this desktop doesn't report copies")
         last = None
@@ -1543,7 +1546,7 @@ class Bridge:
             last = self._new_copy(last)
 
     def _watch_image_clipboard(self):
-        if not _clipboard_image_supported():
+        if not desktop_session.quiet_clipboard():   # a window every 2 seconds would close open menus
             return
         previous = None
         while True:

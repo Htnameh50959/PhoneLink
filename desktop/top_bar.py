@@ -71,6 +71,7 @@ def request(payload):
 
 def launch(script, *args):
     """A program of its own: started from the service it would be closed with the service."""
+    desktop_session.renew_display()
     here = os.path.dirname(os.path.realpath(__file__))
     command = ["/usr/bin/python3", os.path.join(here, script), *args]
     keep = [f"--setenv={k}={os.environ[k]}" for k in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_CURRENT_DESKTOP",

@@ -90,7 +90,7 @@ public sealed class QuickPanel : Window
     {
         if (_leaving) return; var p = _hub.Phone; bool on = p != null; _badge.Background = on ? Blue : Quiet; _name.Text = p?.Name ?? "No phone connected";
         var parts = new List<string>(); if (p != null) { parts.Add(p.Lan ? "Wi-Fi" : p.Internet ? "Internet" : "Bluetooth"); if (_hub.Battery is { } n) parts.Add($"{n}%{(_hub.Charging ? " · charging" : "")}"); if (_hub.Quality is { Score: not null } q) parts.Add($"{q.Label.ToLowerInvariant()} link"); }
-        _detail.Text = on ? string.Join(" · ", parts) : "Open PhoneLink on your phone, or pair one"; ((TextBlock)((Border)_openIt.Content).Child).Text = on ? "Open" : "Connect";
+        _detail.Text = on ? string.Join(" · ", parts) : "Open the app on your phone"; ((TextBlock)((Border)_openIt.Content).Child).Text = on ? "Open" : "Connect";
         var c = _hub.Call; _call.Show(c != null);
         if (c != null) { _caller.Text = c.Ringing ? $"{c.Name} is calling" : $"On a call with {c.Name}"; _callText.Text = c.Detail; _silence.Show(c.Ringing && c.CanSilence && !c.Silenced); _decline.Show(c.Ringing && c.CanDecline); _answer.Show(c.Ringing && c.CanAnswer); _hangup.Show(!c.Ringing); }
         if (_hotspotWanted == _hub.Hotspot || Environment.TickCount64 > _hotspotUntil) _hotspotWanted = null;

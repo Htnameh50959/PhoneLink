@@ -27,8 +27,8 @@ def on(monkeypatch, desktop, tools, display=":0", wayland="cutefish-0"):
 
 def test_which_clipboard_tool(monkeypatch):
     every = ("wl-copy", "wl-paste", "xclip")
-    on(monkeypatch, "Cutefish", every)
-    assert desktop_session.wayland_clipboard() and not desktop_session.x11_clipboard()
+    on(monkeypatch, "Cutefish", every)          # wl-paste opens a window there, which closes menus
+    assert desktop_session.x11_clipboard() and not desktop_session.wayland_clipboard()
     on(monkeypatch, "ubuntu:GNOME", every, wayland="wayland-0")
     assert desktop_session.x11_clipboard() and not desktop_session.wayland_clipboard()
     on(monkeypatch, "ubuntu:GNOME", every[:2], wayland="wayland-0")
@@ -383,7 +383,8 @@ def look(link, monkeypatch, steps, problem="Watch mode requires a compositor tha
 
 
 def test_looks_every_two_seconds_where_copies_cannot_be_watched(clipboard, monkeypatch):
-    on(monkeypatch, "Cutefish", ("wl-copy", "wl-paste"))
+    on(monkeypatch, "Cutefish", ("wl-copy", "wl-paste", "xclip"))
+    monkeypatch.setattr(desktop_session, "x11_clipboard", lambda: True)
     link = clipboard
     link.clip["now"] = (TEXT, "there before")
     started, naps = look(link, monkeypatch, [
@@ -394,7 +395,8 @@ def test_looks_every_two_seconds_where_copies_cannot_be_watched(clipboard, monke
 
 
 def test_does_not_look_without_a_phone_or_a_person(clipboard, monkeypatch):
-    on(monkeypatch, "Cutefish", ("wl-copy", "wl-paste"))
+    on(monkeypatch, "Cutefish", ("wl-copy", "wl-paste", "xclip"))
+    monkeypatch.setattr(desktop_session, "x11_clipboard", lambda: True)
     link, here, asked = clipboard, {"in_use": True}, []
     monkeypatch.setattr(fastlink.screen_lock, "in_use", lambda: here["in_use"])
 
@@ -420,7 +422,8 @@ def test_does_not_look_without_a_phone_or_a_person(clipboard, monkeypatch):
 
 
 def test_text_from_the_phone_is_not_sent_back(clipboard, monkeypatch):
-    on(monkeypatch, "Cutefish", ("wl-copy", "wl-paste"))
+    on(monkeypatch, "Cutefish", ("wl-copy", "wl-paste", "xclip"))
+    monkeypatch.setattr(desktop_session, "x11_clipboard", lambda: True)
     link, wire = clipboard, []
     del link.clipboard_from_pc                   # the real one
     link._bt_send = lambda message, phone: wire.append(message["text"]) or True
@@ -438,6 +441,49 @@ def test_a_password_copied_between_the_questions_is_skipped(clipboard, monkeypat
     answers = iter([Result(TEXT), Result("hunter2"), Result(SECRET[0])])
     monkeypatch.setattr(fastlink.subprocess, "run", lambda *_a, **_k: next(answers))
     assert clipboard._copied_text() == ("", True)
+
+
+def test_never_looks_again_and_again_with_wl_paste(clipboard, monkeypatch):
+    """Each wl-paste opens a window on Cutefish and closed the menu that was open."""
+    on(monkeypatch, "Cutefish", ("wl-copy", "wl-paste"))
+    link = clipboard
+
+    class Refused:
+        stdout = ()
+
+        def __init__(self, *_a, **_k):
+            pass
+
+        def kill(self):
+            pass
+
+        def communicate(self):
+            return "", "Watch mode requires a compositor that supports the data-control protocol"
+    monkeypatch.setattr(fastlink.subprocess, "Popen", Refused)
+    monkeypatch.setattr(fastlink.time, "sleep", lambda _s: pytest.fail("looks again"))
+    link._watch_text_clipboard()
+    assert "xclip" in link.logged[0]
+    link._watch_image_clipboard()               # returns: --watch ends at once in the pretend run
+
+
+def test_quiet_clipboard(monkeypatch):
+    every, ran = ("wl-copy", "wl-paste", "xclip"), []
+
+    def run(command, **_more):
+        ran.append(command)
+        if watches:
+            raise desktop_session.subprocess.TimeoutExpired(command, 1)
+    monkeypatch.setattr(desktop_session.subprocess, "run", run)
+    watches = False
+    on(monkeypatch, "Cutefish", every)
+    assert desktop_session.quiet_clipboard() and not ran
+    on(monkeypatch, "Cutefish", every[:2])
+    assert not desktop_session.quiet_clipboard()
+    watches = True
+    on(monkeypatch, "sway", every[:2], wayland="wayland-1")
+    assert desktop_session.quiet_clipboard()
+    on(monkeypatch, "", ())
+    assert not desktop_session.quiet_clipboard()
 
 
 def test_gnome_never_runs_wl_paste_for_this(clipboard, monkeypatch):
@@ -525,3 +571,32 @@ def test_the_picture_keeps_its_height_whatever_the_pixels_are_said_to_be(shape):
         assert (picture.get_value("width"), picture.get_value("height")) == (1280, 720)
     finally:
         pipe.set_state(Gst.State.NULL)
+
+
+def test_the_window_starts_small_and_keeps_a_chosen_size(monkeypatch):
+    app = pytest.importorskip("phone_notify_app")
+    monkeypatch.setattr(app.theme, "fit_screen", lambda width, height: (width, height))
+    got = []
+    window = type("W", (), {"database": None, "set_default_size": lambda _s, *size: got.append(size)})()
+    for saved in ("", "1440x900", "broken", "1300x800", "900x400"):
+        monkeypatch.setattr(app, "preference", lambda _db, _key, default, saved=saved: saved or default)
+        app.Window._restore_geometry(window)
+    assert got == [(1100, 700)] * 3 + [(1300, 800), (1100, 560)]
+
+
+def test_the_new_sessions_screen_key_is_taken(monkeypatch, tmp_path):
+    new, asked = tmp_path / "new", []
+    new.touch()
+
+    def run(command, **_more):
+        asked.append(command)
+        return type("R", (), {"stdout": f"DISPLAY=:2\nXAUTHORITY={new}\nPATH=/nowhere\n"})()
+    monkeypatch.setattr(desktop_session.subprocess, "run", run)
+    monkeypatch.setattr(desktop_session, "_renewed", -60.0)
+    on(monkeypatch, "Cutefish", ("xclip",), display=":1")
+    path = os.environ["PATH"]
+    monkeypatch.setenv("XAUTHORITY", str(tmp_path / "gone"))
+    assert desktop_session.x11_clipboard()
+    assert (os.environ["DISPLAY"], os.environ["XAUTHORITY"], os.environ["PATH"]) == (":2", str(new), path)
+    desktop_session.renew_display()
+    assert len(asked) == 1          # a key that works is left alone
