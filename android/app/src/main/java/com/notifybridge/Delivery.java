@@ -24,6 +24,19 @@ final class Delivery {
         return !connecting && sinceAttemptMs >= 3000;
     }
 
+    /** Close completely: only still in memory, and nobody connected, waited for or using it. */
+    static boolean leave(boolean onlyInMemory, boolean waiting, boolean connected, boolean inUse) {
+        return onlyInMemory && !waiting && !connected && !inUse;
+    }
+
+    /**
+     * Another computer than the chosen one called. Like headphones, go to whichever linked one is
+     * here, but never away from one that is connected or in use, nor after "Disconnect".
+     */
+    static boolean switchTo(boolean linked, boolean disconnectedByUser, boolean connected, boolean inUse) {
+        return linked && !disconnectedByUser && !connected && !inUse;
+    }
+
     /** Phone notifications don't go over the internet: they wait for Bluetooth or the same Wi-Fi. */
     static boolean waitsForBluetooth(boolean notification, boolean test, boolean internet, boolean bluetooth) {
         return notification && !test && internet && !bluetooth;

@@ -47,6 +47,30 @@ final class Presence {
         });
     }
 
+    private static final long[] LEAVE_MS = {1_000, 3_000, 6_000, 9_000};     // later Android freezes us
+
+    /**
+     * End the process once nothing of PhoneLink is used. Android 14 and newer keep a computer's call
+     * from an app that is only still in memory ("deferred"), but start one that isn't for it.
+     * Nothing visible, no service and no tile: otherwise we aren't "cached", and calls do arrive.
+     */
+    static void leave(Context c) {
+        Context app = c.getApplicationContext();
+        for (long after : LEAVE_MS) {
+            MAIN.postDelayed(() -> {
+                android.app.ActivityManager.RunningAppProcessInfo me = new android.app.ActivityManager.RunningAppProcessInfo();
+                android.app.ActivityManager.getMyMemoryState(me);
+                BluetoothSender sender = BluetoothSender.get(app);
+                if (!Delivery.leave(me.importance >= android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED,
+                        sender.stayAlive() && !sender.suppressed() && looking,
+                        sender.state() == BluetoothSender.State.CONNECTED, RemoteLink.get(app).wanted())) return;
+                Prefs.flush(app);
+                android.util.Log.i("PhoneLink", "Closed until a computer calls");
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }, after);
+        }
+    }
+
     private static void look(Context c) {
         long now = SystemClock.elapsedRealtime();
         boolean used = RemoteLink.get(c).wanted();
@@ -61,6 +85,7 @@ final class Presence {
             FileTransfer.get(c).stop();
             NotificationForwarder.rest();
             android.util.Log.i("PhoneLink", "No computer here: resting until it calls");
+            leave(c);
             return;
         }
         MAIN.postDelayed(() -> look(c), LOOK_MS);

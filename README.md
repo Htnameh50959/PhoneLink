@@ -435,7 +435,7 @@ Every notification is also saved on the PC in `~/.local/share/phone-notify/notif
 journalctl --user -u phone-notify.service -f
 ```
 
-**The phone app rests when no computer is near, like headphones.** About 90 seconds after the computer is gone it stops, and the computer wakes it over Bluetooth when it is back. Opening the app, sharing to it or a file you send wakes it too. This needs PhoneLink 1.4 on the computer; with an older one the app keeps waiting in the background as before.
+**The phone app rests when no computer is near, like headphones.** About 90 seconds after the computer is gone it closes completely, and the computer wakes it over Bluetooth when it is back. Any computer you linked before can wake it, not only the chosen one; it then switches to that computer. After **Disconnect** it stays away. Opening the app, sharing to it or a file you send wakes it too. This needs PhoneLink 1.4 on the computer; with an older one the app keeps waiting in the background as before.
 
 **Files or notifications don't arrive while the phone app is closed (vivo, Xiaomi, Oppo, Samsung…).** The phone is closing the app to save battery. In PhoneLink's **Setup**, allow **Work with the app closed**. On these phones also allow **Autostart** and background activity for PhoneLink in the phone's own settings. While it waits for the computer, PhoneLink keeps a "Waiting for …" notice: that is what lets it stay ready.
 

@@ -25,6 +25,18 @@ CASES = {
     "called(false, 200)": False,
     "called(false, 3000)": True,
     "called(false, Long.MAX_VALUE)": True,
+    # only in memory, waiting for a computer, connected, in use
+    "leave(true, false, false, false)": True,
+    "leave(false, false, false, false)": False,
+    "leave(true, true, false, false)": False,
+    "leave(true, false, true, false)": False,
+    "leave(true, false, false, true)": False,
+    # another linked computer calls: linked, "Disconnect" was tapped, connected, in use
+    "switchTo(true, false, false, false)": True,
+    "switchTo(false, false, false, false)": False,
+    "switchTo(true, true, false, false)": False,
+    "switchTo(true, false, true, false)": False,
+    "switchTo(true, false, false, true)": False,
     # notification, test, internet, bluetooth
     "waitsForBluetooth(true, false, true, false)": True,
     "waitsForBluetooth(true, false, true, true)": False,

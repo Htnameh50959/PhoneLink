@@ -32,7 +32,7 @@ STANDINS = {
                 public Editor putLong(String k, long v) { all.put(k, v); return this; }
                 public Editor remove(String k) { all.remove(k); return this; }
                 public Editor clear() { all.clear(); return this; }
-                public void apply() { }
+                public void apply() { } public boolean commit() { return true; }
             } }""",
     "android/content/Context.java": """package android.content;
         public class Context { public static final int MODE_PRIVATE = 0;

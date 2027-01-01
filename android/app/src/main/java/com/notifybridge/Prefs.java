@@ -16,6 +16,9 @@ final class Prefs {
         return c.getSharedPreferences("notify_bridge", Context.MODE_PRIVATE);
     }
 
+    /** Wait until what was changed is stored. */
+    static void flush(Context c) { sp(c).edit().commit(); }
+
     static String deviceAddress(Context c) { return sp(c).getString("addr", null); }
     /** What the chosen computer is called here: the name given on this phone, else its own. */
     static String deviceName(Context c) {

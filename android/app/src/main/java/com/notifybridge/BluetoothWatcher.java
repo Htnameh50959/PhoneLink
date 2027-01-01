@@ -16,6 +16,7 @@ import android.os.Looper;
  *    which the notification listener keeps alive), and
  *  - when the computer's Bluetooth link comes up (ACL_CONNECTED, declared in the
  *    manifest, one of the broadcasts Android still delivers to a closed app).
+ * Any computer linked before may call, not only the chosen one.
  * It never overrides "Disconnect": a link the person ended stays ended.
  */
 public final class BluetoothWatcher extends BroadcastReceiver {
@@ -41,6 +42,18 @@ public final class BluetoothWatcher extends BroadcastReceiver {
         BluetoothSender.get(app).keepConnected();
     }
 
+    /** Choose the linked computer that called. False when it isn't one, or this isn't the time. */
+    private static boolean switchTo(Context app, String address) {
+        String name = Prefs.ownNames(app).get(address.toUpperCase(java.util.Locale.US));
+        BluetoothSender sender = BluetoothSender.get(app);
+        RemoteLink remote = RemoteLink.get(app);
+        if (!Delivery.switchTo(name != null, sender.suppressed(),
+                sender.state() == BluetoothSender.State.CONNECTED || remote.holding(), remote.wanted())) return false;
+        Prefs.setDevice(app, address, name);
+        sender.reset();
+        return true;
+    }
+
     @Override
     public void onReceive(Context context, Intent intent) {
         Context app = context.getApplicationContext();
@@ -55,14 +68,17 @@ public final class BluetoothWatcher extends BroadcastReceiver {
         } else if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
             BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
             String ours = Prefs.deviceAddress(app);
-            if (d != null && ours != null && ours.equalsIgnoreCase(d.getAddress())) {
-                if (!BluetoothSender.get(app).called()) return;     // our own attempt raised it
-                if (Presence.resting()) Presence.active(app);
-                else NotificationForwarder.requestRebind(app);      // Android closed us meanwhile
-                register(app);
-                ConnectionService.start(app);
-                MAIN.postDelayed(() -> BluetoothSender.get(app).autoConnect(), 1500);
+            if (d == null || ours == null || !(ours.equalsIgnoreCase(d.getAddress())
+                    ? BluetoothSender.get(app).called()     // else our own attempt raised it
+                    : switchTo(app, d.getAddress()))) {
+                Presence.leave(app);        // headphones, say: don't stay in memory for them
+                return;
             }
+            if (Presence.resting()) Presence.active(app);
+            else NotificationForwarder.requestRebind(app);      // Android closed us meanwhile
+            register(app);
+            ConnectionService.start(app);
+            MAIN.postDelayed(() -> BluetoothSender.get(app).autoConnect(), 1500);
         }
     }
 }
