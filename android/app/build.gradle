@@ -10,10 +10,10 @@ android {
         applicationId = 'com.notifybridge'
         minSdk = 26
         targetSdk = 36
-        versionCode = 14
+        versionCode = 15
         // The picture reader is native code: phones only (an emulator needs -Pabi=x86_64)
         ndk { abiFilters = project.hasProperty('abi') ? [project.property('abi')] : ['arm64-v8a', 'armeabi-v7a'] }
-        versionName = '1.12.0'
+        versionName = '1.13.0'
     }
 
     dependencies {
@@ -21,11 +21,6 @@ android {
         // Text in pictures, with its reader inside: Play services may never fetch the other kind
         // for an app that isn't from the Play Store
         implementation 'com.google.mlkit:text-recognition:16.0.1'
-    }
-
-    // The second APK, with SMS chats: ./gradlew assembleDebug -Psms (src/sms/AndroidManifest.xml says why)
-    if (project.hasProperty('sms')) {
-        sourceSets.debug.manifest.srcFile 'src/sms/AndroidManifest.xml'
     }
 
     buildTypes {

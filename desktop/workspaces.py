@@ -263,7 +263,7 @@ def list_row(title, subtitle=None, icon=None, tone=None, suffix=None):
 # --------------------------------------------------------------------- registry
 def make_workspace(module_id, window):
     """Build the page for a sidebar id. Imports stay lazy to avoid cycles."""
-    from modules import collab, files, media, messages, phone_calls, productivity, system
+    from modules import collab, files, media, phone_calls, productivity, system
 
     builders = {
         "devices": collab.DevicesPage,
@@ -279,7 +279,6 @@ def make_workspace(module_id, window):
         "camera": media.CameraPage,
         "media": media.MediaPage,
         "calls": phone_calls.CallsPage,
-        "messages": messages.MessagesPage,
         "notifications": system.NotificationsPage,
         "settings": system.SettingsPage,
     }

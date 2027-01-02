@@ -58,9 +58,6 @@ import java.util.TimeZone;
  *   POST phone/media/upload?name=          (raw body → Pictures/PhoneLink)
  *   GET  phone/calendar/calendars          GET  phone/calendar/events?from=&to=  (ms)
  *   POST phone/calendar/create|update?id=|delete?id=   (JSON body)
- *   GET  phone/sms/threads
- *   GET  phone/sms/messages?thread=&before=(ms)
- *   POST phone/sms/send                    {"address","text"}
  */
 final class PhoneApi {
 
@@ -113,13 +110,6 @@ final class PhoneApi {
                 case "POST calendar/create": eventWrite(out, null, body(in, length)); break;
                 case "POST calendar/update": eventWrite(out, q.get("id"), body(in, length)); break;
                 case "POST calendar/delete": eventDelete(out, q.get("id")); break;
-                case "GET sms/threads": if (needSms(out)) json(out, 200, new JSONObject().put("threads", SmsStore.threads(ctx))); break;
-                case "GET sms/messages":
-                    if (needSms(out)) json(out, 200, new JSONObject().put("messages", SmsStore.messages(ctx,
-                            Long.parseLong(q.getOrDefault("thread", "")),
-                            Long.parseLong(q.getOrDefault("before", String.valueOf(Long.MAX_VALUE))))));
-                    break;
-                case "POST sms/send": smsSend(out, body(in, length)); break;
                 default: json(out, 404, msg("Unknown request"));
             }
         } catch (JSONException | NumberFormatException e) {
@@ -138,7 +128,6 @@ final class PhoneApi {
         perms.put("media", media());
         perms.put("calendar", granted(Manifest.permission.READ_CALENDAR)
                 && granted(Manifest.permission.WRITE_CALENDAR));
-        perms.put("sms", SmsStore.allowed(ctx));
         perms.put("camera", granted(Manifest.permission.CAMERA));
         perms.put("rotate", Build.VERSION.SDK_INT < 23 || android.provider.Settings.System.canWrite(ctx));
         perms.put("control", PhoneControlService.available(ctx));
@@ -640,26 +629,6 @@ final class PhoneApi {
         }
         json(out, 403, j);
         return false;
-    }
-
-    // ------------------------------------------------------------- messages --
-
-    private boolean needSms(OutputStream out) throws IOException, JSONException {
-        if (SmsStore.allowed(ctx)) return true;
-        // "apk": there is nothing to allow in this one
-        if (SmsStore.inThisApk(ctx)) {
-            json(out, 403, msg("Allow PhoneLink to read and send SMS (Computer access)").put("permission", "sms"));
-        } else {    // nothing to allow in this one
-            json(out, 501, msg("This phone app can't read SMS. Install NotifyBridge-messages.apk from PhoneLink's "
-                    + "releases page over it: your pairing stays"));
-        }
-        return false;
-    }
-
-    private void smsSend(OutputStream out, JSONObject m) throws IOException, JSONException {
-        if (!needSms(out)) return;
-        String problem = SmsStore.send(ctx, m.optString("address"), m.optString("text"));
-        json(out, problem == null ? 200 : 502, problem == null ? new JSONObject().put("ok", true) : msg(problem));
     }
 
     private void calendars(OutputStream out) throws IOException, JSONException {

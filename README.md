@@ -318,15 +318,6 @@ These need PhoneLink 1.7 on the computer and phone app 1.11.
 - **Wake from sleep:** turn on **Wake from the phone** on the same page. On the phone, **Wake from sleep** then appears on the home page while the computer isn't connected. The phone must be on the network the computer sleeps in. It works from sleep, not when the computer is shut down, and not every network card or router supports it: with a cable it works most often.
 - **Text from a picture:** share a picture to **Text from picture**, or use ⋮ in the app. Correct the text, then copy it or send it to the computer's clipboard. The picture is read on the phone and doesn't leave it. Only Latin letters.
 
-## SMS chats on the computer
-
-Needs PhoneLink 1.7 on the computer. The **Messages** page shows your phone's SMS chats: read them, search, answer, or write to a new number.
-
-- It needs the second phone app, **NotifyBridge-messages.apk** from the [releases page](https://github.com/Htnameh50959/PhoneLink/releases). Install it over the normal one: your pairing and settings stay. Then allow **Messages** under **Computer access** in the app.
-- **Why a second app:** in some countries, India among them, Google Play Protect can block apps from outside the Play Store that ask to read SMS. So the normal app doesn't ask. If Android refuses the second one, keep the normal app: everything else works the same.
-- Only SMS text. Pictures (MMS) and RCS chats stay on the phone. Sending costs what your mobile plan charges.
-- Nothing is kept on the computer. With **Share verification codes** turned off on the phone, messages with one-time codes are hidden here too.
-
 ## Names
 
 - **⋮ › Rename computer** in the phone app: what the computer is called on the phone.

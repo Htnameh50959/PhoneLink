@@ -178,27 +178,3 @@ def test_one_notice_per_batch(phone, tmp_path):
     while len(told) < 2 and time.time() < end + 3:
         time.sleep(0.02)
     assert len(told) == 2 and told[1][0] == "Transfer didn't finish"
-
-
-def test_chats_are_read_and_answered(phone):
-    server, chats = phone, client(phone)
-    server.sms = [{"thread": 4, "address": "+919876543210", "name": "Asha", "text": "Hi", "date": 1000, "mine": False},
-                  {"thread": 5, "address": "AD-BANK", "name": "", "text": "Paid", "date": 2000, "mine": False}]
-    assert [t["id"] for t in chats.call("GET", "sms/threads")["threads"]] == [5, 4]
-    chats.call("POST", "sms/send", payload={"address": "+919876543210", "text": "Hello"}, timeout=45)
-    assert [m["text"] for m in chats.call("GET", "sms/messages", {"thread": 4})["messages"]] == ["Hi", "Hello"]
-    assert sum(r[1] == "sms/send" for r in server.requests) == 1
-    server.permissions["sms"] = False
-    with pytest.raises(pc.PhoneError) as refused:
-        chats.call("GET", "sms/threads")
-    assert refused.value.permission == "sms"
-
-
-def test_only_numbers_can_be_answered_and_times_are_short():
-    import datetime
-    from modules import messages
-    assert [messages.can_answer(a) for a in ("+91 98765 43210", "121", "AD-HDFCBK", "", "+", "98765\n43210")] == [
-        True, True, False, False, False, False]
-    now = datetime.datetime(2026, 3, 2, 12)
-    ago = [datetime.timedelta(hours=3), datetime.timedelta(hours=13), datetime.timedelta(days=9), datetime.timedelta(days=365)]
-    assert [messages.when((now - a).timestamp() * 1000, now) for a in ago] == ["09:00", "Yesterday", "21 Feb", "02 Mar 2025"]

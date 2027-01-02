@@ -59,7 +59,6 @@ FEATURE_GROUPS = (
     )),
     ("Control", (
         ("calls", "Calls", "call-start-symbolic", "green", "Answer, reply or dial"),
-        ("messages", "Messages", "mail-unread-symbolic", "blue", "Read and answer SMS"),
         ("notifications", "Notifications", "preferences-system-notifications-symbolic", "pink",
          "Alerts and calls"),
         ("remote", "Remote PC", "input-mouse-symbolic", "teal", "Drive this computer"),

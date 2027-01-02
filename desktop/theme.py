@@ -544,24 +544,6 @@ button.pl-action, menubutton.pl-action > button {{
 .pl-row-active:hover {{
     background-color: {accent_soft};
 }}
-.pl-bubble {{
-    padding: 8px 14px;
-    border-radius: 18px;
-}}
-.pl-bubble-theirs {{
-    background-color: {surface_alt};
-}}
-.pl-bubble-mine {{
-    background-color: {accent};
-    color: #ffffff;
-}}
-.pl-bubble-time {{
-    font-size: 11px;
-    opacity: 0.7;
-}}
-.pl-strong {{
-    font-weight: 700;
-}}
 .pl-sep {{
     background-color: {border};
     min-height: 1px;
